@@ -19,7 +19,19 @@ umask 077
 # shellcheck source=sh/lib/group_trash.sh
 . "$SCRIPT_DIR/sh/lib/group_trash.sh"
 
-trap 'common_cleanup' EXIT
+_SPIN_PID=""
+
+_spin_stop() {
+  if [ -n "${_SPIN_PID:-}" ]; then
+    kill "$_SPIN_PID" 2>/dev/null || true
+    wait "$_SPIN_PID" 2>/dev/null || true
+    _SPIN_PID=""
+  fi
+}
+
+trap '_spin_stop; common_cleanup' EXIT
+trap '_spin_stop; exit 130' INT
+trap '_spin_stop; exit 143' TERM
 
 common_init || {
   printf 'Lỗi: không khởi tạo được phiên làm việc tạm.\n' >&2
@@ -57,7 +69,7 @@ _print_header() {
   printf '  0. Kiểm tra danh sách có thể dọn dẹp\n'
   printf '  1. Kiểm tra và dọn dẹp dung lượng\n'
   printf '  2. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất\n'
-  printf '  3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes)\n'
+  printf '  3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes; chỉ xóa session > 30 ngày)\n'
   printf '  4. Chỉ dọn dẹp thư mục và file thừa (0 KB)\n'
   printf '  5. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)\n'
   printf '  6. Chỉ dọn dẹp thùng rác\n'
@@ -75,7 +87,7 @@ _reset_manifest() {
 _group_name() {
   case "$1" in
     2) printf 'Log hệ thống, file tạm, file mở gần nhất và cache an toàn' ;;
-    3) printf 'Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes)' ;;
+    3) printf 'Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes; chỉ xóa session > 30 ngày)' ;;
     4) printf 'File và thư mục thừa (0 KB)' ;;
     5) printf 'Package cache (npm, Python, Go, Rust, ...)' ;;
     6) printf 'Thùng rác' ;;
@@ -91,6 +103,36 @@ _scan_group() {
     5) group_packages_scan ;;
     6) group_trash_scan ;;
   esac
+}
+
+_scan_group_ui() {
+  local g="$1"
+  local label="Đang quét Nhóm $g: $(_group_name "$g")"
+  local i ch
+  if [ -t 1 ]; then
+    (
+      i=0
+      while :; do
+        case $((i % 4)) in
+          0) ch='|' ;;
+          1) ch='/' ;;
+          2) ch='-' ;;
+          3) ch='\' ;;
+        esac
+        printf '\r  [%s] %s...' "$ch" "$label"
+        i=$((i + 1))
+        sleep 0.15 2>/dev/null || sleep 1
+      done
+    ) &
+    _SPIN_PID=$!
+    _scan_group "$g"
+    _spin_stop
+    printf '\r  [✓] Đã quét Nhóm %s: %s\033[K\n' "$g" "$(_group_name "$g")"
+  else
+    printf '  [...] %s...\n' "$label"
+    _scan_group "$g"
+    printf '  [✓] Đã quét Nhóm %s: %s\n' "$g" "$(_group_name "$g")"
+  fi
 }
 
 _clean_group() {
@@ -126,6 +168,7 @@ _do_clean_groups() {
   local g freed free
   CLEAN_FREED=0
   for g in "$@"; do
+    printf 'Đang dọn Nhóm %s: %s...\n' "$g" "$(_group_name "$g")"
     _clean_group "$g"
   done
   freed="$CLEAN_FREED"
@@ -158,13 +201,13 @@ while :; do
   fi
   choice="${choice%$'\r'}"
   case "$choice" in
-    q|Q)
+    q|Q|7)
       exit 0
       ;;
     0)
       _reset_manifest
       for g in 2 3 4 5 6; do
-        _scan_group "$g"
+        _scan_group_ui "$g"
       done
       for g in 2 3 4 5 6; do
         _print_group "$g"
@@ -175,7 +218,7 @@ while :; do
     1)
       _reset_manifest
       for g in 2 3 4 5 6; do
-        _scan_group "$g"
+        _scan_group_ui "$g"
       done
       for g in 2 3 4 5 6; do
         _print_group "$g"
@@ -186,22 +229,11 @@ while :; do
       ;;
     2|3|4|5|6)
       _reset_manifest
-      _scan_group "$choice"
+      _scan_group_ui "$choice"
       _print_group "$choice"
       _print_summary
       _confirm_and_clean "$choice"
       wait_enter
-      ;;
-    7)
-      printf 'Nhập Q để thoát, phím khác để quay lại menu: '
-      if ! IFS= read -r ans7; then
-        printf '\n'
-        exit 0
-      fi
-      ans7="${ans7%$'\r'}"
-      case "$ans7" in
-        q|Q) exit 0 ;;
-      esac
       ;;
     *)
       printf 'Lựa chọn không hợp lệ.\n'

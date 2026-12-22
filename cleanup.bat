@@ -25,7 +25,7 @@ echo MENU CHÍNH
 echo   0. Kiểm tra danh sách có thể dọn dẹp
 echo   1. Kiểm tra và dọn dẹp dung lượng
 echo   2. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất
-echo   3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes)
+echo   3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes; chỉ xóa session ^> 30 ngày)
 echo   4. Chỉ dọn dẹp thư mục và file thừa (0 KB)
 echo   5. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)
 echo   6. Chỉ dọn dẹp thùng rác
@@ -42,7 +42,7 @@ if "%CHOICE%"=="3" goto :do_three
 if "%CHOICE%"=="4" goto :do_four
 if "%CHOICE%"=="5" goto :do_five
 if "%CHOICE%"=="6" goto :do_six
-if "%CHOICE%"=="7" goto :do_seven
+if "%CHOICE%"=="7" goto :clean_exit
 goto :invalid
 
 :invalid
@@ -95,12 +95,6 @@ call :_confirm_one "%_g%"
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
-:do_seven
-set "ANS7="
-set /p "ANS7=Nhập Q để thoát, phím khác để quay lại menu: "
-if /i "%ANS7%"=="q" goto :clean_exit
-goto :menu
-
 :clean_exit
 set "EXIT_CODE=0"
 goto :finish
@@ -120,29 +114,57 @@ if defined CLEANUP_TOTALS type nul > "%CLEANUP_TOTALS%" 2>nul
 set "CLEANUP_MANIFEST_COUNT=0"
 exit /b 0
 
+:_scan_group_ui
+set "_sg=%~1"
+set "_g=%_sg%"
+call :_group_name
+set "CLEANUP_SPIN_SG=%_sg%"
+set "CLEANUP_SPIN_NM=%_nm%"
+set "_has_ps=0"
+if defined CLEANUP_DIR (
+  where powershell >nul 2>nul
+  if not errorlevel 1 set "_has_ps=1"
+)
+if "%_has_ps%"=="1" (
+  set "CLEANUP_SPIN_DONE=%CLEANUP_DIR%\spin.done"
+  set "CLEANUP_SPIN_LABEL=Đang quét Nhóm %_sg%: %_nm%"
+  if exist "%CLEANUP_SPIN_DONE%" del /f /q "%CLEANUP_SPIN_DONE%" >nul 2>nul
+  start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE; $lbl=$env:CLEANUP_SPIN_LABEL; $sp=@('|','/','-','\'); $i=0; while(-not (Test-Path -LiteralPath $f)){ if(-not [Console]::IsOutputRedirected){ [Console]::Write([string][char]13 + '  [' + $sp[$i % 4] + '] ' + $lbl + '...') }; Start-Sleep -Milliseconds 150; $i++ }"
+) else (
+  echo   [...] Đang quét Nhóm %_sg%: %_nm%...
+)
+if "%_sg%"=="2" call "%LIB%\group_system.bat" scan
+if "%_sg%"=="3" call "%LIB%\group_ai.bat" scan
+if "%_sg%"=="4" call "%LIB%\group_zero.bat" scan
+if "%_sg%"=="5" call "%LIB%\group_packages.bat" scan
+if "%_sg%"=="6" call "%LIB%\group_trash.bat" scan
+if "%_has_ps%"=="1" (
+  type nul > "%CLEANUP_SPIN_DONE%" 2>nul
+  powershell -NoProfile -NonInteractive -Command "Start-Sleep -Milliseconds 180; [Console]::Write([string][char]13 + '  [✓] Đã quét Nhóm ' + $env:CLEANUP_SPIN_SG + ': ' + $env:CLEANUP_SPIN_NM + '          ' + [Environment]::NewLine)" 2>nul
+) else (
+  echo   [✓] Đã quét Nhóm %_sg%: %_nm%
+)
+exit /b 0
+
 :_scan_all
-call "%LIB%\group_system.bat" scan
-call "%LIB%\group_ai.bat" scan
-call "%LIB%\group_zero.bat" scan
-call "%LIB%\group_packages.bat" scan
-call "%LIB%\group_trash.bat" scan
+call :_scan_group_ui 2
+call :_scan_group_ui 3
+call :_scan_group_ui 4
+call :_scan_group_ui 5
+call :_scan_group_ui 6
 call "%CLEANUP_COMMON%" :manifest_finalize
 exit /b 0
 
 :_scan_one
-if "%_g%"=="2" call "%LIB%\group_system.bat" scan
-if "%_g%"=="3" call "%LIB%\group_ai.bat" scan
-if "%_g%"=="4" call "%LIB%\group_zero.bat" scan
-if "%_g%"=="5" call "%LIB%\group_packages.bat" scan
-if "%_g%"=="6" call "%LIB%\group_trash.bat" scan
+call :_scan_group_ui "%_g%"
 call "%CLEANUP_COMMON%" :manifest_finalize
 exit /b 0
 
 :_group_name
 if "%_g%"=="2" set "_nm=Log hệ thống, file tạm, file mở gần nhất và cache an toàn"
-if "%_g%"=="3" set "_nm=Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes)"
-if "%_g%"=="4" set "_nm=File và thư mục thừa (0 KB)"
-if "%_g%"=="5" set "_nm=Package cache (npm, Python, Go, Rust, ...)"
+if "%_g%"=="3" set "_nm=Ứng dụng AI: Claude, Antigravity, Copilot, OpenCode, Hermes; chỉ xóa session quá 30 ngày"
+if "%_g%"=="4" set "_nm=File và thư mục thừa 0 KB"
+if "%_g%"=="5" set "_nm=Package cache: npm, Python, Go, Rust, ..."
 if "%_g%"=="6" set "_nm=Thùng rác"
 exit /b 0
 
@@ -235,24 +257,32 @@ exit /b 0
 call :_do_clean_one "%_cg%"
 exit /b 0
 
+:_do_clean_group_ui
+set "_dg_ui=%~1"
+set "_g=%_dg_ui%"
+call :_group_name
+echo Đang dọn Nhóm %_dg_ui%: %_nm%...
+if "%_dg_ui%"=="2" call "%LIB%\group_system.bat" clean
+if "%_dg_ui%"=="3" call "%LIB%\group_ai.bat" clean
+if "%_dg_ui%"=="4" call "%LIB%\group_zero.bat" clean
+if "%_dg_ui%"=="5" call "%LIB%\group_packages.bat" clean
+if "%_dg_ui%"=="6" call "%LIB%\group_trash.bat" clean
+exit /b 0
+
 :_do_clean_all
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
-call "%LIB%\group_system.bat" clean
-call "%LIB%\group_ai.bat" clean
-call "%LIB%\group_zero.bat" clean
-call "%LIB%\group_packages.bat" clean
-call "%LIB%\group_trash.bat" clean
+call :_do_clean_group_ui 2
+call :_do_clean_group_ui 3
+call :_do_clean_group_ui 4
+call :_do_clean_group_ui 5
+call :_do_clean_group_ui 6
 call :_finish_clean
 exit /b 0
 
 :_do_clean_one
 set "_dg=%~1"
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
-if "%_dg%"=="2" call "%LIB%\group_system.bat" clean
-if "%_dg%"=="3" call "%LIB%\group_ai.bat" clean
-if "%_dg%"=="4" call "%LIB%\group_zero.bat" clean
-if "%_dg%"=="5" call "%LIB%\group_packages.bat" clean
-if "%_dg%"=="6" call "%LIB%\group_trash.bat" clean
+call :_do_clean_group_ui "%_dg%"
 call :_finish_clean
 exit /b 0
 
