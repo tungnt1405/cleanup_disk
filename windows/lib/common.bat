@@ -1,0 +1,396 @@
+@echo off
+rem common.bat - tiện ích dùng chung cho cleanup.bat (Windows)
+rem Không thay đổi phạm vi biến vì các biến CLEANUP_* phải giữ nguyên sau khi call.
+
+set "_CL=%~1"
+if /i "%_CL%"==":init" (shift & goto :init)
+if /i "%_CL%"==":detect_elevated" (shift & goto :detect_elevated)
+if /i "%_CL%"==":cleanup_session" (shift & goto :cleanup_session)
+if /i "%_CL%"==":format_bytes" (shift & goto :format_bytes)
+if /i "%_CL%"==":path_size_bytes" (shift & goto :path_size_bytes)
+if /i "%_CL%"==":path_size_bytes_env" (shift & goto :path_size_bytes_env)
+if /i "%_CL%"==":is_bad_path" (shift & goto :is_bad_path)
+if /i "%_CL%"==":is_bad_path_env" (shift & goto :is_bad_path_env)
+if /i "%_CL%"==":path_safe" (shift & goto :path_safe)
+if /i "%_CL%"==":path_safe_env" (shift & goto :path_safe_env)
+if /i "%_CL%"==":is_older_than" (shift & goto :is_older_than)
+if /i "%_CL%"==":is_project_dir" (shift & goto :is_project_dir)
+if /i "%_CL%"==":is_under_root" (shift & goto :is_under_root)
+if /i "%_CL%"==":manifest_add" (shift & goto :manifest_add)
+if /i "%_CL%"==":manifest_add_env" (shift & goto :manifest_add_env)
+if /i "%_CL%"==":manifest_finalize" (shift & goto :manifest_finalize)
+if /i "%_CL%"==":manifest_print_group" (shift & goto :manifest_print_group)
+if /i "%_CL%"==":manifest_group_total" (shift & goto :manifest_group_total)
+if /i "%_CL%"==":manifest_total" (shift & goto :manifest_total)
+if /i "%_CL%"==":manifest_count" (shift & goto :manifest_count)
+if /i "%_CL%"==":ask_confirm" (shift & goto :ask_confirm)
+if /i "%_CL%"==":wait_enter" (shift & goto :wait_enter)
+if /i "%_CL%"==":clean_group" (shift & goto :clean_group)
+if /i "%_CL%"==":delete_record" (shift & goto :delete_record)
+if /i "%_CL%"==":sum_freed" (shift & goto :sum_freed)
+echo Cách dùng: call "%~f0" :label [args]
+exit /b 2
+
+:init
+set "CLEANUP_ELEVATED=0"
+if not defined TEMP if defined USERPROFILE set "TEMP=%USERPROFILE%\AppData\Local\Temp"
+if not defined TEMP set "TEMP=%SystemDrive%\Temp"
+set "_t=%TEMP%"
+if "%_t:~-1%"=="\" set "_t=%_t:~0,-1%"
+set "_cand=%_t%\cleanup_disk_%RANDOM%_%RANDOM%"
+if exist "%_cand%\" set "_cand="
+if not defined _cand set "_cand=%_t%\cleanup_disk_%RANDOM%_%RANDOM%"
+if not defined _cand set "_cand=%_t%\cleanup_disk_%RANDOM%_%RANDOM%"
+if exist "%_cand%\" goto :init_fail
+mkdir "%_cand%" 2>nul
+if not exist "%_cand%\" goto :init_fail
+set "CLEANUP_DIR=%_cand%"
+set "CLEANUP_MANIFEST=%CLEANUP_DIR%\manifest.tsv"
+set "CLEANUP_PATHS=%CLEANUP_DIR%\paths.txt"
+set "CLEANUP_ROOTS_FILE=%CLEANUP_DIR%\roots.txt"
+set "CLEANUP_FREED_FILE=%CLEANUP_DIR%\freed.txt"
+set "CLEANUP_TOTALS=%CLEANUP_DIR%\totals.tsv"
+set "CLEANUP_MANIFEST_COUNT=0"
+type nul > "%CLEANUP_MANIFEST%" 2>nul
+type nul > "%CLEANUP_PATHS%" 2>nul
+type nul > "%CLEANUP_ROOTS_FILE%" 2>nul
+type nul > "%CLEANUP_FREED_FILE%" 2>nul
+type nul > "%CLEANUP_TOTALS%" 2>nul
+if not exist "%CLEANUP_MANIFEST%" goto :init_fail
+if not exist "%CLEANUP_PATHS%" goto :init_fail
+if not exist "%CLEANUP_ROOTS_FILE%" goto :init_fail
+if not exist "%CLEANUP_FREED_FILE%" goto :init_fail
+if not exist "%CLEANUP_TOTALS%" goto :init_fail
+exit /b 0
+:init_fail
+echo [CẢNH BÁO] Không tạo được thư mục hoặc file tạm.
+exit /b 1
+
+:detect_elevated
+set "CLEANUP_ELEVATED=0"
+whoami /groups 2>nul | findstr /C:"S-1-16-12288" >nul
+if not errorlevel 1 set "CLEANUP_ELEVATED=1"
+exit /b 0
+
+:cleanup_session
+if not defined CLEANUP_DIR exit /b 0
+if not defined TEMP exit /b 0
+set "_t=%TEMP%"
+if "%_t:~-1%"=="\" set "_t=%_t:~0,-1%"
+set "_p="
+for %%I in ("%CLEANUP_DIR%") do set "_p=%%~dpI"
+if not defined _p exit /b 0
+if not "%_p:~-1%"=="\" set "_p=%_p%\"
+if /i not "%_p%"=="%_t%\" exit /b 0
+if /i "%CLEANUP_DIR%"=="%_t%" exit /b 0
+rd /s /q "%CLEANUP_DIR%" >nul 2>nul
+if not exist "%CLEANUP_DIR%\" set "CLEANUP_DIR="
+exit /b 0
+
+:format_bytes
+set "CLEANUP_RESULT="
+if not "%~1"=="" goto :fb_have
+set "CLEANUP_RESULT=0.00 B"
+exit /b 0
+:fb_have
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+set "CLEANUP_PS_BYTES=%~1"
+set "_out=%TEMP%\cleanup_ps_out.tmp"
+if defined CLEANUP_DIR set "_out=%CLEANUP_DIR%\ps_out.tmp"
+powershell -NoProfile -NonInteractive -Command "$b=[double]$env:CLEANUP_PS_BYTES; if($b -lt 0){$b=0}; $u=@('B','KB','MB','GB','TB'); $i=0; while($b -ge 1024 -and $i -lt 4){$b=$b/1024; $i++}; $s=$b.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture); Write-Output ($s + ' ' + $u[$i])" > "%_out%" 2>nul
+if errorlevel 1 goto :_no_ps
+set "CLEANUP_RESULT="
+for /f "usebackq delims=" %%A in ("%_out%") do set "CLEANUP_RESULT=%%A"
+if not defined CLEANUP_RESULT set "CLEANUP_RESULT=0.00 B"
+exit /b 0
+
+:path_size_bytes
+set "CLEANUP_PS_PATH=%~1"
+goto :path_size_bytes_do
+:path_size_bytes_env
+:path_size_bytes_do
+set "CLEANUP_SIZE=0"
+if not defined CLEANUP_PS_PATH exit /b 0
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+set "_out=%TEMP%\cleanup_ps_out.tmp"
+if defined CLEANUP_DIR set "_out=%CLEANUP_DIR%\ps_out.tmp"
+powershell -NoProfile -NonInteractive -Command "$p=$env:CLEANUP_PS_PATH; if(-not (Test-Path -LiteralPath $p)){Write-Output 0; exit 0}; $it=Get-Item -Force -LiteralPath $p -ErrorAction SilentlyContinue; if($null -eq $it){Write-Output 0; exit 0}; if(-not $it.PSIsContainer){Write-Output $it.Length; exit 0}; [long]$sum=0; $stack=New-Object System.Collections.Stack; $stack.Push($p); while($stack.Count -gt 0){ $d=$stack.Pop(); $kids=Get-ChildItem -Force -LiteralPath $d -ErrorAction SilentlyContinue; foreach($c in $kids){ if(($c.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0){ if($c.PSIsContainer){ $stack.Push($c.FullName) } else { $sum=$sum+$c.Length } } } }; Write-Output $sum.ToString([Globalization.CultureInfo]::InvariantCulture)" > "%_out%" 2>nul
+if errorlevel 1 goto :_no_ps
+for /f "usebackq delims=" %%A in ("%_out%") do set "CLEANUP_SIZE=%%A"
+exit /b 0
+
+:is_bad_path
+set "CLEANUP_PS_PATH=%~1"
+goto :is_bad_path_do
+:is_bad_path_env
+:is_bad_path_do
+if not defined CLEANUP_PS_PATH exit /b 1
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+powershell -NoProfile -NonInteractive -Command "if($env:CLEANUP_PS_PATH -match '[\x00-\x1F\x7F]'){exit 0}else{exit 1}" >nul 2>nul
+exit /b %errorlevel%
+
+:path_safe
+set "CLEANUP_PS_ROOT=%~1"
+set "CLEANUP_PS_PATH=%~2"
+goto :path_safe_do
+:path_safe_env
+:path_safe_do
+if not defined CLEANUP_PS_ROOT exit /b 1
+if not defined CLEANUP_PS_PATH exit /b 1
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+powershell -NoProfile -NonInteractive -Command "$r=$env:CLEANUP_PS_ROOT; $p=$env:CLEANUP_PS_PATH; if([string]::IsNullOrEmpty($r) -or [string]::IsNullOrEmpty($p)){exit 1}; if(-not [IO.Path]::IsPathRooted($p)){exit 1}; if($p -match '(^|[\\/])\.\.([\\/]|$)'){exit 1}; $r=$r -replace '\\+$',''; if($r.Length -lt 3){exit 1}; $rp=[IO.Path]::GetFullPath($r); $pp=[IO.Path]::GetFullPath($p); if(-not ($pp -ieq $rp -or $pp.StartsWith($rp+[char]92,[StringComparison]::OrdinalIgnoreCase))){exit 1}; function NoRep($x){ if([string]::IsNullOrEmpty($x)){return $false}; $full=[IO.Path]::GetFullPath($x); $cur=[IO.Path]::GetPathRoot($full); if($cur -ieq $full){return $true}; $rel=$full.Substring($cur.Length); while($rel.StartsWith([char]92)){$rel=$rel.Substring(1)}; $c=$cur; foreach($seg in ($rel -split '\\')){ if($seg -eq ''){continue}; $c=Join-Path $c $seg; $it=Get-Item -Force -LiteralPath $c -ErrorAction SilentlyContinue; if($null -eq $it){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false} }; return $true }; if(-not (NoRep $rp)){exit 1}; if(-not (NoRep $pp)){exit 1}; exit 0" >nul 2>nul
+exit /b %errorlevel%
+
+:is_older_than
+set "CLEANUP_PS_PATH=%~1"
+set "CLEANUP_PS_DAYS=%~2"
+if not defined CLEANUP_PS_PATH exit /b 1
+if not defined CLEANUP_PS_DAYS set "CLEANUP_PS_DAYS=0"
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+powershell -NoProfile -NonInteractive -Command "$p=$env:CLEANUP_PS_PATH; $d=[double]$env:CLEANUP_PS_DAYS; $it=Get-Item -Force -LiteralPath $p -ErrorAction SilentlyContinue; if($null -eq $it){exit 1}; $cut=(Get-Date).AddSeconds(-1*$d*86400); if($it.LastWriteTime -lt $cut){exit 0}else{exit 1}" >nul 2>nul
+exit /b %errorlevel%
+
+:is_project_dir
+set "_pd=%~1"
+if not defined _pd exit /b 1
+if not exist "%_pd%\" exit /b 1
+for %%M in (.git .svn .hg package.json pyproject.toml Cargo.toml go.mod pom.xml build.gradle build.gradle.kts composer.json) do (
+  if exist "%_pd%\%%M" goto :ipd_yes
+)
+exit /b 1
+:ipd_yes
+exit /b 0
+
+:is_under_root
+set "CLEANUP_PS_ROOT=%~1"
+set "CLEANUP_PS_PATH=%~2"
+if not defined CLEANUP_PS_ROOT exit /b 1
+if not defined CLEANUP_PS_PATH exit /b 1
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+powershell -NoProfile -NonInteractive -Command "$r=$env:CLEANUP_PS_ROOT; $p=$env:CLEANUP_PS_PATH; $r=$r -replace '\\+$',''; if($r.Length -lt 2){exit 1}; if($p -ieq $r){exit 0}; if($p.StartsWith($r+[char]92,[StringComparison]::OrdinalIgnoreCase)){exit 0}; exit 1" >nul 2>nul
+exit /b %errorlevel%
+
+:manifest_add
+set "CLEANUP_ADD_GROUP=%~1"
+set "CLEANUP_ADD_KIND=%~2"
+set "CLEANUP_ADD_PATH=%~3"
+goto :manifest_add_do
+:manifest_add_env
+:manifest_add_do
+set "_g=%CLEANUP_ADD_GROUP%"
+set "_k=%CLEANUP_ADD_KIND%"
+set "_p=%CLEANUP_ADD_PATH%"
+if not defined _g exit /b 1
+if not defined _p exit /b 1
+if not defined CLEANUP_MANIFEST exit /b 1
+if not defined CLEANUP_PATHS exit /b 1
+if /i not "%_k%"=="file" if /i not "%_k%"=="dir" exit /b 1
+if not "%_p:~2,1%"=="\" exit /b 1
+if "%_p:~0,1%"=="\" exit /b 1
+set "CLEANUP_PS_PATH=%_p%"
+call :is_bad_path_env
+if not errorlevel 1 exit /b 1
+if /i "%_k%"=="dir" goto :ma_chk_dir
+if not exist "%_p%" exit /b 1
+if exist "%_p%\" exit /b 1
+goto :ma_chk_ok
+:ma_chk_dir
+if not exist "%_p%\" exit /b 1
+:ma_chk_ok
+set "_dup=0"
+if not exist "%CLEANUP_PATHS%" goto :ma_not_dup
+for /f "usebackq delims=" %%A in ("%CLEANUP_PATHS%") do (
+  if /i "%%~A"=="%_p%" set "_dup=1"
+)
+:ma_not_dup
+if "%_dup%"=="1" exit /b 1
+set "CLEANUP_PS_PATH=%_p%"
+call :path_size_bytes_env
+if errorlevel 1 exit /b 1
+set "_sz=%CLEANUP_SIZE%"
+if not defined _sz exit /b 1
+for /f "delims=0123456789" %%X in ("%_sz%") do exit /b 1
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+set "CLEANUP_PS_KIND=%_k%"
+set "CLEANUP_PS_GROUP=%_g%"
+set "CLEANUP_PS_PATH=%_p%"
+set "CLEANUP_PS_SIZE=%_sz%"
+powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $tab=[string]([char]9); $line=$env:CLEANUP_PS_SIZE+$tab+$env:CLEANUP_PS_KIND+$tab+$env:CLEANUP_PS_GROUP+$tab+$env:CLEANUP_PS_PATH; [IO.File]::AppendAllText($env:CLEANUP_MANIFEST,$line+$crlf,$enc); [IO.File]::AppendAllText($env:CLEANUP_PATHS,$env:CLEANUP_PS_PATH+$crlf,$enc)" >nul 2>nul
+if errorlevel 1 exit /b 1
+set /a "CLEANUP_MANIFEST_COUNT+=1" >nul
+exit /b 0
+
+:manifest_finalize
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+if not defined CLEANUP_MANIFEST exit /b 1
+if not defined CLEANUP_TOTALS exit /b 1
+set "_out=%TEMP%\cleanup_ps_out.tmp"
+if defined CLEANUP_DIR set "_out=%CLEANUP_DIR%\ps_out.tmp"
+powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $man=$env:CLEANUP_MANIFEST; $tot=$env:CLEANUP_TOTALS; $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); $groups=@{}; $lines=New-Object System.Collections.ArrayList; if(Test-Path -LiteralPath $man){ $text=[IO.File]::ReadAllText($man,[Text.Encoding]::UTF8); foreach($ln in ($text -split '\r?\n')){ if([string]::IsNullOrEmpty($ln)){continue}; $f=$ln -split '\t',4; if($f.Count -lt 4){continue}; [long]$sz=0; [void][long]::TryParse($f[0],[ref]$sz); $kind=$f[1]; $grp=$f[2]; $path=$f[3]; if(-not $seen.Add($path)){continue}; [void]$lines.Add($sz.ToString([Globalization.CultureInfo]::InvariantCulture)+[char]9+$kind+[char]9+$grp+[char]9+$path); if(-not $groups.ContainsKey($grp)){ $groups[$grp]=@([long]0,0) }; $g=$groups[$grp]; $groups[$grp]=@(([long]$g[0]+$sz),([int]$g[1]+1)) } }; $crlf=[string]([char]13)+[string]([char]10); $content=''; if($lines.Count -gt 0){ $content=($lines -join $crlf)+$crlf }; [IO.File]::WriteAllText($man,$content,$enc); $out=New-Object System.Collections.ArrayList; $totalBytes=[long]0; $totalCount=[int]0; foreach($grp in @('2','3','4','5','6')){ if($groups.ContainsKey($grp)){ $g=$groups[$grp]; [void]$out.Add($grp+[char]9+$g[0]+[char]9+$g[1]); $totalBytes=$totalBytes+[long]$g[0]; $totalCount=$totalCount+[int]$g[1] } else { [void]$out.Add($grp+[char]9+'0'+[char]9+'0') } }; foreach($grp in $groups.Keys){ if($grp -notmatch '^[23456]$'){ $g=$groups[$grp]; [void]$out.Add($grp+[char]9+$g[0]+[char]9+$g[1]); $totalBytes=$totalBytes+[long]$g[0]; $totalCount=$totalCount+[int]$g[1] } }; [void]$out.Add('0'+[char]9+$totalBytes.ToString([Globalization.CultureInfo]::InvariantCulture)+[char]9+$totalCount.ToString([Globalization.CultureInfo]::InvariantCulture)); [IO.File]::WriteAllText($tot,(($out -join $crlf)+$crlf),$enc); Write-Output $totalCount.ToString([Globalization.CultureInfo]::InvariantCulture)" > "%_out%" 2>nul
+if errorlevel 1 goto :_no_ps
+set "CLEANUP_MANIFEST_COUNT=0"
+for /f "usebackq delims=" %%A in ("%_out%") do set "CLEANUP_MANIFEST_COUNT=%%A"
+exit /b 0
+
+:manifest_print_group
+set "CLEANUP_PS_GROUP=%~1"
+if not defined CLEANUP_PS_GROUP exit /b 1
+if not defined CLEANUP_MANIFEST exit /b 1
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+powershell -NoProfile -NonInteractive -Command "$man=$env:CLEANUP_MANIFEST; $grp=$env:CLEANUP_PS_GROUP; if(-not (Test-Path -LiteralPath $man)){exit 0}; $text=[IO.File]::ReadAllText($man,[Text.Encoding]::UTF8); foreach($ln in ($text -split '\r?\n')){ if([string]::IsNullOrEmpty($ln)){continue}; $f=$ln -split '\t',4; if($f.Count -lt 4){continue}; if($f[2] -ne $grp){continue}; $b=[double]$f[0]; $u=@('B','KB','MB','GB','TB'); $i=0; while($b -ge 1024 -and $i -lt 4){$b=$b/1024; $i++}; $s=$b.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture); $p=$f[3] -replace '[\x00-\x1F\x7F]','?'; Write-Output ('  '+$s+' '+$u[$i]+'  '+$p) }" 2>nul
+exit /b %errorlevel%
+
+:manifest_group_total
+set "CLEANUP_RESULT=0"
+if not defined CLEANUP_TOTALS exit /b 0
+if not exist "%CLEANUP_TOTALS%" exit /b 0
+for /f "usebackq tokens=1,2" %%A in ("%CLEANUP_TOTALS%") do (
+  if "%%A"=="%~1" set "CLEANUP_RESULT=%%B"
+)
+exit /b 0
+
+:manifest_total
+set "CLEANUP_RESULT=0"
+if not defined CLEANUP_TOTALS exit /b 0
+if not exist "%CLEANUP_TOTALS%" exit /b 0
+for /f "usebackq tokens=1,2" %%A in ("%CLEANUP_TOTALS%") do (
+  if "%%A"=="0" set "CLEANUP_RESULT=%%B"
+)
+exit /b 0
+
+:manifest_count
+set "CLEANUP_COUNT=0"
+if not defined CLEANUP_TOTALS exit /b 0
+if not exist "%CLEANUP_TOTALS%" exit /b 0
+for /f "usebackq tokens=1,3" %%A in ("%CLEANUP_TOTALS%") do (
+  if "%%A"=="0" set "CLEANUP_COUNT=%%B"
+)
+exit /b 0
+
+:ask_confirm
+set "CLEANUP_CONFIRMED=0"
+set "CLEANUP_INPUT="
+set /p "CLEANUP_INPUT=%~1"
+if /i "%CLEANUP_INPUT%"=="y" set "CLEANUP_CONFIRMED=1"
+exit /b 0
+
+:wait_enter
+set "CLEANUP_DUMMY="
+set /p "CLEANUP_DUMMY=Nhấn Enter để quay lại menu chính..."
+exit /b 0
+
+:clean_group
+set "CLEANUP_PS_GROUP=%~1"
+set "CLEANUP_MODULE=%~2"
+if not defined CLEANUP_MANIFEST exit /b 1
+if not defined CLEANUP_FREED_FILE exit /b 1
+if exist "%CLEANUP_MODULE%" goto :cg_ok
+echo [LỖI] Không tìm thấy module.
+exit /b 1
+:cg_ok
+if not exist "%CLEANUP_MANIFEST%" exit /b 0
+for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
+  if "%%C"=="%CLEANUP_PS_GROUP%" (
+    set "CLEANUP_CANDIDATE=%%D"
+    call "%CLEANUP_MODULE%" is_allowed
+    if errorlevel 1 (
+      set "CLEANUP_MSG_PREFIX=  [BỎ QUA] "
+      set "CLEANUP_MSG_PATH=%%D"
+      call :_print_path_msg
+    ) else (
+      set "CLEANUP_DELETE_KIND=%%B"
+      call :delete_record
+      if errorlevel 1 (
+        set "CLEANUP_MSG_PREFIX=  [LỖI] "
+        set "CLEANUP_MSG_PATH=%%D"
+        call :_print_path_msg
+      ) else (
+        >>"%CLEANUP_FREED_FILE%" echo(%%A
+        set "CLEANUP_MSG_PREFIX=  [ĐÃ XÓA] "
+        set "CLEANUP_MSG_PATH=%%D"
+        call :_print_path_msg
+      )
+    )
+  )
+)
+exit /b 0
+
+:delete_record
+set "_k="
+if defined CLEANUP_DELETE_KIND set "_k=%CLEANUP_DELETE_KIND%"
+if not defined _k set "_k=%~1"
+if not defined CLEANUP_CANDIDATE exit /b 1
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+set "CLEANUP_PS_PATH=%CLEANUP_CANDIDATE%"
+powershell -NoProfile -NonInteractive -Command "$p=$env:CLEANUP_PS_PATH; if([string]::IsNullOrEmpty($p)){exit 1}; if(-not [IO.Path]::IsPathRooted($p)){exit 1}; if($p -match '(^|[\\/])\.\.([\\/]|$)'){exit 1}; if($p -match '^[A-Za-z]:\\$'){exit 1}; $it=Get-Item -Force -LiteralPath $p -ErrorAction SilentlyContinue; if($null -eq $it){exit 1}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}; $cur=[IO.Path]::GetDirectoryName($p); while(-not [string]::IsNullOrEmpty($cur)){ $ci=Get-Item -Force -LiteralPath $cur -ErrorAction SilentlyContinue; if($null -eq $ci){exit 1}; if(($ci.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}; $n=[IO.Path]::GetDirectoryName($cur); if($n -eq $cur){break}; $cur=$n }; if($it.PSIsContainer){ try{ $q=New-Object System.Collections.Queue; $q.Enqueue($it.FullName); while($q.Count -gt 0){ $d=$q.Dequeue(); foreach($ch in (Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop)){ if(($ch.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}; if($ch.PSIsContainer){$q.Enqueue($ch.FullName)} } } } catch { exit 1 } }; exit 0" >nul 2>nul
+if errorlevel 1 exit /b 1
+if /i "%CLEANUP_PS_GROUP%"=="4" goto :dr_g4
+if /i "%_k%"=="file" goto :dr_file
+if /i "%_k%"=="dir" goto :dr_dir
+exit /b 1
+:dr_g4
+if /i "%_k%"=="file" goto :dr_g4_file
+if /i "%_k%"=="dir" goto :dr_g4_dir
+exit /b 1
+:dr_g4_file
+if not exist "%CLEANUP_CANDIDATE%" exit /b 1
+if exist "%CLEANUP_CANDIDATE%\" exit /b 1
+set "_fsz="
+for %%F in ("%CLEANUP_CANDIDATE%") do set "_fsz=%%~zF"
+if not "%_fsz%"=="0" exit /b 1
+del /f /q "%CLEANUP_CANDIDATE%" >nul 2>nul
+if exist "%CLEANUP_CANDIDATE%" exit /b 1
+exit /b 0
+:dr_g4_dir
+if not exist "%CLEANUP_CANDIDATE%\" exit /b 1
+rd "%CLEANUP_CANDIDATE%" >nul 2>nul
+if exist "%CLEANUP_CANDIDATE%\" exit /b 1
+exit /b 0
+:dr_file
+if not exist "%CLEANUP_CANDIDATE%" exit /b 1
+if exist "%CLEANUP_CANDIDATE%\" exit /b 1
+del /f /q "%CLEANUP_CANDIDATE%" >nul 2>nul
+if exist "%CLEANUP_CANDIDATE%" exit /b 1
+exit /b 0
+:dr_dir
+if not exist "%CLEANUP_CANDIDATE%\" exit /b 1
+rd /s /q "%CLEANUP_CANDIDATE%" >nul 2>nul
+if exist "%CLEANUP_CANDIDATE%\" exit /b 1
+exit /b 0
+
+:sum_freed
+set "CLEANUP_RESULT=0"
+if not defined CLEANUP_FREED_FILE exit /b 0
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+set "_out=%TEMP%\cleanup_ps_out.tmp"
+if defined CLEANUP_DIR set "_out=%CLEANUP_DIR%\ps_out.tmp"
+powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_FREED_FILE; [long]$sum=0; if(Test-Path -LiteralPath $f){ foreach($ln in [IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8)){ [long]$v=0; if([long]::TryParse($ln.Trim(),[ref]$v)){ $sum=$sum+$v } } }; Write-Output $sum.ToString([Globalization.CultureInfo]::InvariantCulture)" > "%_out%" 2>nul
+if errorlevel 1 goto :_no_ps
+for /f "usebackq delims=" %%A in ("%_out%") do set "CLEANUP_RESULT=%%A"
+exit /b 0
+
+:_print_path_msg
+set "CLEANUP_PS_PREFIX=%CLEANUP_MSG_PREFIX%"
+set "CLEANUP_PS_PATH=%CLEANUP_MSG_PATH%"
+where powershell >nul 2>nul
+if errorlevel 1 (
+  echo %CLEANUP_MSG_PREFIX%
+  exit /b 0
+)
+powershell -NoProfile -NonInteractive -Command "Write-Output ($env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'))" 2>nul
+exit /b 0
+
+:_no_ps
+echo [CẢNH BÁO] Không tìm thấy PowerShell - không thể thực hiện thao tác.
+exit /b 1
