@@ -107,7 +107,7 @@ _scan_group() {
 
 _scan_group_ui() {
   local g="$1"
-  local label="Đang quét Nhóm $g: $(_group_name "$g")"
+  local label="Đang quét Nhóm $g"
   local i ch
   if [ -t 1 ]; then
     (
@@ -119,7 +119,7 @@ _scan_group_ui() {
           2) ch='-' ;;
           3) ch='\' ;;
         esac
-        printf '\r  [%s] %s...' "$ch" "$label"
+        printf '\r  [%s] %s...\033[K' "$ch" "$label"
         i=$((i + 1))
         sleep 0.15 2>/dev/null || sleep 1
       done
@@ -127,11 +127,11 @@ _scan_group_ui() {
     _SPIN_PID=$!
     _scan_group "$g"
     _spin_stop
-    printf '\r  [✓] Đã quét Nhóm %s: %s\033[K\n' "$g" "$(_group_name "$g")"
+    printf '\r  [✓] Đã quét Nhóm %s\033[K\n' "$g"
   else
     printf '  [...] %s...\n' "$label"
     _scan_group "$g"
-    printf '  [✓] Đã quét Nhóm %s: %s\n' "$g" "$(_group_name "$g")"
+    printf '  [✓] Đã quét Nhóm %s\n' "$g"
   fi
 }
 
