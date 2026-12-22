@@ -127,9 +127,11 @@ if defined CLEANUP_DIR (
 )
 if "%_has_ps%"=="1" (
   set "CLEANUP_SPIN_DONE=%CLEANUP_DIR%\spin.done"
+  set "CLEANUP_SPIN_PID=%CLEANUP_DIR%\spin.pid"
   set "CLEANUP_SPIN_LABEL=Đang quét Nhóm %_sg%: %_nm%"
   if exist "%CLEANUP_SPIN_DONE%" del /f /q "%CLEANUP_SPIN_DONE%" >nul 2>nul
-  start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE; $lbl=$env:CLEANUP_SPIN_LABEL; $sp=@('|','/','-','\'); $i=0; while(-not (Test-Path -LiteralPath $f)){ if(-not [Console]::IsOutputRedirected){ [Console]::Write([string][char]13 + '  [' + $sp[$i % 4] + '] ' + $lbl + '...') }; Start-Sleep -Milliseconds 150; $i++ }"
+  if exist "%CLEANUP_SPIN_PID%" del /f /q "%CLEANUP_SPIN_PID%" >nul 2>nul
+  start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE; $pf=$env:CLEANUP_SPIN_PID; $lbl=$env:CLEANUP_SPIN_LABEL; $sp=@('|','/','-','\'); $i=0; Set-Content -LiteralPath $pf -Value $PID; $t0=Get-Date; while(-not (Test-Path -LiteralPath $f) -and ((Get-Date)-$t0).TotalSeconds -lt 600){ if(-not [Console]::IsOutputRedirected){ [Console]::Write([string][char]13 + '  [' + $sp[$i % 4] + '] ' + $lbl + '...') }; Start-Sleep -Milliseconds 150; $i++ }; Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue"
 ) else (
   echo   [...] Đang quét Nhóm %_sg%: %_nm%...
 )
@@ -140,7 +142,7 @@ if "%_sg%"=="5" call "%LIB%\group_packages.bat" scan
 if "%_sg%"=="6" call "%LIB%\group_trash.bat" scan
 if "%_has_ps%"=="1" (
   type nul > "%CLEANUP_SPIN_DONE%" 2>nul
-  powershell -NoProfile -NonInteractive -Command "Start-Sleep -Milliseconds 180; [Console]::Write([string][char]13 + '  [✓] Đã quét Nhóm ' + $env:CLEANUP_SPIN_SG + ': ' + $env:CLEANUP_SPIN_NM + '          ' + [Environment]::NewLine)" 2>nul
+  powershell -NoProfile -NonInteractive -Command "$pf=$env:CLEANUP_SPIN_PID; $n=0; while(-not (Test-Path -LiteralPath $pf) -and $n -lt 20){ Start-Sleep -Milliseconds 100; $n++ }; if(Test-Path -LiteralPath $pf){ $spid=[int](Get-Content -LiteralPath $pf | Select-Object -First 1); try{ Wait-Process -Id $spid -Timeout 3 -ErrorAction Stop }catch{}; if(Get-Process -Id $spid -ErrorAction SilentlyContinue){ try{ Stop-Process -Id $spid -Force -ErrorAction Stop }catch{} } }; [Console]::Write([string][char]13 + '  [✓] Đã quét Nhóm ' + $env:CLEANUP_SPIN_SG + ': ' + $env:CLEANUP_SPIN_NM + '          ' + [Environment]::NewLine)" 2>nul
 ) else (
   echo   [✓] Đã quét Nhóm %_sg%: %_nm%
 )
