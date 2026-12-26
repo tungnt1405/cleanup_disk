@@ -125,6 +125,7 @@ _scan_group_ui() {
   local label="$position/$total: $(_group_name "$g")"
   local i ch
   if [ -t 1 ]; then
+    printf '\r\033[K\033[?7l  [|] Đang quét %s...\033[?7h' "$label"
     (
       i=0
       while :; do
@@ -134,7 +135,7 @@ _scan_group_ui() {
           2) ch='-' ;;
           3) ch='\' ;;
         esac
-        printf '\r  [%s] Đang quét %s...\033[K' "$ch" "$label"
+        printf '\r  [%s' "$ch"
         i=$((i + 1))
         sleep 0.15 2>/dev/null || sleep 1
       done

@@ -21,6 +21,7 @@ Checks:
 - No empty tab field emitted in `group_trash.bat` (for /f delimiter safety)
 - No Firefox cache path under APPDATA / `$R`
 - Every caller of `:is_busy` / `:is_running` checks exact `%errorlevel% == "10"`
+- No unpaired `%` on any non-comment line (after removing `%%`, argument refs, and `%VAR%` refs)
 - Built-in self-test verifying the checker fails on deliberately broken copies
 """
 
@@ -83,6 +84,16 @@ def _strip_bat_comment(line: str) -> str:
     if stripped.startswith("::") or re.match(r"^rem(\s|$)", stripped, re.IGNORECASE):
         return ""
     return line
+
+
+def _has_unpaired_percent(code: str) -> bool:
+    """Return True if a non-comment batch line contains a leftover unpaired '%'."""
+    s = code.replace("%%", "")
+    # Remove argument refs: %*, %0..%9, %~1, %~dp0, %~nx1, %~$PATH:1, etc.
+    s = re.sub(r"%(?:\*|~[fdpnxsatz]*(?:\$[A-Za-z_][A-Za-z0-9_]*:)?[0-9]|[0-9])", "", s, flags=re.IGNORECASE)
+    # Remove variable refs: %NAME%, %NAME:~0,1%, %NAME:a=b%, etc.
+    s = re.sub(r"%[A-Za-z_][A-Za-z0-9_.()\[\]-]*(?::[^%\r\n]*)?%", "", s)
+    return "%" in s
 
 
 def _extract_labels(text: str) -> set[str]:
@@ -236,6 +247,10 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
         if re.search(r"(\becho\b|Write-Output\b|\[Console\]::Write|\bset\s+\"[^\"]*LABEL=)", code, re.IGNORECASE):
             if re.search(r"nhóm\s+(?:\d|%|'\s*\+)", code, re.IGNORECASE):
                 errors.append(f"line {lineno}: user-visible output/label contains 'nhóm' followed by a group number")
+
+        # No unpaired '%' on a non-comment line
+        if _has_unpaired_percent(code):
+            errors.append(f"line {lineno}: unpaired '%' (escape literal '%' as '%%' in batch files)")
 
         # Check PowerShell commands before stripping quotes/comments further
         if re.search(r"\bpowershell\b", code, re.IGNORECASE) and re.search(r"-Command\b", code, re.IGNORECASE):
@@ -473,6 +488,11 @@ def run_self_test() -> list[str]:
                 b"@echo off\r\ncall :is_running\r\nif errorlevel 1 goto :eof\r\n:is_running\r\nexit /b 10\r\n",
                 '=="10"',
             ),
+            (
+                "unpaired_percent",
+                b'@echo off\r\npowershell -NoProfile -Command "$sp=@(\'|\',\'/\'); Write-Output $sp[$i % 4]"\r\n',
+                "unpaired '%'",
+            ),
         ]
 
         for name, content, expected_substr in cases:
@@ -582,7 +602,7 @@ def main() -> int:
             print(f"FAIL: {msg}")
         all_errors.extend(st_failures)
     else:
-        print("PASS: self-tests (22/22 negative cases caught)")
+        print("PASS: self-tests (23/23 negative cases caught)")
 
     print(f"Checking {len(targets)} batch file(s)...")
     for target in targets:
