@@ -324,6 +324,7 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
                 cnt = text.count(f"'{fname}'")
                 if cnt != 2:
                     errors.append(f"report.bat must list '{fname}' in both $known arrays (found {cnt})")
+            errors.extend(_check_report_trash_unreadable(text))
 
     errors.extend(_check_set_p_errorlevel(text))
     errors.extend(_check_busy_running_callers(text))
@@ -474,6 +475,19 @@ def _check_cleanup_menu(text: str) -> list[str]:
                 if nxt not in visited:
                     queue.append(nxt)
 
+    return errs
+
+
+def _check_report_trash_unreadable(text: str) -> list[str]:
+    errs: list[str] = []
+    wg = _extract_label_block(text, "write_group")
+    ws = _extract_label_block(text, "write_summary")
+    if "CLEANUP_TRASH_UNREADABLE" not in wg or "Không đọc được thùng rác; có thể vẫn còn dữ liệu bên trong." not in wg:
+        errs.append("report.bat :write_group must handle CLEANUP_TRASH_UNREADABLE for unreadable trash")
+    if "Có thùng rác không đọc được; danh sách có thể thiếu." not in wg:
+        errs.append("report.bat :write_group must include partial unreadable warning")
+    if "CLEANUP_TRASH_UNREADABLE" not in ws or ": không đọc được" not in ws or ", có phần không đọc được" not in ws:
+        errs.append("report.bat :write_summary must handle CLEANUP_TRASH_UNREADABLE for unreadable and partial trash")
     return errs
 
 
@@ -669,6 +683,31 @@ def run_self_test() -> list[str]:
         if not any("menu 1 path" in e and "_helper" in e for e in errs_k1h):
             failures.append(f"self-test 'key1_helper_menu' expected menu 1 path error, got {errs_k1h}")
 
+        # Negative self-test: report.bat missing CLEANUP_TRASH_UNREADABLE handling must fail
+        sub_rtr = tmp_path / "lib"
+        sub_rtr.mkdir()
+        f_rtr = sub_rtr / "report.bat"
+        f_rtr.write_bytes(
+            (
+                "@echo off\r\n"
+                + ":write_group\r\necho hi\r\n"
+                + ":write_summary\r\necho hi\r\n"
+                + "".join(
+                    f"rem '{fn}' '{fn}'\r\n"
+                    for fn in (
+                        "xem-thu-muc-lon.txt",
+                        "cache-trinh-duyet.txt",
+                        "du-lieu-lon.txt",
+                        "cap-nhat-he-dieu-hanh.txt",
+                        "du-an-trong-thung-rac.txt",
+                    )
+                )
+            ).encode("utf-8")
+        )
+        errs_rtr = check_file(f_rtr, common_dispatch)
+        if not any("CLEANUP_TRASH_UNREADABLE" in e for e in errs_rtr):
+            failures.append(f"self-test 'report_trash_unreadable' expected CLEANUP_TRASH_UNREADABLE error, got {errs_rtr}")
+
         # Positive self-test: escaped ^) and quoted ")" inside a block must pass
         pos_paren = tmp_path / "pos_echo_paren.bat"
         pos_paren.write_bytes(
@@ -716,7 +755,7 @@ def main() -> int:
             print(f"FAIL: {msg}")
         all_errors.extend(st_failures)
     else:
-        print("PASS: self-tests (26/26 negative + 1 positive case caught)")
+        print("PASS: self-tests (27/27 negative + 1 positive case caught)")
 
     print(f"Checking {len(targets)} batch file(s)...")
     for target in targets:

@@ -97,6 +97,7 @@ _reset_manifest() {
   : > "$PATHS"
   MANIFEST_COUNT=0
   CLEAN_FREED=0
+  GROUP_TRASH_UNREADABLE=0
   report_reset
 }
 
