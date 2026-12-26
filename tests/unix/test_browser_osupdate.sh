@@ -711,6 +711,336 @@ test_browser_unknown_path_is_running() {
   return 0
 }
 
+_setup_elevated_sandbox() {
+  local root="$1"
+  mkdir -p "$root/app/sh" "$root/root_home" "$root/users/alice" "$root/users/bob" "$root/tmp" "$root/reports"
+  cp "$SCRIPT_DIR/cleanup.sh" "$root/app/cleanup.sh"
+  cp -R "$SCRIPT_DIR/sh/"* "$root/app/sh/"
+  chmod +x "$root/app/cleanup.sh"
+  # Patch sandbox copy only: set CLEANUP_ELEVATED=1 after startup and stub _gs_other_users to fake homes
+  awk -v users_dir="$root/users" -v reports_dir="$root/reports" '
+    /^BANNER=/ {
+      print "CLEANUP_ELEVATED=1"
+      print "CLEANUP_OS=Darwin"
+      print "CLEANUP_LARGE_MIN_BYTES=1"
+      print "_gs_other_users() {"
+      print "  printf \"%s\\n\" \"" users_dir "/alice\""
+      print "  printf \"%s\\n\" \"" users_dir "/bob\""
+      print "}"
+      print "report_root() { printf \"%s\\n\" \"" reports_dir "\"; }"
+      print "group_os_update_actions() { :; }"
+      print "group_os_update_busy() { return 1; }"
+      print "pgrep() { return 1; }"
+    }
+    { print }
+  ' "$root/app/cleanup.sh" > "$root/app/cleanup.sh.tmp" && mv "$root/app/cleanup.sh.tmp" "$root/app/cleanup.sh"
+  chmod +x "$root/app/cleanup.sh"
+
+  # Fake browser caches for alice and bob
+  mkdir -p "$root/users/alice/Library/Caches/Google/Chrome/Default/Cache"
+  mkdir -p "$root/users/alice/Library/Caches/Google/Chrome/Default/Cookies"
+  mkdir -p "$root/users/alice/Library/Caches/Google/Chrome/Default/History"
+  printf 'a-cookie' > "$root/users/alice/Library/Caches/Google/Chrome/Default/Cookies/keep"
+  printf 'a-history' > "$root/users/alice/Library/Caches/Google/Chrome/Default/History/keep"
+  dd if=/dev/zero of="$root/users/alice/Library/Caches/Google/Chrome/Default/Cache/data.bin" bs=1024 count=512 >/dev/null 2>&1
+
+  mkdir -p "$root/users/bob/Library/Caches/Google/Chrome/Default/Cache"
+  mkdir -p "$root/users/bob/Library/Caches/Google/Chrome/Default/Cookies"
+  mkdir -p "$root/users/bob/Library/Caches/Google/Chrome/Default/History"
+  printf 'b-cookie' > "$root/users/bob/Library/Caches/Google/Chrome/Default/Cookies/keep"
+  printf 'b-history' > "$root/users/bob/Library/Caches/Google/Chrome/Default/History/keep"
+  dd if=/dev/zero of="$root/users/bob/Library/Caches/Google/Chrome/Default/Cache/data.bin" bs=1024 count=1024 >/dev/null 2>&1
+
+  # Fake large data for alice (smaller) and bob (larger)
+  mkdir -p "$root/users/alice/.cache/huggingface/hub"
+  dd if=/dev/zero of="$root/users/alice/.cache/huggingface/hub/model.bin" bs=1024 count=512 >/dev/null 2>&1
+  mkdir -p "$root/users/bob/Library/Caches/ms-playwright"
+  dd if=/dev/zero of="$root/users/bob/Library/Caches/ms-playwright/browser.bin" bs=1024 count=2048 >/dev/null 2>&1
+}
+
+test_elevated_menus_scan_multiple_users() {
+  local root="$SANDBOX/elev-scan"
+  _setup_elevated_sandbox "$root" || return 1
+  local out_m1 out_m9 out_m10 run_dir
+  out_m1=$(HOME="$root/root_home" TMPDIR="$root/tmp" sh -c 'printf "1\n\n12\n" | "$1"' _ "$root/app/cleanup.sh" 2>&1) || return 1
+  contains "$out_m1" '[6/8] Cache trình duyệt' || return 1
+  contains "$out_m1" '(2 mục)' || return 1
+  contains "$out_m1" '[7/8] Dữ liệu lớn' || return 1
+  run_dir=$(find "$root/reports" -type f -name 'cache-trinh-duyet.txt' 2>/dev/null | head -n 1)
+  [ -n "$run_dir" ] || return 1
+  run_dir=$(dirname "$run_dir")
+  [ -f "$run_dir/cache-trinh-duyet.txt" ] || return 1
+  [ -f "$run_dir/du-lieu-lon.txt" ] || return 1
+  grep -Fq 'Google Chrome (user: alice)' "$run_dir/cache-trinh-duyet.txt" || return 1
+  grep -Fq 'Google Chrome (user: bob)' "$run_dir/cache-trinh-duyet.txt" || return 1
+  grep -Fq "$root/users/alice/.cache/huggingface/hub" "$run_dir/du-lieu-lon.txt" || return 1
+  grep -Fq "$root/users/bob/Library/Caches/ms-playwright" "$run_dir/du-lieu-lon.txt" || return 1
+
+  out_m9=$(HOME="$root/root_home" TMPDIR="$root/tmp" sh -c 'printf "9\n\n\n12\n" | "$1"' _ "$root/app/cleanup.sh" 2>&1) || return 1
+  contains "$out_m9" 'Google Chrome (user: alice)' || return 1
+  contains "$out_m9" 'Google Chrome (user: bob)' || return 1
+  contains "$out_m9" '[1] ' || return 1
+  contains "$out_m9" '[2] ' || return 1
+
+  out_m10=$(HOME="$root/root_home" TMPDIR="$root/tmp" sh -c 'printf "10\n\n\n12\n" | "$1"' _ "$root/app/cleanup.sh" 2>&1) || return 1
+  contains "$out_m10" "$root/users/bob/Library/Caches/ms-playwright" || return 1
+  contains "$out_m10" "$root/users/alice/.cache/huggingface/hub" || return 1
+  # Verify bob (larger) appears before alice (smaller)
+  local line_bob line_alice
+  line_bob=$(printf '%s\n' "$out_m10" | grep -nF "$root/users/bob/Library/Caches/ms-playwright" | head -n 1 | cut -d: -f1)
+  line_alice=$(printf '%s\n' "$out_m10" | grep -nF "$root/users/alice/.cache/huggingface/hub" | head -n 1 | cut -d: -f1)
+  [ -n "$line_bob" ] && [ -n "$line_alice" ] && [ "$line_bob" -lt "$line_alice" ] || return 1
+  return 0
+}
+
+test_elevated_delete_one_user_keeps_other() {
+  local root="$SANDBOX/elev-del"
+  _setup_elevated_sandbox "$root" || return 1
+  # Menu 9: select entry 1 (alice's Chrome) and confirm XOA
+  HOME="$root/root_home" TMPDIR="$root/tmp" sh -c 'printf "9\n1\nXOA\n\n12\n" | "$1"' _ "$root/app/cleanup.sh" >/dev/null 2>&1 || return 1
+  [ ! -e "$root/users/alice/Library/Caches/Google/Chrome/Default/Cache" ] || return 1
+  [ -e "$root/users/alice/Library/Caches/Google/Chrome/Default/Cookies/keep" ] || return 1
+  [ -e "$root/users/alice/Library/Caches/Google/Chrome/Default/History/keep" ] || return 1
+  [ -d "$root/users/bob/Library/Caches/Google/Chrome/Default/Cache" ] || return 1
+
+  # Menu 10: select entry 2 (alice's smaller large data) and confirm XOA; bob's remains
+  HOME="$root/root_home" TMPDIR="$root/tmp" sh -c 'printf "10\n2\nXOA\n\n12\n" | "$1"' _ "$root/app/cleanup.sh" >/dev/null 2>&1 || return 1
+  [ ! -e "$root/users/alice/.cache/huggingface/hub" ] || return 1
+  [ -d "$root/users/bob/Library/Caches/ms-playwright" ] || return 1
+  return 0
+}
+
+test_not_elevated_excludes_other_users() {
+  local original_os="${CLEANUP_OS:-}"
+  local original_elev="${CLEANUP_ELEVATED:-0}"
+  local root="$SANDBOX/no-elev"
+  local alice="$root/alice"
+  mkdir -p "$alice/Library/Caches/Google/Chrome/Default/Cache" "$alice/.cache/huggingface/hub"
+  dd if=/dev/zero of="$alice/Library/Caches/Google/Chrome/Default/Cache/data.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$alice/.cache/huggingface/hub/model.bin" bs=1024 count=64 >/dev/null 2>&1
+  CLEANUP_OS=Darwin
+  CLEANUP_ELEVATED=0
+  CLEANUP_LARGE_MIN_BYTES=1
+  _gs_other_users() { printf '%s\n' "$alice"; }
+  reset_manifest
+  group_browser_scan
+  if grep -Fq "$alice" "$PATHS"; then unset -f _gs_other_users; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  if group_browser_confirm_allowed "$alice/Library/Caches/Google/Chrome/Default/Cache"; then unset -f _gs_other_users; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  if ! group_browser_blocked "$alice/Library/Caches/Google/Chrome/Default/Cache"; then unset -f _gs_other_users; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  reset_manifest
+  group_large_scan
+  if grep -Fq "$alice" "$PATHS"; then unset -f _gs_other_users; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  if group_large_allowed "$alice/.cache/huggingface/hub"; then unset -f _gs_other_users; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  if _group_large_category "$alice/.cache/huggingface/hub" >/dev/null 2>&1; then unset -f _gs_other_users; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  unset -f _gs_other_users
+  CLEANUP_ELEVATED="$original_elev"
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  return 0
+}
+
+test_elevated_symlink_in_other_user_refused() {
+  local original_os="${CLEANUP_OS:-}"
+  local original_elev="${CLEANUP_ELEVATED:-0}"
+  local root="$SANDBOX/elev-sym"
+  local alice="$root/alice"
+  local real_cache="$root/real_cache"
+  local real_prof="$root/real_prof"
+  local real_large="$root/real_large"
+  mkdir -p "$alice/Library/Caches/Google/Chrome/Default/Cookies" "$alice/Library/Caches/Google/Chrome/Default/History"
+  mkdir -p "$real_cache" "$real_prof/Cache" "$real_large" "$alice/.cache/huggingface"
+  printf 'c' > "$alice/Library/Caches/Google/Chrome/Default/Cookies/keep"
+  printf 'h' > "$alice/Library/Caches/Google/Chrome/Default/History/keep"
+  dd if=/dev/zero of="$real_cache/data.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$real_prof/Cache/data.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$real_large/model.bin" bs=1024 count=64 >/dev/null 2>&1
+  ln -s "$real_cache" "$alice/Library/Caches/Google/Chrome/Default/Cache"
+  ln -s "$real_prof" "$alice/Library/Caches/Google/Chrome/ProfileSym"
+  ln -s "$real_large" "$alice/.cache/huggingface/hub"
+  CLEANUP_OS=Darwin
+  CLEANUP_ELEVATED=1
+  CLEANUP_LARGE_MIN_BYTES=1
+  _gs_other_users() { printf '%s\n' "$alice"; }
+  pgrep() { return 1; }
+  reset_manifest
+  group_browser_scan
+  if grep -Fq "$alice" "$PATHS"; then unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  if group_browser_confirm_allowed "$alice/Library/Caches/Google/Chrome/Default/Cache"; then unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  if group_browser_confirm_allowed "$alice/Library/Caches/Google/Chrome/ProfileSym/Cache"; then unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  reset_manifest
+  group_large_scan
+  if grep -Fq "$alice" "$PATHS"; then unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  if group_large_allowed "$alice/.cache/huggingface/hub"; then unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; fi
+  [ -e "$alice/Library/Caches/Google/Chrome/Default/Cookies/keep" ] || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  [ -e "$alice/Library/Caches/Google/Chrome/Default/History/keep" ] || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  unset -f _gs_other_users pgrep
+  CLEANUP_ELEVATED="$original_elev"
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  return 0
+}
+
+test_elevated_running_app_guard_skips() {
+  local original_os="${CLEANUP_OS:-}"
+  local original_elev="${CLEANUP_ELEVATED:-0}"
+  local root="$SANDBOX/elev-run"
+  local alice="$root/alice"
+  local chrome="$alice/Library/Caches/Google/Chrome/Default/Cache"
+  local model="$alice/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel"
+  mkdir -p "$chrome" "$model"
+  dd if=/dev/zero of="$chrome/data.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$model/model.bin" bs=1024 count=64 >/dev/null 2>&1
+  CLEANUP_OS=Darwin
+  CLEANUP_ELEVATED=1
+  CLEANUP_LARGE_MIN_BYTES=1
+  _gs_other_users() { printf '%s\n' "$alice"; }
+  pgrep() { return 0; }
+  local out_b out_l
+  out_b=$(printf '1\nXOA\n' | group_browser_menu 2>&1) || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  contains "$out_b" 'Google Chrome (user: alice)' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  contains "$out_b" '[ĐANG CHẠY - sẽ bỏ qua]' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  [ -d "$chrome" ] || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  out_l=$(printf '1\nXOA\n' | group_large_menu 2>&1) || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  contains "$out_l" '[ĐANG CHẠY - sẽ bỏ qua]' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  [ -d "$model" ] || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  unset -f _gs_other_users pgrep
+  CLEANUP_ELEVATED="$original_elev"
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  return 0
+}
+
+test_elevated_current_home_not_duplicated() {
+  local original_os="${CLEANUP_OS:-}"
+  local original_elev="${CLEANUP_ELEVATED:-0}"
+  local original_home="$HOME"
+  local root="$SANDBOX/elev-dup"
+  local cur_home="$root/cur"
+  local alice="$root/alice"
+  mkdir -p "$cur_home/Library/Caches/Google/Chrome/Default/Cache" "$cur_home/.cache/huggingface/hub"
+  mkdir -p "$alice/Library/Caches/Google/Chrome/Default/Cache" "$alice/.cache/huggingface/hub"
+  dd if=/dev/zero of="$cur_home/Library/Caches/Google/Chrome/Default/Cache/data.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$cur_home/.cache/huggingface/hub/model.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$alice/Library/Caches/Google/Chrome/Default/Cache/data.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$alice/.cache/huggingface/hub/model.bin" bs=1024 count=64 >/dev/null 2>&1
+  HOME="$cur_home"
+  CLEANUP_OS=Darwin
+  CLEANUP_ELEVATED=1
+  CLEANUP_LARGE_MIN_BYTES=1
+  _gs_other_users() {
+    printf '%s\n' "$cur_home"
+    printf '%s\n' "$alice"
+    printf '%s\n' "$alice"
+  }
+  pgrep() { return 1; }
+  reset_manifest
+  group_browser_scan
+  local b_count
+  b_count=$(manifest_count)
+  if [ "$b_count" -ne 2 ]; then
+    HOME="$original_home"; unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1
+  fi
+  local names_f="$CLEANUP_DIR/dup.names" body_f="$CLEANUP_DIR/dup.body"
+  _gb_build_report "$names_f" "$body_f" 0
+  if [ "$_GB_COUNT" -ne 2 ]; then
+    HOME="$original_home"; unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1
+  fi
+  # Current HOME keeps today's label without "(user: ...)"
+  if ! grep -Eq '\[1\] [0-9.]+ [A-Z]+  Google Chrome$' "$body_f"; then
+    HOME="$original_home"; unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1
+  fi
+  grep -Fq 'Google Chrome (user: alice)' "$body_f" || {
+    HOME="$original_home"; unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1
+  }
+  reset_manifest
+  group_large_scan
+  local l_count
+  l_count=$(manifest_count)
+  HOME="$original_home"
+  unset -f _gs_other_users pgrep
+  CLEANUP_ELEVATED="$original_elev"
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  [ "$l_count" -eq 2 ]
+}
+
+test_elevated_menu3_excludes_group8_and_9() {
+  local root="$SANDBOX/elev-m3"
+  _setup_elevated_sandbox "$root" || return 1
+  local out
+  out=$(HOME="$root/root_home" TMPDIR="$root/tmp" sh -c 'printf "1\n\n3\nn\n\n12\n" | "$1"' _ "$root/app/cleanup.sh" 2>&1) || return 1
+  contains "$out" '[6/8] Cache trình duyệt' || return 1
+  contains "$out" '[7/8] Dữ liệu lớn' || return 1
+  local m3_part
+  m3_part=$(printf '%s\n' "$out" | awk '/^\[1\/5\]/{flag=1} flag{print}')
+  if contains "$m3_part" "$root/users/alice/Library/Caches/Google/Chrome"; then return 1; fi
+  if contains "$m3_part" "$root/users/bob/Library/Caches/Google/Chrome"; then return 1; fi
+  if contains "$m3_part" "$root/users/alice/.cache/huggingface/hub"; then return 1; fi
+  if contains "$m3_part" "$root/users/bob/Library/Caches/ms-playwright"; then return 1; fi
+  return 0
+}
+
+test_env_homes_cache_ignored() {
+  local root="$SANDBOX/env-cache"
+  local attacker="$root/attacker"
+  local cur_home="$root/cur_home"
+  local app="$root/app"
+  local reports="$root/reports"
+  mkdir -p "$app/sh" "$cur_home" "$root/tmp" "$reports"
+  mkdir -p "$attacker/Library/Caches/Google/Chrome/Default/Cache"
+  mkdir -p "$attacker/.cache/huggingface/hub"
+  dd if=/dev/zero of="$attacker/Library/Caches/Google/Chrome/Default/Cache/data.bin" bs=1024 count=64 >/dev/null 2>&1
+  dd if=/dev/zero of="$attacker/.cache/huggingface/hub/model.bin" bs=1024 count=64 >/dev/null 2>&1
+  cp "$SCRIPT_DIR/cleanup.sh" "$app/cleanup.sh"
+  cp -R "$SCRIPT_DIR/sh/"* "$app/sh/"
+  chmod +x "$app/cleanup.sh"
+  awk -v reports_dir="$reports" '
+    /^BANNER=/ {
+      print "CLEANUP_ELEVATED=0"
+      print "CLEANUP_OS=Darwin"
+      print "CLEANUP_LARGE_MIN_BYTES=1"
+      print "report_root() { printf \"%s\\n\" \"" reports_dir "\"; }"
+      print "group_os_update_actions() { :; }"
+      print "group_os_update_busy() { return 1; }"
+      print "pgrep() { return 1; }"
+    }
+    { print }
+  ' "$app/cleanup.sh" > "$app/cleanup.sh.tmp" && mv "$app/cleanup.sh.tmp" "$app/cleanup.sh"
+  chmod +x "$app/cleanup.sh"
+
+  local out_m1 out_m9 out_m10
+  out_m1=$(HOME="$cur_home" TMPDIR="$root/tmp" _GB_HOMES_CACHE="$attacker" _GL_HOMES_CACHE="$attacker" sh -c 'printf "1\n\n12\n" | "$1"' _ "$app/cleanup.sh" 2>&1) || return 1
+  if contains "$out_m1" "$attacker"; then return 1; fi
+  if find "$reports" -type f -name 'cache-trinh-duyet.txt' 2>/dev/null | grep -q .; then return 1; fi
+  if find "$reports" -type f -name 'du-lieu-lon.txt' 2>/dev/null | grep -q .; then return 1; fi
+
+  out_m9=$(HOME="$cur_home" TMPDIR="$root/tmp" _GB_HOMES_CACHE="$attacker" _GL_HOMES_CACHE="$attacker" sh -c 'printf "9\n\n12\n" | "$1"' _ "$app/cleanup.sh" 2>&1) || return 1
+  if contains "$out_m9" 'Google Chrome'; then return 1; fi
+  contains "$out_m9" 'Không tìm thấy cache trình duyệt nào.' || return 1
+
+  out_m10=$(HOME="$cur_home" TMPDIR="$root/tmp" _GB_HOMES_CACHE="$attacker" _GL_HOMES_CACHE="$attacker" sh -c 'printf "10\n\n12\n" | "$1"' _ "$app/cleanup.sh" 2>&1) || return 1
+  if contains "$out_m10" "$attacker"; then return 1; fi
+  contains "$out_m10" 'Không tìm thấy dữ liệu lớn nào.' || return 1
+
+  # Also check allowlist functions directly when libraries are freshly sourced with env vars set
+  HOME="$cur_home" CLEANUP_OS=Darwin CLEANUP_ELEVATED=0 CLEANUP_LARGE_MIN_BYTES=1 \
+    _GB_HOMES_CACHE="$attacker" _GL_HOMES_CACHE="$attacker" \
+    bash -c '
+      . "$1/sh/lib/common.sh"
+      . "$1/sh/lib/group_browser.sh"
+      . "$1/sh/lib/group_large.sh"
+      pgrep() { return 1; }
+      common_init >/dev/null || exit 2
+      if group_browser_confirm_allowed "$2/Library/Caches/Google/Chrome/Default/Cache"; then
+        common_cleanup
+        exit 1
+      fi
+      if group_large_allowed "$2/.cache/huggingface/hub"; then
+        common_cleanup
+        exit 1
+      fi
+      common_cleanup
+      exit 0
+    ' _ "$app" "$attacker" || return 1
+  return 0
+}
+
 run_case 'menu contract maps and rejects keys' test_menu_contract
 run_case 'browser picker deletes only selected cache leaves' test_browser_picker
 run_case 'browser process detection fails closed' test_browser_process_fail_closed
@@ -726,6 +1056,14 @@ run_case 'macOS fixed roots ignore environment variables' test_macos_fixed_roots
 run_case 'browser and OS update helpers keep caller variables unchanged' test_variable_scopes_do_not_leak
 run_case 'OS update cancel and busy recheck omit freed-space output' test_os_update_cancel_and_busy_do_not_report_freed
 run_case 'unknown browser path fails closed as running' test_browser_unknown_path_is_running
+run_case 'elevated menus 1, 9, 10 scan multiple fake users' test_elevated_menus_scan_multiple_users
+run_case 'elevated delete one user leaves other user intact' test_elevated_delete_one_user_keeps_other
+run_case 'not elevated excludes other users and allowlist refuses' test_not_elevated_excludes_other_users
+run_case 'elevated symlink in other user home is refused' test_elevated_symlink_in_other_user_refused
+run_case 'elevated running-app guard skips other user entries' test_elevated_running_app_guard_skips
+run_case 'elevated current home is not duplicated and keeps label' test_elevated_current_home_not_duplicated
+run_case 'elevated menu 3 after menu 1 excludes groups 8 and 9' test_elevated_menu3_excludes_group8_and_9
+run_case 'exported _GB_HOMES_CACHE and _GL_HOMES_CACHE are ignored' test_env_homes_cache_ignored
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'FAIL: %d test case(s)\n' "$FAILURES"
