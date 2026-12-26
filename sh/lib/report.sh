@@ -257,7 +257,7 @@ manifest_group_count() {
 report_write_group() {
   local g="${1:-}"
   local gname="${2:-}"
-  local fname fpath cnt gt pretty sz kind grp p ok=1
+  local fname fpath cnt gt pretty sz kind grp p ok=1 trash_unr=0 os=""
   [ "${REPORT_ACTIVE:-0}" = "1" ] || return 1
   [ -n "${REPORT_RUN_DIR:-}" ] || return 1
   fname=$(report_group_filename "$g") || return 1
@@ -269,22 +269,37 @@ report_write_group() {
   cnt=$(manifest_group_count "$g")
   gt=$(manifest_group_total "$g")
   pretty=$(format_bytes "$gt")
+  if [ "$g" = "6" ] && command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
+    trash_unr=1
+    os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  fi
   {
     printf '%s\n' "$gname" &&
     printf 'Thời gian: %s\n' "${REPORT_TIMESTAMP:-}" &&
-    printf 'Số mục: %s\n' "$cnt" &&
-    printf 'Tổng dung lượng: %s\n' "$pretty" &&
-    printf '\n' &&
-    if [ "$cnt" -eq 0 ]; then
-      printf 'Không có mục nào.\n'
-    else
-      if [ -f "$MANIFEST" ]; then
-        while IFS=$'\t' read -r -d '' sz kind grp p; do
-          [ "$grp" = "$g" ] || continue
-          printf '  %s  %s\n' "$(format_bytes "$sz")" "$(sanitize_display "$p")" || { ok=0; break; }
-        done < "$MANIFEST"
+    if [ "$trash_unr" -eq 1 ] && [ "$cnt" -eq 0 ]; then
+      printf '\n' &&
+      printf 'Không đọc được thùng rác; có thể vẫn còn dữ liệu bên trong.\n' &&
+      if [ "$os" = "Darwin" ]; then
+        printf 'Hãy cấp Full Disk Access cho Terminal, hoặc mở Finder và chọn Dọn sạch Thùng rác.\n'
       fi
-      [ "$ok" -eq 1 ]
+    else
+      printf 'Số mục: %s\n' "$cnt" &&
+      printf 'Tổng dung lượng: %s\n' "$pretty" &&
+      printf '\n' &&
+      if [ "$cnt" -eq 0 ]; then
+        printf 'Không có mục nào.\n'
+      else
+        if [ "$trash_unr" -eq 1 ]; then
+          printf 'Có thùng rác không đọc được; danh sách có thể thiếu.\n'
+        fi &&
+        if [ -f "$MANIFEST" ]; then
+          while IFS=$'\t' read -r -d '' sz kind grp p; do
+            [ "$grp" = "$g" ] || continue
+            printf '  %s  %s\n' "$(format_bytes "$sz")" "$(sanitize_display "$p")" || { ok=0; break; }
+          done < "$MANIFEST"
+        fi
+        [ "$ok" -eq 1 ]
+      fi
     fi
   } > "$fpath" 2>/dev/null
   if [ "$?" -eq 0 ] && [ "$ok" -eq 1 ]; then
@@ -327,7 +342,15 @@ report_write_summary() {
         fi
         gt=$(manifest_group_total "$g")
         pretty=$(format_bytes "$gt")
-        printf '[%s/%s] %s: %s (%s mục)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
+        if [ "$g" = "6" ] && command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
+          if [ "$cnt" -eq 0 ]; then
+            printf '[%s/%s] %s: không đọc được\n' "$index" "$total_groups" "$gname" || { ok=0; break; }
+          else
+            printf '[%s/%s] %s: %s (%s mục, có phần không đọc được)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
+          fi
+        else
+          printf '[%s/%s] %s: %s (%s mục)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
+        fi
       fi
     done &&
     [ "$ok" -eq 1 ] &&

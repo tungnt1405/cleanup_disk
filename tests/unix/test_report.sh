@@ -1193,5 +1193,213 @@ else
   fail "menu R: failed to remove runs with new report files"
 fi
 
+# =========================================================================
+# 15. Unreadable trash in 5-thung-rac.txt and tong-ket.txt (cases 1-4)
+# =========================================================================
+TR_EMPTY_HOME="$SANDBOX/tr_empty_home"
+mkdir -p "$TR_EMPTY_HOME"
+TR_PARTIAL_FILE="$SANDBOX/tr_partial_item.tmp"
+printf 'trash item content\n' > "$TR_PARTIAL_FILE"
+
+# Helper: check unreadable 0-item report files
+_check_trash_unr_empty() {
+  local label="$1"
+  local run_dir="$2"
+  local pos="$3"
+  local expect_macos="$4"
+  local f5="$run_dir/5-thung-rac.txt"
+  local ft="$run_dir/tong-ket.txt"
+  local ok=1
+  [ -f "$f5" ] && [ -f "$ft" ] || { fail "$label: missing 5-thung-rac.txt or tong-ket.txt"; return; }
+  grep -Fq "Thùng rác" "$f5" || ok=0
+  grep -Eq '^Thời gian: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$' "$f5" || ok=0
+  grep -Fq "Không đọc được thùng rác; có thể vẫn còn dữ liệu bên trong." "$f5" || ok=0
+  if grep -Fq "Số mục:" "$f5" || grep -Fq "Tổng dung lượng:" "$f5" || grep -Fq "Không có mục nào." "$f5"; then
+    ok=0
+  fi
+  if [ "$expect_macos" = "1" ]; then
+    grep -Fq "Hãy cấp Full Disk Access cho Terminal, hoặc mở Finder và chọn Dọn sạch Thùng rác." "$f5" || ok=0
+  else
+    if grep -Fq "Full Disk Access" "$f5"; then ok=0; fi
+  fi
+  grep -Fq "[$pos] Thùng rác: không đọc được" "$ft" || ok=0
+  if [ "$ok" -eq 1 ]; then
+    pass "$label"
+  else
+    fail "$label (f5=$(cat "$f5"); ft=$(grep 'Thùng rác' "$ft"))"
+  fi
+}
+
+# Case 1 (Darwin): unreadable, 0 items (menu 1 and menu 8)
+APP_TR_D="$SANDBOX/tr darwin app"
+make_app_copy "$APP_TR_D" "clone"
+cat > "$SANDBOX/tr_d_snip.sh" <<'EOF'
+CLEANUP_OS=Darwin
+export CLEANUP_OS
+group_system_scan() { return 0; }
+group_ai_scan() { return 0; }
+group_zero_scan() { return 0; }
+group_packages_scan() { return 0; }
+group_large_scan() { return 0; }
+group_browser_scan() { return 0; }
+group_os_update_actions() { return 0; }
+group_trash_scan() {
+  GROUP_TRASH_UNREADABLE=1
+  return 0
+}
+EOF
+inject_before_loop "$APP_TR_D" "$SANDBOX/tr_d_snip.sh"
+HOME="$TR_EMPTY_HOME"
+export HOME
+printf '1\n\n12\n' | "$APP_TR_D/cleanup.sh" >/dev/null 2>&1
+RUN_TR_D1=$(find "$APP_TR_D/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+_check_trash_unr_empty "trash case 1 Darwin menu 1" "$RUN_TR_D1" "5/8" "1"
+rm -rf -- "$APP_TR_D/tmp"
+
+printf '8\nn\n\n12\n' | "$APP_TR_D/cleanup.sh" >/dev/null 2>&1
+RUN_TR_D8=$(find "$APP_TR_D/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+_check_trash_unr_empty "trash case 1 Darwin menu 8" "$RUN_TR_D8" "1/1" "1"
+rm -rf -- "$APP_TR_D/tmp"
+
+# Case 1 (Linux): unreadable, 0 items (menu 1 and menu 8)
+APP_TR_L="$SANDBOX/tr linux app"
+make_app_copy "$APP_TR_L" "clone"
+cat > "$SANDBOX/tr_l_snip.sh" <<'EOF'
+CLEANUP_OS=Linux
+export CLEANUP_OS
+group_system_scan() { return 0; }
+group_ai_scan() { return 0; }
+group_zero_scan() { return 0; }
+group_packages_scan() { return 0; }
+group_large_scan() { return 0; }
+group_browser_scan() { return 0; }
+group_os_update_actions() { return 0; }
+group_trash_scan() {
+  GROUP_TRASH_UNREADABLE=1
+  return 0
+}
+EOF
+inject_before_loop "$APP_TR_L" "$SANDBOX/tr_l_snip.sh"
+printf '1\n\n12\n' | "$APP_TR_L/cleanup.sh" >/dev/null 2>&1
+RUN_TR_L1=$(find "$APP_TR_L/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+_check_trash_unr_empty "trash case 1 Linux menu 1" "$RUN_TR_L1" "5/8" "0"
+rm -rf -- "$APP_TR_L/tmp"
+
+printf '8\nn\n\n12\n' | "$APP_TR_L/cleanup.sh" >/dev/null 2>&1
+RUN_TR_L8=$(find "$APP_TR_L/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+_check_trash_unr_empty "trash case 1 Linux menu 8" "$RUN_TR_L8" "1/1" "0"
+rm -rf -- "$APP_TR_L/tmp"
+
+# Case 2: partially unreadable (items found + GROUP_TRASH_UNREADABLE=1)
+APP_TR_P="$SANDBOX/tr partial app"
+make_app_copy "$APP_TR_P" "clone"
+cat > "$SANDBOX/tr_p_snip.sh" <<EOF
+CLEANUP_OS=Linux
+export CLEANUP_OS
+group_system_scan() { return 0; }
+group_ai_scan() { return 0; }
+group_zero_scan() { return 0; }
+group_packages_scan() { return 0; }
+group_large_scan() { return 0; }
+group_browser_scan() { return 0; }
+group_os_update_actions() { return 0; }
+group_trash_scan() {
+  GROUP_TRASH_UNREADABLE=1
+  manifest_add 6 file "$TR_PARTIAL_FILE"
+  return 0
+}
+EOF
+inject_before_loop "$APP_TR_P" "$SANDBOX/tr_p_snip.sh"
+printf '1\n\n12\n' | "$APP_TR_P/cleanup.sh" >/dev/null 2>&1
+RUN_TR_P1=$(find "$APP_TR_P/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_TR_P1" ] && grep -Fq "Số mục: 1" "$RUN_TR_P1/5-thung-rac.txt" && grep -Fq "Tổng dung lượng:" "$RUN_TR_P1/5-thung-rac.txt" && grep -Fq "$TR_PARTIAL_FILE" "$RUN_TR_P1/5-thung-rac.txt" && grep -Fq "Có thùng rác không đọc được; danh sách có thể thiếu." "$RUN_TR_P1/5-thung-rac.txt" && grep -Eq '^\[5/8\] Thùng rác: .+ \(1 mục, có phần không đọc được\)$' "$RUN_TR_P1/tong-ket.txt"; then
+  pass "trash case 2 partial menu 1"
+else
+  fail "trash case 2 partial menu 1 (f5=$(cat "$RUN_TR_P1/5-thung-rac.txt" 2>/dev/null); ft=$(grep 'Thùng rác' "$RUN_TR_P1/tong-ket.txt" 2>/dev/null))"
+fi
+rm -rf -- "$APP_TR_P/tmp"
+
+printf '8\nn\n\n12\n' | "$APP_TR_P/cleanup.sh" >/dev/null 2>&1
+RUN_TR_P8=$(find "$APP_TR_P/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_TR_P8" ] && grep -Fq "Số mục: 1" "$RUN_TR_P8/5-thung-rac.txt" && grep -Fq "Tổng dung lượng:" "$RUN_TR_P8/5-thung-rac.txt" && grep -Fq "$TR_PARTIAL_FILE" "$RUN_TR_P8/5-thung-rac.txt" && grep -Fq "Có thùng rác không đọc được; danh sách có thể thiếu." "$RUN_TR_P8/5-thung-rac.txt" && grep -Eq '^\[1/1\] Thùng rác: .+ \(1 mục, có phần không đọc được\)$' "$RUN_TR_P8/tong-ket.txt"; then
+  pass "trash case 2 partial menu 8"
+else
+  fail "trash case 2 partial menu 8 (f5=$(cat "$RUN_TR_P8/5-thung-rac.txt" 2>/dev/null); ft=$(grep 'Thùng rác' "$RUN_TR_P8/tong-ket.txt" 2>/dev/null))"
+fi
+rm -rf -- "$APP_TR_P/tmp"
+
+# Case 3: readable and empty (menu 1 and menu 8)
+APP_TR_E="$SANDBOX/tr empty app"
+make_app_copy "$APP_TR_E" "clone"
+cat > "$SANDBOX/tr_e_snip.sh" <<'EOF'
+CLEANUP_OS=Linux
+export CLEANUP_OS
+group_system_scan() { return 0; }
+group_ai_scan() { return 0; }
+group_zero_scan() { return 0; }
+group_packages_scan() { return 0; }
+group_large_scan() { return 0; }
+group_browser_scan() { return 0; }
+group_os_update_actions() { return 0; }
+group_trash_scan() {
+  GROUP_TRASH_UNREADABLE=0
+  return 0
+}
+EOF
+inject_before_loop "$APP_TR_E" "$SANDBOX/tr_e_snip.sh"
+printf '1\n\n12\n' | "$APP_TR_E/cleanup.sh" >/dev/null 2>&1
+RUN_TR_E1=$(find "$APP_TR_E/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_TR_E1" ] && grep -Fq "Số mục: 0" "$RUN_TR_E1/5-thung-rac.txt" && grep -Fq "Tổng dung lượng: 0.00 B" "$RUN_TR_E1/5-thung-rac.txt" && grep -Fq "Không có mục nào." "$RUN_TR_E1/5-thung-rac.txt" && grep -Fq "[5/8] Thùng rác: 0.00 B (0 mục)" "$RUN_TR_E1/tong-ket.txt"; then
+  pass "trash case 3 readable empty menu 1"
+else
+  fail "trash case 3 readable empty menu 1"
+fi
+rm -rf -- "$APP_TR_E/tmp"
+
+printf '8\nn\n\n12\n' | "$APP_TR_E/cleanup.sh" >/dev/null 2>&1
+RUN_TR_E8=$(find "$APP_TR_E/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_TR_E8" ] && grep -Fq "Số mục: 0" "$RUN_TR_E8/5-thung-rac.txt" && grep -Fq "Tổng dung lượng: 0.00 B" "$RUN_TR_E8/5-thung-rac.txt" && grep -Fq "Không có mục nào." "$RUN_TR_E8/5-thung-rac.txt" && grep -Fq "[1/1] Thùng rác: 0.00 B (0 mục)" "$RUN_TR_E8/tong-ket.txt"; then
+  pass "trash case 3 readable empty menu 8"
+else
+  fail "trash case 3 readable empty menu 8"
+fi
+rm -rf -- "$APP_TR_E/tmp"
+
+# Case 4: flag must not leak from one menu run to the next (even if scan doesn't reset it)
+APP_TR_N="$SANDBOX/tr noleak app"
+make_app_copy "$APP_TR_N" "clone"
+cat > "$SANDBOX/tr_n_snip.sh" <<'EOF'
+CLEANUP_OS=Linux
+export CLEANUP_OS
+_tr_calls=0
+group_system_scan() { return 0; }
+group_ai_scan() { return 0; }
+group_zero_scan() { return 0; }
+group_packages_scan() { return 0; }
+group_large_scan() { return 0; }
+group_browser_scan() { return 0; }
+group_os_update_actions() { return 0; }
+group_trash_scan() {
+  _tr_calls=$((_tr_calls + 1))
+  if [ "$_tr_calls" -eq 1 ]; then
+    GROUP_TRASH_UNREADABLE=1
+  fi
+  return 0
+}
+EOF
+inject_before_loop "$APP_TR_N" "$SANDBOX/tr_n_snip.sh"
+printf '1\n\n8\nn\n\n12\n' | "$APP_TR_N/cleanup.sh" >/dev/null 2>&1
+RUN_TR_N1=$(find "$APP_TR_N/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | sort | sed -n '1p')
+RUN_TR_N2=$(find "$APP_TR_N/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | sort | sed -n '2p')
+if [ -n "$RUN_TR_N1" ] && [ -n "$RUN_TR_N2" ] && grep -Fq "Không đọc được thùng rác" "$RUN_TR_N1/5-thung-rac.txt" && grep -Fq "[5/8] Thùng rác: không đọc được" "$RUN_TR_N1/tong-ket.txt" && grep -Fq "Không có mục nào." "$RUN_TR_N2/5-thung-rac.txt" && grep -Fq "[1/1] Thùng rác: 0.00 B (0 mục)" "$RUN_TR_N2/tong-ket.txt"; then
+  pass "trash case 4 flag does not leak from menu 1 to menu 8"
+else
+  fail "trash case 4 flag leaked (r1=$(grep 'Thùng rác' "$RUN_TR_N1/tong-ket.txt" 2>/dev/null); r2=$(grep 'Thùng rác' "$RUN_TR_N2/tong-ket.txt" 2>/dev/null))"
+fi
+rm -rf -- "$APP_TR_N/tmp"
+
+HOME="$D_OLD_HOME"
+export HOME
+
 printf '\nSummary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
