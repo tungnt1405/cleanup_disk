@@ -52,7 +52,7 @@ Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`)
 
 ### Chạy quyền root / Administrator (tự nguyện)
 
-Công cụ **không tự nâng quyền**. Chỉ khi người dùng chủ động chạy bằng quyền cao thì mới mở rộng phạm vi quét (một số mục như cache trình duyệt và dữ liệu lớn vẫn chỉ quét user hiện tại):
+Công cụ **không tự nâng quyền**. Chỉ khi người dùng chủ động chạy bằng quyền cao thì mới mở rộng phạm vi quét (trên Windows, cache trình duyệt và dữ liệu lớn vẫn chỉ quét user hiện tại):
 
 - Linux/macOS: `sudo ./cleanup.sh` (chỉ dùng khi bạn hiểu rõ các mục hệ thống sẽ được quét).
 - Windows: mở Command Prompt với "Run as administrator" rồi chạy `cleanup.bat`.
@@ -159,7 +159,7 @@ Không bao gồm cache trình duyệt (đã chuyển sang mục `9`). Code, Curs
 
 ### Mục 9 — Cache trình duyệt (có cảnh báo riêng)
 
-Tách hoàn toàn khỏi mục `4` và không nằm trong mục `3` hay mục `6` (vẫn được quét chỉ xem ở mục `1`). Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator).
+Tách hoàn toàn khỏi mục `4` và không nằm trong mục `3` hay mục `6` (vẫn được quét chỉ xem ở mục `1`). Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện tại và các user local (từng user được đánh số riêng và ghi nhãn `(user: <tên>)` nếu khác `HOME` hiện tại); trên Windows vẫn chỉ quét user hiện tại (kể cả khi chạy quyền Administrator).
 
 - **Phạm vi:** họ Chromium (Chrome, Chromium, Brave, Edge) chỉ quét `Cache`, `Code Cache`, `GPUCache` trong từng profile; Firefox chỉ quét `cache2`. Không bao giờ xóa mật khẩu, cookie, lịch sử, dấu trang, `Service Worker`, `IndexedDB`, `Local Storage` hay tiện ích mở rộng.
 - **Cảnh báo & bảo vệ tiến trình:** hiển thị cảnh báo rõ trước khi hỏi xác nhận `XOA`. Trình duyệt đang chạy sẽ bị gắn nhãn `[ĐANG CHẠY - sẽ bỏ qua]` và được kiểm tra lại ngay trước khi xóa từng đường dẫn (cơ chế fail-closed: nếu không xác định được trạng thái tiến trình thì coi như đang chạy).
@@ -167,7 +167,7 @@ Tách hoàn toàn khỏi mục `4` và không nằm trong mục `3` hay mục `6
 
 ### Mục 10 — Dữ liệu lớn (chọn từng mục để xóa)
 
-Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator). Chỉ liệt kê mục có dung lượng đã cấp phát >= 100 MB (có thể chỉnh bằng `CLEANUP_LARGE_MIN_BYTES`, mặc định `104857600`). Không bao giờ bị xóa bởi mục `3`.
+Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện tại và các user local (hiển thị đường dẫn đầy đủ, sắp xếp lớn nhất trước trên toàn bộ các user); trên Windows vẫn chỉ quét user hiện tại (kể cả khi chạy quyền Administrator). Chỉ liệt kê mục có dung lượng đã cấp phát >= 100 MB (có thể chỉnh bằng `CLEANUP_LARGE_MIN_BYTES`, mặc định `104857600`). Không bao giờ bị xóa bởi mục `3`.
 
 | Mục | macOS (dưới `~`) | Linux (dưới `~`) | Windows | Kiểm tra app đang chạy | Ghi chú |
 |---|---|---|---|---|---|

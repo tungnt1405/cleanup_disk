@@ -1,9 +1,42 @@
 # shellcheck shell=bash
 # Nhóm 8: liệt kê dữ liệu lớn đã định danh; chỉ xóa mục người dùng chọn.
 
+_GL_HOMES_CACHE=""
+
 _group_large_home() {
   [ -n "${HOME:-}" ] || return 1
   safe_root_dir "$HOME"
+}
+
+_group_large_homes() {
+  if [ -n "${_GL_HOMES_CACHE:-}" ]; then
+    printf '%s\n' "$_GL_HOMES_CACHE"
+    return 0
+  fi
+  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  local cur="" h hc seen="" found=0
+  local nl=$'\n'
+  cur=$(_group_large_home 2>/dev/null) || cur=""
+  if [ -n "$cur" ]; then
+    printf '%s\n' "$cur"
+    seen="${cur}${nl}"
+    found=1
+  fi
+  if [ "${CLEANUP_ELEVATED:-0}" = "1" ] && command -v _gs_other_users >/dev/null 2>&1; then
+    while IFS= read -r h; do
+      [ -n "$h" ] || continue
+      hc=$(safe_root_dir "$h" 2>/dev/null) || continue
+      case "${nl}${seen}" in
+        *"${nl}${hc}${nl}"*) continue ;;
+      esac
+      seen="${seen}${hc}${nl}"
+      printf '%s\n' "$hc"
+      found=1
+    done <<EOF
+$(_gs_other_users "$os")
+EOF
+  fi
+  [ "$found" -eq 1 ]
 }
 
 _group_large_emit() {
@@ -28,9 +61,10 @@ _group_large_emit_children() {
   done
 }
 
-_group_large_candidates() {
-  local home os
-  home=$(_group_large_home) || return 0
+_group_large_candidates_for_home() {
+  local home="${1:-}"
+  local os
+  [ -n "$home" ] || return 0
   os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
   case "$os" in
     Darwin)
@@ -54,16 +88,35 @@ _group_large_candidates() {
   esac
 }
 
-_group_large_is_candidate() {
-  local p="${1:-}"
+_group_large_candidates() {
+  local home
+  while IFS= read -r home; do
+    [ -n "$home" ] || continue
+    _group_large_candidates_for_home "$home"
+  done <<EOF
+$(_group_large_homes)
+EOF
+}
+
+_group_large_is_candidate_in_home() {
+  local home="${1:-}"
+  local p="${2:-}"
   local candidate
-  [ -n "$p" ] || return 1
+  [ -n "$home" ] && [ -n "$p" ] || return 1
   while IFS= read -r candidate; do
     [ "$candidate" = "$p" ] && return 0
   done <<EOF
-$(_group_large_candidates)
+$(_group_large_candidates_for_home "$home")
 EOF
   return 1
+}
+
+_group_large_is_candidate() {
+  local p="${1:-}"
+  local home
+  [ -n "$p" ] || return 1
+  home=$(_group_large_owner_home "$p") || return 1
+  _group_large_is_candidate_in_home "$home" "$p"
 }
 
 _group_large_forbidden_name() {
@@ -77,10 +130,10 @@ _group_large_forbidden_name() {
   return 1
 }
 
-_group_large_category() {
-  local p="${1:-}"
-  local home
-  home=$(_group_large_home) || return 1
+_group_large_category_in_home() {
+  local home="${1:-}"
+  local p="${2:-}"
+  [ -n "$home" ] && [ -n "$p" ] || return 1
   case "$p" in
     "$home/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"|"$home/.docker/desktop/vms/0/data/Docker.raw")
       printf 'docker\n'
@@ -110,6 +163,29 @@ _group_large_category() {
   esac
 }
 
+_group_large_owner_home() {
+  local p="${1:-}"
+  local home
+  [ -n "$p" ] || return 1
+  while IFS= read -r home; do
+    [ -n "$home" ] || continue
+    if _group_large_category_in_home "$home" "$p" >/dev/null; then
+      printf '%s\n' "$home"
+      return 0
+    fi
+  done <<EOF
+$(_group_large_homes)
+EOF
+  return 1
+}
+
+_group_large_category() {
+  local p="${1:-}"
+  local home
+  home=$(_group_large_owner_home "$p") || return 1
+  _group_large_category_in_home "$home" "$p"
+}
+
 group_large_allowed() {
   local p="${1:-}"
   local home category
@@ -122,9 +198,9 @@ group_large_allowed() {
   path_no_symlink "$p" || return 1
   [ -e "$p" ] || [ -L "$p" ] || return 1
   [ ! -L "$p" ] || return 1
-  _group_large_is_candidate "$p" || return 1
+  home=$(_group_large_owner_home "$p") || return 1
+  _group_large_is_candidate_in_home "$home" "$p" || return 1
   _group_large_forbidden_name "$p" && return 1
-  home=$(_group_large_home) || return 1
   path_same_fs "$home" "$p" || return 1
   if [ -d "$p" ]; then
     is_project_dir "$p" && return 1
@@ -132,7 +208,7 @@ group_large_allowed() {
   elif [ ! -f "$p" ]; then
     return 1
   fi
-  category=$(_group_large_category "$p") || return 1
+  category=$(_group_large_category_in_home "$home" "$p") || return 1
   [ -n "$category" ]
 }
 
@@ -203,9 +279,10 @@ _group_large_min_bytes() {
 }
 
 group_large_scan() {
-  local min_bytes raw sorted tab p kind size
+  local _GL_HOMES_CACHE="" min_bytes raw sorted tab p kind size
   [ -d "${CLEANUP_DIR:-}" ] || return 1
   [ -f "${MANIFEST:-}" ] && [ -f "${PATHS:-}" ] || return 1
+  _GL_HOMES_CACHE=$(_group_large_homes) || return 0
   min_bytes=$(_group_large_min_bytes)
   raw="$CLEANUP_DIR/group_large.raw.$$"
   sorted="$CLEANUP_DIR/group_large.sorted.$$"
@@ -242,7 +319,9 @@ EOF
 
 _group_large_print_manifest() {
   local manifest="$1"
+  local _GL_HOMES_CACHE=""
   local size kind group p index=0 note suffix
+  _GL_HOMES_CACHE=$(_group_large_homes) || true
   while IFS=$'\t' read -r -d '' size kind group p; do
     [ "$group" = "8" ] || continue
     index=$((index + 1))
