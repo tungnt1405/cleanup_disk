@@ -2,6 +2,80 @@
 # Nhóm 8: liệt kê dữ liệu lớn đã định danh; chỉ xóa mục người dùng chọn.
 
 _GL_HOMES_CACHE=""
+GROUP_LARGE_UNREADABLE=0
+GROUP_LARGE_UNREADABLE_PATHS=""
+
+group_large_unreadable_reset() {
+  GROUP_LARGE_UNREADABLE=0
+  GROUP_LARGE_UNREADABLE_PATHS=""
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+    rm -f -- "$CLEANUP_DIR/group_large.unreadable" 2>/dev/null || true
+  fi
+}
+
+_group_large_unreadable_add() {
+  local p="${1:-}"
+  local nl=$'\n'
+  local f=""
+  [ -n "$p" ] || return 0
+  is_bad_path "$p" && return 0
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+    f="$CLEANUP_DIR/group_large.unreadable"
+    if [ -f "$f" ] && grep -Fxq -e "$p" "$f" 2>/dev/null; then
+      GROUP_LARGE_UNREADABLE=1
+      return 0
+    fi
+    printf '%s\n' "$p" >> "$f" 2>/dev/null || true
+  fi
+  case "${nl}${GROUP_LARGE_UNREADABLE_PATHS}${nl}" in
+    *"${nl}${p}${nl}"*) ;;
+    *)
+      if [ -n "$GROUP_LARGE_UNREADABLE_PATHS" ]; then
+        GROUP_LARGE_UNREADABLE_PATHS="${GROUP_LARGE_UNREADABLE_PATHS}${nl}${p}"
+      else
+        GROUP_LARGE_UNREADABLE_PATHS="$p"
+      fi
+      ;;
+  esac
+  GROUP_LARGE_UNREADABLE=1
+  return 0
+}
+
+group_large_unreadable() {
+  if [ "${GROUP_LARGE_UNREADABLE:-0}" = "1" ]; then
+    return 0
+  fi
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -s "$CLEANUP_DIR/group_large.unreadable" ]; then
+    return 0
+  fi
+  return 1
+}
+
+group_large_print_unreadable() {
+  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  local p found=0
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -s "$CLEANUP_DIR/group_large.unreadable" ]; then
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      printf '  Không đọc được: %s\n' "$(sanitize_display "$p")"
+      found=1
+    done < "$CLEANUP_DIR/group_large.unreadable"
+  elif [ -n "${GROUP_LARGE_UNREADABLE_PATHS:-}" ]; then
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      printf '  Không đọc được: %s\n' "$(sanitize_display "$p")"
+      found=1
+    done <<EOF
+$GROUP_LARGE_UNREADABLE_PATHS
+EOF
+  fi
+  if [ "$found" -eq 1 ]; then
+    printf '  Tổng có thể thấp hơn thực tế.\n'
+    if [ "$os" = "Darwin" ]; then
+      printf '  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại.\n'
+    fi
+  fi
+}
 
 _group_large_home() {
   [ -n "${HOME:-}" ] || return 1
@@ -278,27 +352,133 @@ _group_large_min_bytes() {
   printf '%s\n' "$((10#$value))"
 }
 
+_group_large_check_glob_parent() {
+  local root="${1:-}"
+  local home="${2:-}"
+  [ -n "$root" ] && [ -n "$home" ] || return 0
+  [ -d "$root" ] || return 0
+  [ ! -L "$root" ] || return 0
+  is_bad_path "$root" && return 0
+  path_no_symlink "$root" || return 0
+  path_same_fs "$home" "$root" || return 0
+  if ! ls -A "$root" >/dev/null 2>&1; then
+    _group_large_unreadable_add "$root"
+  fi
+  return 0
+}
+
+_group_large_check_glob_parents() {
+  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  local home
+  while IFS= read -r home; do
+    [ -n "$home" ] || continue
+    case "$os" in
+      Darwin)
+        _group_large_check_glob_parent "$home/Library/Parallels/Downloads" "$home"
+        _group_large_check_glob_parent "$home/Library/iTunes/iPhone Software Updates" "$home"
+        _group_large_check_glob_parent "$home/.gemini/antigravity-ide/browser_recordings" "$home"
+        _group_large_check_glob_parent "$home/.gemini/antigravity/browser_recordings" "$home"
+        ;;
+      Linux)
+        _group_large_check_glob_parent "$home/.gemini/antigravity-ide/browser_recordings" "$home"
+        _group_large_check_glob_parent "$home/.gemini/antigravity/browser_recordings" "$home"
+        ;;
+    esac
+  done <<EOF
+$(_group_large_homes)
+EOF
+  return 0
+}
+
+_group_large_dir_unreadable() {
+  local p="${1:-}"
+  local home d1 d2
+  [ -n "$p" ] && [ -d "$p" ] && [ ! -L "$p" ] || return 1
+  is_bad_path "$p" && return 1
+  path_no_symlink "$p" || return 1
+  home=$(_group_large_owner_home "$p") || return 1
+  _group_large_forbidden_name "$p" && return 1
+  path_same_fs "$home" "$p" || return 1
+  is_project_dir "$p" && return 1
+  d1=$(path_device_id "$p" 2>/dev/null) || return 1
+  d2=$(path_device_id "$(dirname "$p")" 2>/dev/null) || return 1
+  if [ -n "$d1" ] && [ -n "$d2" ] && [ "$d1" != "$d2" ]; then
+    return 1
+  fi
+  if ! ls -A "$p" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+_group_large_du_only_vanished() {
+  local err_file="${1:-}"
+  local line seen=0
+  [ -s "$err_file" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    seen=1
+    case "$line" in
+      *'No such file or directory') ;;
+      *) return 1 ;;
+    esac
+  done < "$err_file"
+  [ "$seen" -eq 1 ]
+}
+
 group_large_scan() {
-  local _GL_HOMES_CACHE="" min_bytes raw sorted tab p kind size
+  local _GL_HOMES_CACHE="" min_bytes raw sorted du_err tab p kind size du_out du_rc
+  group_large_unreadable_reset
   [ -d "${CLEANUP_DIR:-}" ] || return 1
   [ -f "${MANIFEST:-}" ] && [ -f "${PATHS:-}" ] || return 1
   _GL_HOMES_CACHE=$(_group_large_homes) || return 0
+  _group_large_check_glob_parents
   min_bytes=$(_group_large_min_bytes)
   raw="$CLEANUP_DIR/group_large.raw.$$"
   sorted="$CLEANUP_DIR/group_large.sorted.$$"
+  du_err="$CLEANUP_DIR/group_large.du.err.$$"
   : > "$raw" || return 1
   tab=$(printf '\t')
   while IFS= read -r p; do
+    if [ -d "$p" ] && _group_large_dir_unreadable "$p"; then
+      _group_large_unreadable_add "$p"
+      continue
+    fi
     group_large_allowed "$p" || continue
     if [ -d "$p" ]; then
       kind=dir
+      du_out=$(LC_ALL=C du -xsk "$p" 2>"$du_err")
+      du_rc=$?
+      if [ ! -e "$p" ] && [ ! -L "$p" ]; then
+        rm -f -- "$du_err"
+        continue
+      fi
+      if [ "$du_rc" -ne 0 ] && ! _group_large_du_only_vanished "$du_err"; then
+        rm -f -- "$du_err"
+        _group_large_unreadable_add "$p"
+        continue
+      fi
+      rm -f -- "$du_err"
+      size=$(printf '%s\n' "$du_out" | awk '{ print $1 * 1024 }')
+      case "$size" in
+        ''|*[!0-9]*)
+          _group_large_unreadable_add "$p"
+          continue
+          ;;
+      esac
     else
       kind=file
+      if ! size=$(path_alloc_bytes "$p"); then
+        _group_large_unreadable_add "$p"
+        continue
+      fi
+      case "$size" in
+        ''|*[!0-9]*)
+          _group_large_unreadable_add "$p"
+          continue
+          ;;
+      esac
     fi
-    size=$(path_alloc_bytes "$p") || continue
-    case "$size" in
-      ''|*[!0-9]*) continue ;;
-    esac
     [ "$size" -ge "$min_bytes" ] || continue
     printf '%s\t%s\t%s\n' "$size" "$kind" "$p" >> "$raw" || return 1
   done <<EOF
@@ -313,7 +493,7 @@ EOF
       manifest_add 8 "$kind" "$p" || true
     done < "$sorted"
   fi
-  rm -f -- "$raw" "$sorted"
+  rm -f -- "$raw" "$sorted" "$du_err"
   return 0
 }
 
@@ -361,11 +541,12 @@ _group_large_clean_selected() {
 
 group_large_menu() {
   local count choice ids_file selected_file size kind group p index total=0 grand_total=0
-  local answer free body_file wrote_report=0
+  local answer free body_file wrote_report=0 has_unr=0
   : > "$MANIFEST"
   : > "$PATHS"
   MANIFEST_COUNT=0
   CLEAN_FREED=0
+  group_large_unreadable_reset
   report_reset
   printf 'Đang quét dữ liệu lớn...\n'
   if ! group_large_scan; then
@@ -374,22 +555,38 @@ group_large_menu() {
   fi
   printf '[1/1] Dữ liệu lớn (chọn từng mục để xóa)\n'
   count=$(manifest_count)
-  if [ "$count" -eq 0 ]; then
+  if group_large_unreadable; then
+    has_unr=1
+  fi
+  if [ "$count" -eq 0 ] && [ "$has_unr" -eq 0 ]; then
     printf 'Không tìm thấy dữ liệu lớn nào.\n'
     return 0
   fi
   body_file="$CLEANUP_DIR/group_large.report"
-  _group_large_print_manifest "$MANIFEST" > "$body_file"
+  : > "$body_file"
+  if [ "$count" -gt 0 ]; then
+    _group_large_print_manifest "$MANIFEST" > "$body_file"
+  fi
+  if [ "$has_unr" -eq 1 ]; then
+    group_large_print_unreadable >> "$body_file"
+  fi
   cat "$body_file"
   grand_total=$(manifest_group_total 8)
   if report_begin; then
-    if report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "$count" "$(format_bytes "$grand_total")" "$body_file"; then
+    if [ "$count" -eq 0 ] && [ "$has_unr" -eq 1 ]; then
+      if report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "" "" "$body_file"; then
+        wrote_report=1
+      fi
+    elif report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "$count" "$(format_bytes "$grand_total")" "$body_file"; then
       wrote_report=1
     fi
   fi
   rm -f -- "$body_file"
   if [ "$wrote_report" -eq 1 ]; then
     printf 'Danh sách chi tiết đã lưu tại: %s\n' "$REPORT_RUN_DIR"
+  fi
+  if [ "$count" -eq 0 ]; then
+    return 0
   fi
   printf 'Nhập số mục cần xóa, cách nhau bằng dấu cách (Enter để hủy): '
   if ! IFS= read -r choice; then

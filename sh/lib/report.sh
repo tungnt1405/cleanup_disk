@@ -348,6 +348,12 @@ report_write_summary() {
           else
             printf '[%s/%s] %s: %s (%s mục, có phần không đọc được)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
           fi
+        elif [ "$g" = "8" ] && command -v group_large_unreadable >/dev/null 2>&1 && group_large_unreadable; then
+          if [ "$cnt" -eq 0 ]; then
+            printf '[%s/%s] %s: không đọc được\n' "$index" "$total_groups" "$gname" || { ok=0; break; }
+          else
+            printf '[%s/%s] %s: %s (%s mục, có phần không đọc được)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
+          fi
         else
           printf '[%s/%s] %s: %s (%s mục)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
         fi

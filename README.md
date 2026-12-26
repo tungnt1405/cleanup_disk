@@ -185,6 +185,7 @@ Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện t
 - Xác nhận phải gõ chính xác `XOA` (nhập `y`, chuỗi khác hoặc EOF đều hủy).
 - Kiểm tra lại allowlist và trạng thái app đang chạy ngay trước khi xóa từng mục.
 - Với ảnh đĩa sparse, dung lượng hiển thị là dung lượng block thực tế đã cấp phát (trên Windows nếu dùng fallback `Length` sẽ ghi chú `(kích thước tối đa)`).
+- Trên macOS/Linux, nếu có vị trí dữ liệu lớn không đọc được hoặc không đo đủ (thiếu quyền), mục `1` phần `7/8`, mục `10` và báo cáo `du-lieu-lon.txt` sẽ liệt kê rõ thay vì âm thầm bỏ qua; các vị trí đó không bao giờ được chọn hay xóa.
 
 ### Mục 11 — Bản cập nhật hệ điều hành (có cảnh báo riêng)
 

@@ -98,6 +98,7 @@ _reset_manifest() {
   MANIFEST_COUNT=0
   CLEAN_FREED=0
   GROUP_TRASH_UNREADABLE=0
+  group_large_unreadable_reset
   report_reset
 }
 
@@ -217,20 +218,42 @@ _print_group() {
       pretty=$(format_bytes "$gt")
       cnt=$(manifest_group_count 8)
       body_file="$CLEANUP_DIR/group_large.report"
-      if [ "$cnt" -gt 0 ]; then
+      local large_unr=0
+      if command -v group_large_unreadable >/dev/null 2>&1 && group_large_unreadable; then
+        large_unr=1
+      fi
+      if [ "$cnt" -gt 0 ] || [ "$large_unr" -eq 1 ]; then
         has_content=1
-        _group_large_print_manifest "$MANIFEST" > "$body_file"
+        : > "$body_file"
+        if [ "$cnt" -gt 0 ]; then
+          _group_large_print_manifest "$MANIFEST" > "$body_file"
+        fi
+        if [ "$large_unr" -eq 1 ]; then
+          group_large_print_unreadable >> "$body_file"
+        fi
       fi
       if [ "$has_content" = "1" ] && [ "${REPORT_ACTIVE:-0}" = "1" ]; then
-        if report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "$cnt" "$pretty" "$body_file"; then
+        if [ "$cnt" -eq 0 ] && [ "$large_unr" -eq 1 ]; then
+          if report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "" "" "$body_file"; then
+            wrote_report=1
+          fi
+        elif report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "$cnt" "$pretty" "$body_file"; then
           wrote_report=1
         fi
       fi
-      if [ "$has_content" = "1" ] && [ "$wrote_report" = "0" ]; then
-        cat "$body_file"
+      if [ "$cnt" -gt 0 ] && [ "$wrote_report" = "0" ]; then
+        _group_large_print_manifest "$MANIFEST"
       fi
       rm -f -- "$body_file"
-      printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
+      if [ "$large_unr" -eq 1 ] && [ "$cnt" -eq 0 ]; then
+        printf '  Dữ liệu lớn: không đọc được\n'
+        group_large_print_unreadable
+      else
+        printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
+        if [ "$large_unr" -eq 1 ]; then
+          group_large_print_unreadable
+        fi
+      fi
       if [ "$wrote_report" = "1" ]; then
         printf '  Chi tiết: du-lieu-lon.txt\n'
       fi
@@ -329,6 +352,9 @@ _print_preview_summary() {
   printf 'Phần an toàn (mục 3 dọn được): %s\n' "$(format_bytes "$safe")"
   printf 'Phần chọn riêng (mục 9, 10): %s\n' "$(format_bytes "$opt")"
   printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
+  if command -v group_large_unreadable >/dev/null 2>&1 && group_large_unreadable; then
+    printf 'Lưu ý: phần 7 (Dữ liệu lớn) có vị trí không đọc được, tổng có thể thấp hơn thực tế.\n'
+  fi
   printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")"
   printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
 }
