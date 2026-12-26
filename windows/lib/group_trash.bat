@@ -64,7 +64,7 @@ if "%CLEANUP_PS_GROUP%"=="7" (
   call :is_allowed
 )
 if errorlevel 1 (
-  if "%CLEANUP_PS_GROUP%"=="6" set /a "CLEANUP_SKIP_COUNT+=1" >nul
+  set /a "CLEANUP_SKIP_COUNT+=1" >nul
   set "CLEANUP_MSG_PREFIX=  [BỎ QUA] "
   set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
   call :_print_msg
@@ -72,14 +72,14 @@ if errorlevel 1 (
 )
 call "%CLEANUP_COMMON%" :delete_record
 if errorlevel 1 (
-  if "%CLEANUP_PS_GROUP%"=="6" set /a "CLEANUP_ERR_COUNT+=1" >nul
+  set /a "CLEANUP_ERR_COUNT+=1" >nul
   set "CLEANUP_MSG_PREFIX=  [LỖI] "
   set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
   call :_print_msg
   exit /b 0
 )
 >>"%CLEANUP_FREED_FILE%" echo(%CLEANUP_TRASH_SIZE%
-if "%CLEANUP_PS_GROUP%"=="6" set /a "CLEANUP_DEL_COUNT+=1" >nul
+set /a "CLEANUP_DEL_COUNT+=1" >nul
 set "CLEANUP_MSG_PREFIX=  [ĐÃ XÓA] "
 set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
 call :_print_msg
@@ -119,7 +119,7 @@ if errorlevel 1 (
   echo %CLEANUP_MSG_PREFIX%
   exit /b 0
 )
-if "%CLEANUP_PS_GROUP%"=="6" if "%CLEANUP_RESULT_ACTIVE%"=="1" if defined CLEANUP_RESULT_FILE (
+if "%CLEANUP_RESULT_ACTIVE%"=="1" if defined CLEANUP_RESULT_FILE (
   set "CLEANUP_PS_FPATH=%CLEANUP_RESULT_FILE%"
   powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $ln=$env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'); [IO.File]::AppendAllText($env:CLEANUP_PS_FPATH,$ln+$crlf,$enc); exit 0" >nul 2>nul
   if not errorlevel 1 exit /b 0
@@ -178,9 +178,24 @@ call "%CLEANUP_COMMON%" :manifest_group_count 7
 set "_pcnt=%CLEANUP_COUNT%"
 if not defined _pcnt exit /b 0
 if "%_pcnt%"=="0" exit /b 0
+call "%CLEANUP_COMMON%" :manifest_group_total 7
+set "_psz=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :format_bytes "%_psz%"
+set "_pszf=%CLEANUP_RESULT%"
 echo.
 call :projects_notice
 call "%CLEANUP_COMMON%" :manifest_print_group 7
+if not "%CLEANUP_REPORT_ACTIVE%"=="1" goto :pm_after_report
+set "CLEANUP_TP_BODY=%CLEANUP_DIR%\trash_projects_body.tmp"
+if exist "%CLEANUP_TP_BODY%" del /f /q "%CLEANUP_TP_BODY%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$man=$env:CLEANUP_MANIFEST; $enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $sb=New-Object System.Text.StringBuilder; if(Test-Path -LiteralPath $man){ foreach($ln in [IO.File]::ReadAllLines($man,[Text.Encoding]::UTF8)){ if([string]::IsNullOrEmpty($ln)){continue}; $f=$ln -split '\t',4; if($f.Count -lt 4){continue}; if($f[2] -ne '7'){continue}; [long]$sz=0; [void][long]::TryParse($f[0],[ref]$sz); $b=[double]$sz; $u=@('B','KB','MB','GB','TB'); $i=0; while($b -ge 1024 -and $i -lt 4){$b=$b/1024; $i++}; $s=$b.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture); $p=$f[3] -replace '[\x00-\x1F\x7F]','?'; [void]$sb.Append('  '+$s+' '+$u[$i]+'  '+$p+$crlf) } }; [IO.File]::WriteAllText($env:CLEANUP_TP_BODY,$sb.ToString(),$enc); exit 0" >nul 2>nul
+set "CLEANUP_PS_TITLE=THƯ MỤC DỰ ÁN TRONG THÙNG RÁC"
+set "CLEANUP_PS_COUNT=%_pcnt%"
+set "CLEANUP_PS_TOTAL=%_pszf%"
+set "CLEANUP_PS_BODY_FILE=%CLEANUP_TP_BODY%"
+call "%~dp0report.bat" :write_file "du-an-trong-thung-rac.txt"
+if not errorlevel 1 echo   Chi tiết: du-an-trong-thung-rac.txt
+:pm_after_report
 echo CẢNH BÁO: đây là thư mục dự án (mã nguồn), xóa là mất vĩnh viễn.
 set "CLEANUP_TRASH_CONFIRM="
 set /p "CLEANUP_TRASH_CONFIRM=Gõ XOA để xóa các thư mục dự án này: "
@@ -194,6 +209,14 @@ if errorlevel 1 (
   exit /b 0
 )
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
+set "CLEANUP_DEL_COUNT=0"
+set "CLEANUP_SKIP_COUNT=0"
+set "CLEANUP_ERR_COUNT=0"
+call "%~dp0report.bat" :result_begin append
+if "%CLEANUP_RESULT_ACTIVE%"=="1" (
+  set "CLEANUP_MSG_LINE=Thư mục dự án trong thùng rác"
+  call "%~dp0report.bat" :result_append
+)
 set "CLEANUP_PS_GROUP=7"
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="7" (
@@ -203,11 +226,13 @@ for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
     call :_clean_one_trash_item
   )
 )
+echo   Đã xóa %CLEANUP_DEL_COUNT%, bỏ qua %CLEANUP_SKIP_COUNT%, lỗi %CLEANUP_ERR_COUNT%
 call "%CLEANUP_COMMON%" :sum_freed
 set "_freed=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_freed%"
 set "_freedf=%CLEANUP_RESULT%"
 echo Đã giải phóng (dự án trong thùng rác): %_freedf%
+call "%~dp0report.bat" :result_finish "%_freed%"
 call "%~dp0disk_info.bat" :refresh
 call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
 set "_freef=%CLEANUP_RESULT%"

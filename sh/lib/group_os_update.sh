@@ -294,10 +294,14 @@ group_os_update_run_action() {
 group_os_update_menu() {
   local count=0 report_count=0 choice ids_file index id size name note answer free before after
   local assets_size updates_size assets_display updates_root updates_display
+  local body_file wrote_report=0
   local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  report_reset
   printf '[1/1] Bản cập nhật hệ điều hành\n'
   local actions="$CLEANUP_DIR/group_os_update.actions"
+  body_file="$CLEANUP_DIR/group_os_update.report"
   : > "$actions"
+  : > "$body_file"
   group_os_update_actions > "$actions"
   index=0
   while IFS=$'\t' read -r id size name note; do
@@ -305,8 +309,8 @@ group_os_update_menu() {
     index=$((index + 1))
     count=$((count + 1))
     case "$size" in unknown) size='chưa rõ' ;; unreadable) size='không đọc được' ;; esac
-    printf '  [%s] %s  %s\n' "$index" "$size" "$name"
-    [ -n "$note" ] && printf '      %s\n' "$note"
+    printf '  [%s] %s  %s\n' "$index" "$size" "$name" >> "$body_file"
+    [ -n "$note" ] && printf '      %s\n' "$note" >> "$body_file"
   done < "$actions"
   report_count=0
   case "$os" in
@@ -316,38 +320,50 @@ group_os_update_menu() {
       if [ -n "$(_gou_macos_assets_root)" ] && { [ -d "$(_gou_macos_assets_root)" ] || [ -d "$(_gou_macos_assets_download_root)" ]; }; then
         report_count=$((report_count + 1))
         case "$assets_size" in unreadable) assets_display='không đọc được' ;; *) assets_display=$(format_bytes "$assets_size") ;; esac
-        printf 'Chỉ xem, không xóa:\n'
-        printf '  %s  /System/Library/AssetsV2  macOS tự quản lý; dùng Cài đặt hệ thống > Cập nhật phần mềm.\n' "$assets_display"
+        printf 'Chỉ xem, không xóa:\n' >> "$body_file"
+        printf '  %s  /System/Library/AssetsV2  macOS tự quản lý; dùng Cài đặt hệ thống > Cập nhật phần mềm.\n' "$assets_display" >> "$body_file"
       fi
       updates_root=$(_gou_macos_updates_root)
       if [ -d "$updates_root" ] || [ -f "$updates_root" ]; then
         report_count=$((report_count + 1))
-        if [ "$report_count" -eq 1 ]; then printf 'Chỉ xem, không xóa:\n'; fi
+        if [ "$report_count" -eq 1 ]; then printf 'Chỉ xem, không xóa:\n' >> "$body_file"; fi
         case "$updates_size" in unreadable) updates_display='không đọc được' ;; *) updates_display=$(format_bytes "$updates_size") ;; esac
-        printf '  %s  /Library/Updates  macOS tự quản lý; dùng Cài đặt hệ thống > Cập nhật phần mềm.\n' "$updates_display"
+        printf '  %s  /Library/Updates  macOS tự quản lý; dùng Cài đặt hệ thống > Cập nhật phần mềm.\n' "$updates_display" >> "$body_file"
       fi
       ;;
     Linux)
       local linux_report_header=0
       if command -v dnf >/dev/null 2>&1; then
-        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n'; linux_report_header=1; }
-        printf '  dnf remove --oldinstallonly  (dnf tự quản lý gói cũ)\n'
+        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n' >> "$body_file"; linux_report_header=1; }
+        printf '  dnf remove --oldinstallonly  (dnf tự quản lý gói cũ)\n' >> "$body_file"
         report_count=$((report_count + 1))
       fi
       if command -v pacman >/dev/null 2>&1; then
-        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n'; linux_report_header=1; }
-        printf '  paccache -r  (pacman tự quản lý bộ đệm gói)\n'
+        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n' >> "$body_file"; linux_report_header=1; }
+        printf '  paccache -r  (pacman tự quản lý bộ đệm gói)\n' >> "$body_file"
         report_count=$((report_count + 1))
       fi
       if command -v flatpak >/dev/null 2>&1; then
-        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n'; linux_report_header=1; }
-        printf '  flatpak uninstall --unused  (Flatpak tự quản lý ứng dụng không dùng)\n'
+        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n' >> "$body_file"; linux_report_header=1; }
+        printf '  flatpak uninstall --unused  (Flatpak tự quản lý ứng dụng không dùng)\n' >> "$body_file"
         report_count=$((report_count + 1))
       fi
       ;;
   esac
   if [ "$count" -eq 0 ] && [ "$report_count" -eq 0 ]; then
+    rm -f -- "$body_file"
     printf 'Không tìm thấy bản cập nhật hệ điều hành nào để dọn.\n'
+  else
+    cat "$body_file"
+    if report_begin; then
+      if report_write_text_file "cap-nhat-he-dieu-hanh.txt" "BẢN CẬP NHẬT HỆ ĐIỀU HÀNH" "$count" "" "$body_file"; then
+        wrote_report=1
+      fi
+    fi
+    rm -f -- "$body_file"
+    if [ "$wrote_report" -eq 1 ]; then
+      printf 'Danh sách chi tiết đã lưu tại: %s\n' "$REPORT_RUN_DIR"
+    fi
   fi
   if group_os_update_busy; then
     printf 'Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.\n'
@@ -383,8 +399,28 @@ group_os_update_menu() {
     printf 'Đã hủy xóa.\n'
     return 0
   fi
+  CLEAN_DEL_COUNT=0
+  CLEAN_SKIP_COUNT=0
+  CLEAN_ERR_COUNT=0
+  report_result_begin || true
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+    report_result_append "[1/1] Bản cập nhật hệ điều hành" || true
+  fi
   if group_os_update_busy; then
     printf 'Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.\n'
+    if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+      report_result_append "  [BỎ QUA] Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này." || true
+    fi
+    index=0
+    while IFS=$'\t' read -r id size name note; do
+      [ -n "$id" ] || continue
+      index=$((index + 1))
+      if grep -Fxq "$index" "$ids_file"; then
+        CLEAN_SKIP_COUNT=$((CLEAN_SKIP_COUNT + 1))
+      fi
+    done < "$actions"
+    printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "$CLEAN_DEL_COUNT" "$CLEAN_SKIP_COUNT" "$CLEAN_ERR_COUNT"
+    report_result_finish 0
     return 0
   fi
   before=$(_gou_free_bytes)
@@ -394,15 +430,24 @@ group_os_update_menu() {
     [ -n "$id" ] || continue
     index=$((index + 1))
     if grep -Fxq "$index" "$ids_file"; then
+      if [ "$stopped_busy" -eq 1 ]; then
+        CLEAN_SKIP_COUNT=$((CLEAN_SKIP_COUNT + 1))
+        report_result_log "  [BỎ QUA] $name (hệ điều hành đang bận cập nhật)"
+        continue
+      fi
       if group_os_update_busy; then
         printf 'Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.\n'
         stopped_busy=1
-        break
+        CLEAN_SKIP_COUNT=$((CLEAN_SKIP_COUNT + 1))
+        report_result_log "  [BỎ QUA] $name (hệ điều hành đang bận cập nhật)"
+        continue
       fi
       if group_os_update_run_action "$id"; then
-        printf '  [ĐÃ XÓA] %s\n' "$name"
+        CLEAN_DEL_COUNT=$((CLEAN_DEL_COUNT + 1))
+        report_result_log "  [ĐÃ XÓA] $name"
       else
-        printf '  [LỖI] %s\n' "$name"
+        CLEAN_ERR_COUNT=$((CLEAN_ERR_COUNT + 1))
+        report_result_log "  [LỖI] $name"
       fi
     fi
   done < "$actions"
@@ -412,7 +457,9 @@ group_os_update_menu() {
   else
     before=0
   fi
+  printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "$CLEAN_DEL_COUNT" "$CLEAN_SKIP_COUNT" "$CLEAN_ERR_COUNT"
   printf 'Đã giải phóng: %s\n' "$(format_bytes "$before")"
+  report_result_finish "$before"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
   printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"

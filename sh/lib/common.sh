@@ -623,6 +623,7 @@ _clean_group_kind() {
   local allowed_fn="${2:-}"
   local kind_filter="${3:-}"
   local mode="${4:-}"
+  local blocked_fn="${5:-}"
   local sz kind grp p line
   [ -f "$MANIFEST" ] || return 0
   while IFS=$'\t' read -r -d '' sz kind grp p; do
@@ -631,7 +632,11 @@ _clean_group_kind() {
       continue
     fi
     if ! "$allowed_fn" "$p"; then
-      line="  [BỎ QUA] $(sanitize_display "$p")"
+      if [ -n "$blocked_fn" ] && "$blocked_fn" "$p"; then
+        line="  [BỎ QUA - ĐANG CHẠY] $(sanitize_display "$p")"
+      else
+        line="  [BỎ QUA] $(sanitize_display "$p")"
+      fi
       CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
       if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ] && report_result_append "$line"; then
         :

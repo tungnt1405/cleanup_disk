@@ -25,10 +25,13 @@ cp -R "$ROOT/sh/"* "$APP_COPY/sh/"
 chmod +x "$APP_COPY/cleanup.sh"
 
 . "$ROOT/sh/lib/common.sh"
+. "$ROOT/sh/lib/report.sh"
 . "$ROOT/sh/lib/group_zero.sh"
 . "$ROOT/sh/lib/disk_info.sh"
 . "$ROOT/sh/lib/group_large.sh"
 . "$ROOT/sh/lib/disk_usage.sh"
+
+report_root() { printf '%s\n' "$SANDBOX/reports"; }
 
 FAILURES=0
 
@@ -214,7 +217,9 @@ EOF
   contains "$output" "$HOME/.cache/puppeteer" || return 1
   contains "$output" 'CẢNH BÁO: dữ liệu bị xóa vĩnh viễn, không vào thùng rác.' || return 1
   contains "$output" 'Đang dọn 1/1: Dữ liệu lớn (chọn từng mục để xóa)...' || return 1
-  [ "$(printf '%s\n' "$output" | grep -Fo "$HOME/.cache/puppeteer" | wc -l | tr -d ' ')" = "3" ] || return 1
+  [ "$(printf '%s\n' "$output" | grep -Fo "$HOME/.cache/puppeteer" | wc -l | tr -d ' ')" = "2" ] || return 1
+  contains "$output" 'Kết quả xóa đã lưu tại:' || return 1
+  find "$SANDBOX/reports" -name ket-qua-xoa.txt -exec grep -Fq "[ĐÃ XÓA] $HOME/.cache/puppeteer" {} + || return 1
   [ ! -e "$HOME/.cache/puppeteer" ] || return 1
   [ -f "$CYPRESS_ITEM/keep.bin" ]
 }
@@ -228,15 +233,22 @@ test_large_rechecks_running_guard() {
     _blocked_calls=$((_blocked_calls + 1))
     [ "$_blocked_calls" -ge 3 ]
   }
-  local output
+  local output rc=0
   output=$(group_large_menu <<'EOF'
 1
 XOA
 EOF
-) || return 1
-  contains "$output" '[BỎ QUA]' || return 1
-  [ -f "$target/recreate.bin" ] || return 1
+) || rc=1
+  if [ "$rc" -eq 0 ]; then
+    if ! contains "$output" '[BỎ QUA - ĐANG CHẠY]'; then
+      if ! find "$SANDBOX/reports" -name ket-qua-xoa.txt -exec grep -Fq '[BỎ QUA - ĐANG CHẠY]' {} + 2>/dev/null; then
+        rc=1
+      fi
+    fi
+  fi
+  [ -f "$target/recreate.bin" ] || rc=1
   . "$ROOT/sh/lib/group_large.sh"
+  return "$rc"
 }
 
 expect_guard_status() {
@@ -350,7 +362,7 @@ test_analysis_does_not_delete() {
   chmod 700 "$locked" || return 1
   [ "$report_status" -eq 0 ] || return 1
   grep -Fq "$HOME/.cache" "$SANDBOX/disk-usage.out" || return 1
-  grep -Fq "$HOME/controlname" "$SANDBOX/disk-usage.out" || return 1
+  find "$SANDBOX/reports" -name xem-thu-muc-lon.txt -exec grep -Fq "$HOME/controlname" {} + || return 1
   grep -Fq "$unreadable" "$SANDBOX/disk-usage.out" || return 1
   grep -Fq 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.' "$SANDBOX/disk-usage.out" || return 1
   [ -f "$marker" ] || return 1

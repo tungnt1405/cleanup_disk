@@ -226,6 +226,11 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
     if b"\r" in stripped_crlf:
         errors.append("contains bare CR line ending(s); must be CRLF only")
 
+    # Raw control byte check: disallow bytes < 0x20 (except TAB, CR, LF) and 0x7F
+    for idx, b in enumerate(raw):
+        if (b < 0x20 and b not in (0x09, 0x0A, 0x0D)) or b == 0x7F:
+            errors.append(f"raw control byte 0x{b:02X} at byte offset {idx}")
+
     labels = _extract_labels(text)
     lines = text.splitlines()
 
@@ -307,6 +312,18 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
                 errors.append(f"line {lineno}: report.bat must never use recursive rd/rmdir /s")
             if re.search(r"Remove-Item\b.*-Recurse\b", code, re.IGNORECASE):
                 errors.append(f"line {lineno}: report.bat must never use Remove-Item -Recurse")
+        # Only enforce exact-name list completeness on the real repo report.bat
+        if path.parent.name.lower() == "lib":
+            for fname in (
+                "xem-thu-muc-lon.txt",
+                "cache-trinh-duyet.txt",
+                "du-lieu-lon.txt",
+                "cap-nhat-he-dieu-hanh.txt",
+                "du-an-trong-thung-rac.txt",
+            ):
+                cnt = text.count(f"'{fname}'")
+                if cnt != 2:
+                    errors.append(f"report.bat must list '{fname}' in both $known arrays (found {cnt})")
 
     errors.extend(_check_set_p_errorlevel(text))
     errors.extend(_check_busy_running_callers(text))
@@ -531,6 +548,11 @@ def run_self_test() -> list[str]:
                 b'@echo off\r\nif "1"=="1" (\r\n  echo total (2 items)\r\n)\r\n',
                 "unescaped ')'",
             ),
+            (
+                "raw_control_byte",
+                b"@echo off\r\necho \x00\x1f\x7f\r\n",
+                "raw control byte",
+            ),
         ]
 
         for name, content, expected_substr in cases:
@@ -655,7 +677,7 @@ def main() -> int:
             print(f"FAIL: {msg}")
         all_errors.extend(st_failures)
     else:
-        print("PASS: self-tests (25/25 negative + 1 positive case caught)")
+        print("PASS: self-tests (26/26 negative + 1 positive case caught)")
 
     print(f"Checking {len(targets)} batch file(s)...")
     for target in targets:

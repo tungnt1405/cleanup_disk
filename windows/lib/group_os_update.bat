@@ -36,15 +36,34 @@ powershell -NoProfile -NonInteractive -Command "try { if(Test-Path -LiteralPath 
 exit /b %errorlevel%
 
 :menu
+call "%~dp0report.bat" :reset
 echo [1/1] Bản cập nhật hệ điều hành
 call :scan
 if not defined CLEANUP_OSU_LIST exit /b 0
-powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_OSU_LIST; $rf=$env:CLEANUP_OSU_REPORT; function Fmt($b){ if($b -eq -1){ return 'chưa rõ' }; if($b -eq -2){ return 'không đọc được' }; $d=[double]$b; if($d -lt 0){ $d=0 }; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; $al=@(); if(Test-Path -LiteralPath $f){ $al=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; $rl=@(); if(Test-Path -LiteralPath $rf){ $rl=@([IO.File]::ReadAllLines($rf,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($al.Count -eq 0 -and $rl.Count -eq 0){ exit 3 }; foreach($ln in $al){ $fl=$ln -split '\t',5; if($fl.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($fl[1],[ref]$sz); Write-Output ('  ['+$fl[0]+'] '+(Fmt $sz)+'  '+$fl[3]); Write-Output ('      '+$fl[4]) }; if($rl.Count -gt 0){ Write-Output 'Chỉ xem, không xóa:'; foreach($ln in $rl){ $fl=$ln -split '\t',3; if($fl.Count -lt 3){continue}; [long]$sz=0; [void][long]::TryParse($fl[0],[ref]$sz); Write-Output ('  '+(Fmt $sz)+'  '+$fl[1]); Write-Output ('      '+$fl[2]) } }; if($al.Count -eq 0){ exit 4 }"
-if errorlevel 4 exit /b 0
-if errorlevel 3 (
-  echo Không tìm thấy bản cập nhật hệ điều hành nào để dọn.
-  exit /b 0
-)
+set "CLEANUP_OSU_REPORT_BODY=%CLEANUP_DIR%\osu_report_body.tmp"
+set "CLEANUP_OSU_META=%CLEANUP_DIR%\osu_meta.tmp"
+if exist "%CLEANUP_OSU_REPORT_BODY%" del /f /q "%CLEANUP_OSU_REPORT_BODY%" >nul 2>nul
+if exist "%CLEANUP_OSU_META%" del /f /q "%CLEANUP_OSU_META%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_OSU_LIST; $rf=$env:CLEANUP_OSU_REPORT; $enc=New-Object System.Text.UTF8Encoding($false); function Fmt($b){ if($b -eq -1){ return 'chưa rõ' }; if($b -eq -2){ return 'không đọc được' }; $d=[double]$b; if($d -lt 0){ $d=0 }; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; $al=@(); if(Test-Path -LiteralPath $f){ $al=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; $rl=@(); if(Test-Path -LiteralPath $rf){ $rl=@([IO.File]::ReadAllLines($rf,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($al.Count -eq 0 -and $rl.Count -eq 0){ exit 3 }; $body=New-Object System.Collections.ArrayList; foreach($ln in $al){ $fl=$ln -split '\t',5; if($fl.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($fl[1],[ref]$sz); $l1='  ['+$fl[0]+'] '+(Fmt $sz)+'  '+$fl[3]; $l2='      '+$fl[4]; Write-Output $l1; Write-Output $l2; [void]$body.Add($l1); [void]$body.Add($l2) }; if($rl.Count -gt 0){ Write-Output 'Chỉ xem, không xóa:'; [void]$body.Add('Chỉ xem, không xóa:'); foreach($ln in $rl){ $fl=$ln -split '\t',3; if($fl.Count -lt 3){continue}; [long]$sz=0; [void][long]::TryParse($fl[0],[ref]$sz); $r1='  '+(Fmt $sz)+'  '+$fl[1]; $r2='      '+$fl[2]; Write-Output $r1; Write-Output $r2; [void]$body.Add($r1); [void]$body.Add($r2) } }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_OSU_REPORT_BODY,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_OSU_META,$al.Count.ToString(),$enc); if($al.Count -eq 0){ exit 4 }"
+set "_om_rc=%errorlevel%"
+if "%_om_rc%"=="3" goto :om_empty
+set "_om_cnt=0"
+if exist "%CLEANUP_OSU_META%" for /f "usebackq delims=" %%A in ("%CLEANUP_OSU_META%") do set "_om_cnt=%%A"
+call "%~dp0report.bat" :begin
+if errorlevel 1 goto :om_after_report
+set "CLEANUP_PS_TITLE=BẢN CẬP NHẬT HỆ ĐIỀU HÀNH"
+set "CLEANUP_PS_COUNT=%_om_cnt%"
+set "CLEANUP_PS_TOTAL="
+set "CLEANUP_PS_BODY_FILE=%CLEANUP_OSU_REPORT_BODY%"
+call "%~dp0report.bat" :write_file "cap-nhat-he-dieu-hanh.txt"
+if not errorlevel 1 echo Danh sách chi tiết đã lưu tại: "%CLEANUP_REPORT_RUN_DIR%"
+:om_after_report
+if "%_om_rc%"=="4" exit /b 0
+goto :om_check_elev
+:om_empty
+echo Không tìm thấy bản cập nhật hệ điều hành nào để dọn.
+exit /b 0
+:om_check_elev
 if not "%CLEANUP_ELEVATED%"=="1" (
   echo Cần chạy bằng quyền root/Administrator để dọn các mục này.
   exit /b 0
@@ -88,16 +107,26 @@ if errorlevel 1 (
   exit /b 0
 )
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
+set "CLEANUP_DEL_COUNT=0"
+set "CLEANUP_SKIP_COUNT=0"
+set "CLEANUP_ERR_COUNT=0"
+call "%~dp0report.bat" :result_begin
+if "%CLEANUP_RESULT_ACTIVE%"=="1" (
+  set "CLEANUP_MSG_LINE=[1/1] Bản cập nhật hệ điều hành"
+  call "%~dp0report.bat" :result_append
+)
 for /f "usebackq tokens=1,2,3,4,* delims=	" %%A in ("%CLEANUP_SEL_OUT%") do (
   set "CLEANUP_OSU_ACTION=%%C"
   set "CLEANUP_OSU_LABEL=%%D"
   call :_run_action
 )
+echo   Đã xóa %CLEANUP_DEL_COUNT%, bỏ qua %CLEANUP_SKIP_COUNT%, lỗi %CLEANUP_ERR_COUNT%
 call "%CLEANUP_COMMON%" :sum_freed
 set "_freed=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_freed%"
 set "_freedf=%CLEANUP_RESULT%"
 echo Đã giải phóng: %_freedf%
+call "%~dp0report.bat" :result_finish "%_freed%"
 call "%~dp0disk_info.bat" :refresh
 call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
 set "_freef=%CLEANUP_RESULT%"
@@ -107,32 +136,76 @@ exit /b 0
 :_run_action
 if not "%CLEANUP_ELEVATED%"=="1" (
   echo Cần chạy bằng quyền root/Administrator để dọn các mục này.
+  set /a "CLEANUP_SKIP_COUNT+=1" >nul
+  set "CLEANUP_MSG_LINE=  [BỎ QUA] %CLEANUP_OSU_LABEL% (cần quyền Administrator)"
+  call "%~dp0report.bat" :result_log
   exit /b 0
 )
 call :is_busy
 if not "%errorlevel%"=="10" (
   echo Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.
+  set /a "CLEANUP_SKIP_COUNT+=1" >nul
+  set "CLEANUP_MSG_LINE=  [BỎ QUA] %CLEANUP_OSU_LABEL% (hệ điều hành đang bận cập nhật)"
+  call "%~dp0report.bat" :result_log
   exit /b 0
 )
 if /i "%CLEANUP_OSU_ACTION%"=="swdist" goto :_act_swdist
 if /i "%CLEANUP_OSU_ACTION%"=="do_cache" goto :_act_docache
 if /i "%CLEANUP_OSU_ACTION%"=="winsxs" goto :_act_winsxs
 if /i "%CLEANUP_OSU_ACTION%"=="windows_old" goto :_act_winold
-echo   [BỎ QUA] %CLEANUP_OSU_LABEL%
+set /a "CLEANUP_SKIP_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [BỎ QUA] %CLEANUP_OSU_LABEL%"
+call "%~dp0report.bat" :result_log
 exit /b 0
 
 :_act_swdist
-powershell -NoProfile -NonInteractive -Command "$sw=Join-Path $env:SystemRoot 'SoftwareDistribution\Download'; $drv=[IO.Path]::GetPathRoot($sw); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; function NoRep($x){ $full=[IO.Path]::GetFullPath($x); $cur=[IO.Path]::GetPathRoot($full); if($cur -ieq $full){return $true}; $rel=$full.Substring($cur.Length); while($rel.StartsWith([char]92)){$rel=$rel.Substring(1)}; $c=$cur; foreach($seg in ($rel -split '\\')){ if($seg -eq ''){continue}; $c=Join-Path $c $seg; $it=Get-Item -Force -LiteralPath $c -ErrorAction SilentlyContinue; if($null -eq $it){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false} }; return $true }; function SafeDel($target){ $ti=Get-Item -Force -LiteralPath $target -ErrorAction Stop; if(($ti.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return }; if(-not $ti.PSIsContainer){ [IO.File]::Delete($ti.FullName); return }; $st=New-Object System.Collections.Stack; $dirs=New-Object System.Collections.ArrayList; $st.Push($ti.FullName); $hasRep=$false; while($st.Count -gt 0){ $d=$st.Pop(); [void]$dirs.Add($d); foreach($ch in (Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop)){ if(($ch.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ $hasRep=$true; continue }; if($ch.PSIsContainer){ $st.Push($ch.FullName) } else { [IO.File]::Delete($ch.FullName) } } }; for($i=$dirs.Count-1; $i -ge 0; $i--){ try { [IO.Directory]::Delete($dirs[$i],$false) } catch { if(-not $hasRep){ throw } } } }; $stopped=New-Object System.Collections.ArrayList; $ok=$true; try { if(-not (NoRep $sw)){ throw 'Đường dẫn SoftwareDistribution\Download không an toàn' }; foreach($s in @('bits','wuauserv')){ $svc=Get-Service -Name $s -ErrorAction SilentlyContinue; if($null -ne $svc -and $svc.Status -eq 'Running'){ Stop-Service -Name $s -Force -ErrorAction Stop; [void]$stopped.Add($s) } }; foreach($c in (Get-ChildItem -Force -LiteralPath $sw -ErrorAction Stop)){ try { if(($c.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; if($c.FullName -match '[\x00-\x1F\x7F]'){continue}; SafeDel $c.FullName } catch { $ok=$false; [Console]::Error.WriteLine($_.Exception.Message) } } } catch { $ok=$false; [Console]::Error.WriteLine($_.Exception.Message) } finally { foreach($s in $stopped){ try { Start-Service -Name $s -ErrorAction Stop; $chk=Get-Service -Name $s -ErrorAction Stop; if($chk.Status -ne 'Running'){ throw 'Chưa chạy' } } catch { Write-Output ('[CẢNH BÁO] Không khởi động lại được dịch vụ '+$s+'.') } } }; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if($ok){ Write-Output ('  [ĐÃ XÓA] '+$sw) } else { Write-Output ('  [LỖI] '+$sw) }"
+powershell -NoProfile -NonInteractive -Command "$sw=Join-Path $env:SystemRoot 'SoftwareDistribution\Download'; $drv=[IO.Path]::GetPathRoot($sw); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; function NoRep($x){ $full=[IO.Path]::GetFullPath($x); $cur=[IO.Path]::GetPathRoot($full); if($cur -ieq $full){return $true}; $rel=$full.Substring($cur.Length); while($rel.StartsWith([char]92)){$rel=$rel.Substring(1)}; $c=$cur; foreach($seg in ($rel -split '\\')){ if($seg -eq ''){continue}; $c=Join-Path $c $seg; $it=Get-Item -Force -LiteralPath $c -ErrorAction SilentlyContinue; if($null -eq $it){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false} }; return $true }; function SafeDel($target){ $ti=Get-Item -Force -LiteralPath $target -ErrorAction Stop; if(($ti.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ return }; if(-not $ti.PSIsContainer){ [IO.File]::Delete($ti.FullName); return }; $st=New-Object System.Collections.Stack; $dirs=New-Object System.Collections.ArrayList; $st.Push($ti.FullName); $hasRep=$false; while($st.Count -gt 0){ $d=$st.Pop(); [void]$dirs.Add($d); foreach($ch in (Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop)){ if(($ch.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ $hasRep=$true; continue }; if($ch.PSIsContainer){ $st.Push($ch.FullName) } else { [IO.File]::Delete($ch.FullName) } } }; for($i=$dirs.Count-1; $i -ge 0; $i--){ try { [IO.Directory]::Delete($dirs[$i],$false) } catch { if(-not $hasRep){ throw } } } }; $stopped=New-Object System.Collections.ArrayList; $ok=$true; try { if(-not (NoRep $sw)){ throw 'Đường dẫn SoftwareDistribution\Download không an toàn' }; foreach($s in @('bits','wuauserv')){ $svc=Get-Service -Name $s -ErrorAction SilentlyContinue; if($null -ne $svc -and $svc.Status -eq 'Running'){ Stop-Service -Name $s -Force -ErrorAction Stop; [void]$stopped.Add($s) } }; foreach($c in (Get-ChildItem -Force -LiteralPath $sw -ErrorAction Stop)){ try { if(($c.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; if($c.FullName -match '[\x00-\x1F\x7F]'){continue}; SafeDel $c.FullName } catch { $ok=$false; [Console]::Error.WriteLine($_.Exception.Message) } } } catch { $ok=$false; [Console]::Error.WriteLine($_.Exception.Message) } finally { foreach($s in $stopped){ try { Start-Service -Name $s -ErrorAction Stop; $chk=Get-Service -Name $s -ErrorAction Stop; if($chk.Status -ne 'Running'){ throw 'Chưa chạy' } } catch { Write-Output ('[CẢNH BÁO] Không khởi động lại được dịch vụ '+$s+'.') } } }; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if($ok){ exit 0 } else { exit 1 }"
+if errorlevel 1 goto :_sw_err
+set /a "CLEANUP_DEL_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [ĐÃ XÓA] %CLEANUP_OSU_LABEL%"
+call "%~dp0report.bat" :result_log
+exit /b 0
+:_sw_err
+set /a "CLEANUP_ERR_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [LỖI] %CLEANUP_OSU_LABEL%"
+call "%~dp0report.bat" :result_log
 exit /b 0
 
 :_act_docache
-powershell -NoProfile -NonInteractive -Command "$drv=[IO.Path]::GetPathRoot($env:SystemDrive+'\'); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $ok=$true; try { Delete-DeliveryOptimizationCache -Force -ErrorAction Stop | Out-Null } catch { $ok=$false; [Console]::Error.WriteLine($_.Exception.Message) }; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if($ok){ Write-Output '  [ĐÃ XÓA] Delivery Optimization cache' } else { Write-Output '  [LỖI] Delivery Optimization cache' }"
+powershell -NoProfile -NonInteractive -Command "$drv=[IO.Path]::GetPathRoot($env:SystemDrive+'\'); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $ok=$true; try { Delete-DeliveryOptimizationCache -Force -ErrorAction Stop | Out-Null } catch { $ok=$false; [Console]::Error.WriteLine($_.Exception.Message) }; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if($ok){ exit 0 } else { exit 1 }"
+if errorlevel 1 goto :_do_err
+set /a "CLEANUP_DEL_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [ĐÃ XÓA] Delivery Optimization cache"
+call "%~dp0report.bat" :result_log
+exit /b 0
+:_do_err
+set /a "CLEANUP_ERR_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [LỖI] Delivery Optimization cache"
+call "%~dp0report.bat" :result_log
 exit /b 0
 
 :_act_winsxs
-powershell -NoProfile -NonInteractive -Command "$drv=[IO.Path]::GetPathRoot($env:SystemDrive+'\'); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $p=Start-Process -FilePath 'Dism.exe' -ArgumentList @('/Online','/Cleanup-Image','/StartComponentCleanup') -Wait -PassThru -NoNewWindow; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if($p.ExitCode -eq 0){ Write-Output '  [ĐÃ XÓA] WinSxS (Dism StartComponentCleanup)' } elseif($p.ExitCode -eq 3010){ Write-Output '  [ĐÃ XÓA] WinSxS (Dism StartComponentCleanup)'; Write-Output '  Cần khởi động lại máy để hoàn tất.' } else { Write-Output ('  [LỖI] WinSxS (exit '+$p.ExitCode+')') }"
+powershell -NoProfile -NonInteractive -Command "$drv=[IO.Path]::GetPathRoot($env:SystemDrive+'\'); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $p=Start-Process -FilePath 'Dism.exe' -ArgumentList @('/Online','/Cleanup-Image','/StartComponentCleanup') -Wait -PassThru -NoNewWindow; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if($p.ExitCode -eq 0){ exit 0 } elseif($p.ExitCode -eq 3010){ Write-Output '  Cần khởi động lại máy để hoàn tất.'; exit 0 } else { Write-Output ('  [LỖI] WinSxS (exit '+$p.ExitCode+')'); exit 1 }"
+if errorlevel 1 goto :_wx_err
+set /a "CLEANUP_DEL_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [ĐÃ XÓA] WinSxS (Dism StartComponentCleanup)"
+call "%~dp0report.bat" :result_log
+exit /b 0
+:_wx_err
+set /a "CLEANUP_ERR_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [LỖI] WinSxS (Dism StartComponentCleanup)"
+call "%~dp0report.bat" :result_log
 exit /b 0
 
 :_act_winold
-powershell -NoProfile -NonInteractive -Command "$wo=Join-Path $env:SystemDrive 'Windows.old'; $drv=[IO.Path]::GetPathRoot($wo); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $vc='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'; $reg=$vc+'\Previous Installations'; $flagName=''; $flagSet=$false; try { $subs=@(Get-ChildItem -LiteralPath $vc -ErrorAction Stop); if($subs.Count -eq 0){ throw 'Không đọc được danh sách VolumeCaches' }; $used=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($sk in $subs){ $props=Get-ItemProperty -LiteralPath $sk.PSPath -ErrorAction Stop; if($null -ne $props){ foreach($pr in $props.PSObject.Properties){ if($pr.Name -match '^StateFlags\d{4}$'){ [void]$used.Add($pr.Name) } } } }; for($n=1; $n -le 9999; $n++){ $cand=('StateFlags{0:D4}' -f $n); if(-not $used.Contains($cand)){ $flagName=$cand; $flagNum=$n; break } }; if([string]::IsNullOrEmpty($flagName)){ throw 'Không còn StateFlags trống' }; $subs2=@(Get-ChildItem -LiteralPath $vc -ErrorAction Stop); foreach($sk in $subs2){ $p2=Get-ItemProperty -LiteralPath $sk.PSPath -Name $flagName -ErrorAction SilentlyContinue; if($null -ne $p2){ throw ('StateFlags đã được dùng: '+$flagName) } }; New-ItemProperty -LiteralPath $reg -Name $flagName -PropertyType DWord -Value 2 -Force -ErrorAction Stop | Out-Null; $flagSet=$true; Start-Process -FilePath 'cleanmgr.exe' -ArgumentList ('/sagerun:'+$flagNum) -Wait -ErrorAction Stop | Out-Null } catch { [Console]::Error.WriteLine($_.Exception.Message); Write-Output ('  [LỖI] '+$wo+': '+$_.Exception.Message) } finally { if($flagSet -and (-not [string]::IsNullOrEmpty($flagName))){ Remove-ItemProperty -LiteralPath $reg -Name $flagName -ErrorAction SilentlyContinue } }; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if(-not (Test-Path -LiteralPath $wo)){ Write-Output ('  [ĐÃ XÓA] '+$wo) } else { Write-Output ('  [LỖI] '+$wo+' vẫn còn tồn tại') }"
+powershell -NoProfile -NonInteractive -Command "$wo=Join-Path $env:SystemDrive 'Windows.old'; $drv=[IO.Path]::GetPathRoot($wo); $before=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $vc='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'; $reg=$vc+'\Previous Installations'; $flagName=''; $flagSet=$false; try { $subs=@(Get-ChildItem -LiteralPath $vc -ErrorAction Stop); if($subs.Count -eq 0){ throw 'Không đọc được danh sách VolumeCaches' }; $used=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($sk in $subs){ $props=Get-ItemProperty -LiteralPath $sk.PSPath -ErrorAction Stop; if($null -ne $props){ foreach($pr in $props.PSObject.Properties){ if($pr.Name -match '^StateFlags\d{4}$'){ [void]$used.Add($pr.Name) } } } }; for($n=1; $n -le 9999; $n++){ $cand=('StateFlags{0:D4}' -f $n); if(-not $used.Contains($cand)){ $flagName=$cand; $flagNum=$n; break } }; if([string]::IsNullOrEmpty($flagName)){ throw 'Không còn StateFlags trống' }; $subs2=@(Get-ChildItem -LiteralPath $vc -ErrorAction Stop); foreach($sk in $subs2){ $p2=Get-ItemProperty -LiteralPath $sk.PSPath -Name $flagName -ErrorAction SilentlyContinue; if($null -ne $p2){ throw ('StateFlags đã được dùng: '+$flagName) } }; New-ItemProperty -LiteralPath $reg -Name $flagName -PropertyType DWord -Value 2 -Force -ErrorAction Stop | Out-Null; $flagSet=$true; Start-Process -FilePath 'cleanmgr.exe' -ArgumentList ('/sagerun:'+$flagNum) -Wait -ErrorAction Stop | Out-Null } catch { [Console]::Error.WriteLine($_.Exception.Message); Write-Output ('  [LỖI] '+$wo+': '+$_.Exception.Message) } finally { if($flagSet -and (-not [string]::IsNullOrEmpty($flagName))){ Remove-ItemProperty -LiteralPath $reg -Name $flagName -ErrorAction SilentlyContinue } }; $after=(New-Object IO.DriveInfo $drv).AvailableFreeSpace; $freed=[Math]::Max([long]0,($after-$before)); if($env:CLEANUP_FREED_FILE){ [IO.File]::AppendAllText($env:CLEANUP_FREED_FILE,$freed.ToString([Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine) }; if(-not (Test-Path -LiteralPath $wo)){ exit 0 } else { Write-Output ('  [LỖI] '+$wo+' vẫn còn tồn tại'); exit 1 }"
+if errorlevel 1 goto :_wo_err
+set /a "CLEANUP_DEL_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [ĐÃ XÓA] %CLEANUP_OSU_LABEL%"
+call "%~dp0report.bat" :result_log
+exit /b 0
+:_wo_err
+set /a "CLEANUP_ERR_COUNT+=1" >nul
+set "CLEANUP_MSG_LINE=  [LỖI] %CLEANUP_OSU_LABEL%"
+call "%~dp0report.bat" :result_log
 exit /b 0

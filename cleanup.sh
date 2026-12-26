@@ -97,6 +97,7 @@ _reset_manifest() {
   : > "$PATHS"
   MANIFEST_COUNT=0
   CLEAN_FREED=0
+  report_reset
 }
 
 _group_name() {
@@ -301,6 +302,7 @@ while :; do
       wait_enter
       ;;
     2)
+      report_reset
       printf 'Đang phân tích dung lượng, có thể mất vài phút...\n'
       disk_usage_report
       wait_enter
@@ -353,14 +355,17 @@ while :; do
       wait_enter
       ;;
     9)
+      report_reset
       group_browser_menu
       wait_enter
       ;;
     10)
+      report_reset
       group_large_menu
       wait_enter
       ;;
     11)
+      report_reset
       group_os_update_menu
       wait_enter
       ;;

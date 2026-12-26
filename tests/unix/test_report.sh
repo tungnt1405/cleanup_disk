@@ -653,5 +653,470 @@ HOME="$CURL_OLD_HOME"
 export HOME
 unset CLEANUP_OS
 
+# =========================================================================
+# 9. Menu 2 (disk usage): xem-thu-muc-lon.txt, top 3 on screen, fallback 10
+# =========================================================================
+M2_HOME="$SANDBOX/m2_home"
+mkdir -p "$M2_HOME"
+for idx in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  mkdir -p "$M2_HOME/dir_$idx"
+  dd if=/dev/zero of="$M2_HOME/dir_$idx/data.bin" bs=1024 count="$((10#$idx * 4))" >/dev/null 2>&1
+done
+APP_M2="$SANDBOX/m2 app"
+make_app_copy "$APP_M2" "clone"
+cat > "$SANDBOX/m2_snip.sh" <<EOF
+CLEANUP_OS=Linux
+export CLEANUP_OS
+_disk_usage_roots() {
+  printf '%s\0' "$M2_HOME"
+}
+EOF
+inject_before_loop "$APP_M2" "$SANDBOX/m2_snip.sh"
+M2_OLD_HOME="$HOME"
+HOME="$M2_HOME"
+export HOME
+
+OUT_M2=$(printf '2\n\n12\n' | "$APP_M2/cleanup.sh" 2>&1)
+RUN_M2=$(find "$APP_M2/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_M2" ] && [ -f "$RUN_M2/xem-thu-muc-lon.txt" ]; then
+  if grep -Fq "dir_12" "$RUN_M2/xem-thu-muc-lon.txt" && grep -Fq "dir_01" "$RUN_M2/xem-thu-muc-lon.txt" && grep -Eq 'Thời gian: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "$RUN_M2/xem-thu-muc-lon.txt"; then
+    pass "menu 2: xem-thu-muc-lon.txt contains all 12 subfolders and header timestamp"
+  else
+    fail "menu 2: xem-thu-muc-lon.txt missing expected subfolders or timestamp"
+  fi
+else
+  fail "menu 2: xem-thu-muc-lon.txt not created"
+fi
+if contains "$OUT_M2" "dir_12" && contains "$OUT_M2" "dir_10" && not_contains "$OUT_M2" "dir_09" && contains "$OUT_M2" "Danh sách chi tiết đã lưu tại: $APP_M2/tmp/"; then
+  pass "menu 2: screen shows only top 3 per root and report folder path"
+else
+  fail "menu 2: screen output unexpected (expected top 3 + path)"
+fi
+rm -rf -- "$APP_M2/tmp"
+
+# Menu 2 symlink fallback -> prints top 10, not dir_02/dir_01
+M2_SYM_TARGET="$SANDBOX/m2_sym_target"
+mkdir -p "$M2_SYM_TARGET"
+ln -s "$M2_SYM_TARGET" "$APP_M2/tmp"
+OUT_M2_SYM=$(printf '2\n\n12\n' | "$APP_M2/cleanup.sh" 2>&1)
+if contains "$OUT_M2_SYM" "dir_12" && contains "$OUT_M2_SYM" "dir_03" && not_contains "$OUT_M2_SYM" "dir_02" && contains "$OUT_M2_SYM" "Cảnh báo"; then
+  pass "menu 2 symlink fallback: prints top 10 per root and warns"
+else
+  fail "menu 2 symlink fallback: did not show top 10 with warning"
+fi
+if [ -z "$(ls -A "$M2_SYM_TARGET" 2>/dev/null)" ]; then
+  pass "menu 2 symlink fallback: wrote nothing to symlink target"
+else
+  fail "menu 2 symlink fallback: unexpectedly wrote to symlink target"
+fi
+rm -f -- "$APP_M2/tmp"
+
+# Menu 2 empty -> no folder created
+M2_EMPTY_HOME="$SANDBOX/m2_empty_home"
+mkdir -p "$M2_EMPTY_HOME"
+cat > "$SANDBOX/m2_empty_snip.sh" <<EOF
+CLEANUP_OS=Linux
+export CLEANUP_OS
+_disk_usage_roots() {
+  printf '%s\0' "$M2_EMPTY_HOME"
+}
+EOF
+APP_M2E="$SANDBOX/m2 empty app"
+make_app_copy "$APP_M2E" "clone"
+inject_before_loop "$APP_M2E" "$SANDBOX/m2_empty_snip.sh"
+HOME="$M2_EMPTY_HOME"
+export HOME
+printf '2\n\n12\n' | "$APP_M2E/cleanup.sh" >/dev/null 2>&1
+if [ ! -e "$APP_M2E/tmp" ] || [ -z "$(find "$APP_M2E/tmp" -type f 2>/dev/null)" ]; then
+  pass "menu 2 empty: creates no report folder"
+else
+  fail "menu 2 empty: unexpectedly created report files"
+fi
+HOME="$M2_OLD_HOME"
+export HOME
+
+# =========================================================================
+# 10. Menu 9 (browser cache): cache-trinh-duyet.txt, list+path before prompt,
+#     cancel, confirmed deletion, running browser skip reason, empty, symlink
+# =========================================================================
+M9_HOME="$SANDBOX/m9_home"
+mkdir -p "$M9_HOME/.cache/google-chrome/Default/Cache" "$M9_HOME/.cache/google-chrome/Default/Code Cache" "$M9_HOME/.cache/mozilla/firefox/prof1/cache2"
+dd if=/dev/zero of="$M9_HOME/.cache/google-chrome/Default/Cache/c1.bin" bs=1024 count=8 >/dev/null 2>&1
+dd if=/dev/zero of="$M9_HOME/.cache/google-chrome/Default/Code Cache/c2.bin" bs=1024 count=4 >/dev/null 2>&1
+dd if=/dev/zero of="$M9_HOME/.cache/mozilla/firefox/prof1/cache2/f1.bin" bs=1024 count=6 >/dev/null 2>&1
+
+M9_BIN="$SANDBOX/m9_bin"
+mkdir -p "$M9_BIN"
+cat > "$M9_BIN/pgrep" <<'EOF'
+#!/bin/sh
+# Pretend firefox is running, chrome is not
+case "$*" in
+  *firefox*) exit 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$M9_BIN/pgrep"
+
+APP_M9="$SANDBOX/m9 app"
+make_app_copy "$APP_M9" "clone"
+cat > "$SANDBOX/m9_snip.sh" <<EOF
+CLEANUP_OS=Linux
+export CLEANUP_OS
+PATH="$M9_BIN:\$PATH"
+export PATH
+EOF
+inject_before_loop "$APP_M9" "$SANDBOX/m9_snip.sh"
+M9_OLD_HOME="$HOME"
+HOME="$M9_HOME"
+export HOME
+
+# Cancel (Enter at selection prompt)
+OUT_M9C=$(printf '9\n\n\n12\n' | "$APP_M9/cleanup.sh" 2>&1)
+LINE_M9_LIST=$(printf '%s\n' "$OUT_M9C" | grep -n "Google Chrome" | head -n 1 | cut -d: -f1)
+LINE_M9_PATH=$(printf '%s\n' "$OUT_M9C" | grep -n "Danh sách chi tiết đã lưu tại:" | head -n 1 | cut -d: -f1)
+LINE_M9_PROMPT=$(printf '%s\n' "$OUT_M9C" | grep -n "Nhập số mục cần xóa" | head -n 1 | cut -d: -f1)
+if [ -n "$LINE_M9_LIST" ] && [ -n "$LINE_M9_PATH" ] && [ -n "$LINE_M9_PROMPT" ] && [ "$LINE_M9_LIST" -lt "$LINE_M9_PROMPT" ] && [ "$LINE_M9_PATH" -lt "$LINE_M9_PROMPT" ]; then
+  pass "menu 9 cancel: list and report path printed before prompt"
+else
+  fail "menu 9 cancel: list/path not before prompt (list=$LINE_M9_LIST path=$LINE_M9_PATH prompt=$LINE_M9_PROMPT)"
+fi
+RUN_M9C=$(find "$APP_M9/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_M9C" ] && [ -f "$RUN_M9C/cache-trinh-duyet.txt" ] && [ ! -e "$RUN_M9C/ket-qua-xoa.txt" ]; then
+  if grep -Fq "Google Chrome" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "Default/Cache" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "Firefox" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "[ĐANG CHẠY - sẽ bỏ qua]" "$RUN_M9C/cache-trinh-duyet.txt"; then
+    pass "menu 9 cancel: cache-trinh-duyet.txt has browsers + cache folders and no ket-qua-xoa.txt"
+  else
+    fail "menu 9 cancel: cache-trinh-duyet.txt missing expected contents"
+  fi
+else
+  fail "menu 9 cancel: cache-trinh-duyet.txt missing or ket-qua-xoa.txt unexpectedly created"
+fi
+rm -rf -- "$APP_M9/tmp"
+
+# Confirm deletion of both 1 (Chrome) and 2 (Firefox, running -> skip reason)
+OUT_M9D=$(printf '9\n1 2\nXOA\n\n12\n' | "$APP_M9/cleanup.sh" 2>&1)
+RUN_M9D=$(find "$APP_M9/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if contains "$OUT_M9D" "Đã xóa 2, bỏ qua 1, lỗi 0" && contains "$OUT_M9D" "Kết quả xóa đã lưu tại:"; then
+  pass "menu 9 delete: counts and result path printed"
+else
+  fail "menu 9 delete: missing counts or result path"
+fi
+if [ -n "$RUN_M9D" ] && [ -f "$RUN_M9D/ket-qua-xoa.txt" ] && grep -Fq "[ĐÃ XÓA]" "$RUN_M9D/ket-qua-xoa.txt" && grep -Fq "[BỎ QUA - ĐANG CHẠY]" "$RUN_M9D/ket-qua-xoa.txt"; then
+  pass "menu 9 delete: ket-qua-xoa.txt contains [ĐÃ XÓA] and [BỎ QUA - ĐANG CHẠY]"
+else
+  fail "menu 9 delete: ket-qua-xoa.txt missing expected result lines"
+fi
+if [ ! -e "$M9_HOME/.cache/google-chrome/Default/Cache" ] && [ -d "$M9_HOME/.cache/mozilla/firefox/prof1/cache2" ]; then
+  pass "menu 9 delete: Chrome cache deleted, running Firefox cache kept"
+else
+  fail "menu 9 delete: unexpected deletion state"
+fi
+rm -rf -- "$APP_M9/tmp"
+
+# Menu 9 symlink fallback
+M9_SYM_TARGET="$SANDBOX/m9_sym_target"
+mkdir -p "$M9_SYM_TARGET"
+mkdir -p "$M9_HOME/.cache/google-chrome/Default/Cache"
+dd if=/dev/zero of="$M9_HOME/.cache/google-chrome/Default/Cache/c3.bin" bs=1024 count=4 >/dev/null 2>&1
+ln -s "$M9_SYM_TARGET" "$APP_M9/tmp"
+OUT_M9S=$(printf '9\n1\nXOA\n\n12\n' | "$APP_M9/cleanup.sh" 2>&1)
+if contains "$OUT_M9S" "Google Chrome" && contains "$OUT_M9S" "[ĐÃ XÓA]" && contains "$OUT_M9S" "Cảnh báo" && [ -z "$(ls -A "$M9_SYM_TARGET" 2>/dev/null)" ]; then
+  pass "menu 9 symlink fallback: list and deletion lines on screen, nothing written to target"
+else
+  fail "menu 9 symlink fallback: unexpected behavior"
+fi
+rm -f -- "$APP_M9/tmp"
+
+# Menu 9 empty -> no folder created
+M9_EMPTY_HOME="$SANDBOX/m9_empty_home"
+mkdir -p "$M9_EMPTY_HOME"
+HOME="$M9_EMPTY_HOME"
+export HOME
+printf '9\n\n12\n' | "$APP_M9/cleanup.sh" >/dev/null 2>&1
+if [ ! -e "$APP_M9/tmp" ] || [ -z "$(find "$APP_M9/tmp" -type f 2>/dev/null)" ]; then
+  pass "menu 9 empty: creates no report folder"
+else
+  fail "menu 9 empty: unexpectedly created report files"
+fi
+HOME="$M9_OLD_HOME"
+export HOME
+
+# =========================================================================
+# 11. Menu 10 (large data): du-lieu-lon.txt with notes, list+path before prompt,
+#     cancel, confirmed deletion, empty, symlink, state isolation after menu 1
+# =========================================================================
+M10_HOME="$SANDBOX/m10_home"
+mkdir -p "$M10_HOME/.cache/ms-playwright" "$M10_HOME/.ollama/models"
+dd if=/dev/zero of="$M10_HOME/.cache/ms-playwright/pw.bin" bs=1024 count=20 >/dev/null 2>&1
+dd if=/dev/zero of="$M10_HOME/.ollama/models/ol.bin" bs=1024 count=16 >/dev/null 2>&1
+
+M10_BIN="$SANDBOX/m10_bin"
+mkdir -p "$M10_BIN"
+cat > "$M10_BIN/pgrep" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *ollama*) exit 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$M10_BIN/pgrep"
+
+APP_M10="$SANDBOX/m10 app"
+make_app_copy "$APP_M10" "clone"
+cat > "$SANDBOX/m10_snip.sh" <<EOF
+CLEANUP_OS=Linux
+export CLEANUP_OS
+CLEANUP_LARGE_MIN_BYTES=1024
+export CLEANUP_LARGE_MIN_BYTES
+PATH="$M10_BIN:\$PATH"
+export PATH
+EOF
+inject_before_loop "$APP_M10" "$SANDBOX/m10_snip.sh"
+M10_OLD_HOME="$HOME"
+HOME="$M10_HOME"
+export HOME
+
+# Cancel
+OUT_M10C=$(printf '10\n\n\n12\n' | "$APP_M10/cleanup.sh" 2>&1)
+LINE_M10_LIST=$(printf '%s\n' "$OUT_M10C" | grep -n "ms-playwright" | head -n 1 | cut -d: -f1)
+LINE_M10_PATH=$(printf '%s\n' "$OUT_M10C" | grep -n "Danh sách chi tiết đã lưu tại:" | head -n 1 | cut -d: -f1)
+LINE_M10_PROMPT=$(printf '%s\n' "$OUT_M10C" | grep -n "Nhập số mục cần xóa" | head -n 1 | cut -d: -f1)
+if [ -n "$LINE_M10_LIST" ] && [ -n "$LINE_M10_PATH" ] && [ -n "$LINE_M10_PROMPT" ] && [ "$LINE_M10_LIST" -lt "$LINE_M10_PROMPT" ] && [ "$LINE_M10_PATH" -lt "$LINE_M10_PROMPT" ]; then
+  pass "menu 10 cancel: list and report path printed before prompt"
+else
+  fail "menu 10 cancel: list/path not before prompt (list=$LINE_M10_LIST path=$LINE_M10_PATH prompt=$LINE_M10_PROMPT)"
+fi
+RUN_M10C=$(find "$APP_M10/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_M10C" ] && [ -f "$RUN_M10C/du-lieu-lon.txt" ] && [ ! -e "$RUN_M10C/ket-qua-xoa.txt" ]; then
+  if grep -Fq "ms-playwright" "$RUN_M10C/du-lieu-lon.txt" && grep -Fq "Trình duyệt kiểm thử" "$RUN_M10C/du-lieu-lon.txt" && grep -Fq "[ĐANG CHẠY - sẽ bỏ qua]" "$RUN_M10C/du-lieu-lon.txt"; then
+    pass "menu 10 cancel: du-lieu-lon.txt has notes and running tag, no ket-qua-xoa.txt"
+  else
+    fail "menu 10 cancel: du-lieu-lon.txt missing expected contents"
+  fi
+else
+  fail "menu 10 cancel: du-lieu-lon.txt missing or ket-qua-xoa.txt unexpectedly created"
+fi
+rm -rf -- "$APP_M10/tmp"
+
+# Confirm deletion (select both 1 and 2; 2 is ollama running -> skip reason)
+OUT_M10D=$(printf '10\n1 2\nXOA\n\n12\n' | "$APP_M10/cleanup.sh" 2>&1)
+RUN_M10D=$(find "$APP_M10/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if contains "$OUT_M10D" "Đã xóa 1, bỏ qua 1, lỗi 0" && contains "$OUT_M10D" "Kết quả xóa đã lưu tại:"; then
+  pass "menu 10 delete: counts and result path printed"
+else
+  fail "menu 10 delete: missing counts or result path"
+fi
+if [ -n "$RUN_M10D" ] && [ -f "$RUN_M10D/ket-qua-xoa.txt" ] && grep -Fq "[ĐÃ XÓA]" "$RUN_M10D/ket-qua-xoa.txt" && grep -Fq "[BỎ QUA - ĐANG CHẠY]" "$RUN_M10D/ket-qua-xoa.txt"; then
+  pass "menu 10 delete: ket-qua-xoa.txt contains [ĐÃ XÓA] and [BỎ QUA - ĐANG CHẠY]"
+else
+  fail "menu 10 delete: ket-qua-xoa.txt missing expected lines"
+fi
+rm -rf -- "$APP_M10/tmp"
+
+# State isolation: run menu 1 (succeeds), then make tmp a symlink, then run menu 10 -> must NOT write to old folder
+APP_ISO="$SANDBOX/iso app"
+make_app_copy "$APP_ISO" "clone"
+mkdir -p "$M10_HOME/.cache/ms-playwright"
+dd if=/dev/zero of="$M10_HOME/.cache/ms-playwright/pw2.bin" bs=1024 count=20 >/dev/null 2>&1
+cat > "$SANDBOX/iso_snip.sh" <<EOF
+CLEANUP_OS=Linux
+export CLEANUP_OS
+CLEANUP_LARGE_MIN_BYTES=1024
+export CLEANUP_LARGE_MIN_BYTES
+PATH="$M10_BIN:\$PATH"
+export PATH
+group_system_scan() { return 0; }
+group_ai_scan() { return 0; }
+group_zero_scan() { return 0; }
+group_packages_scan() { return 0; }
+group_trash_scan() { return 0; }
+_iso_count=0
+_orig_rb=\$(declare -f report_begin | sed '1s/^report_begin /_real_report_begin /')
+eval "\$_orig_rb"
+report_begin() {
+  _iso_count=\$((_iso_count + 1))
+  if [ "\$_iso_count" -ge 2 ]; then
+    report_reset
+    _report_warn_once "gia lap tu choi thu muc bao cao cho menu 10."
+    return 1
+  fi
+  _real_report_begin "\$@"
+}
+EOF
+inject_before_loop "$APP_ISO" "$SANDBOX/iso_snip.sh"
+OUT_ISO=$(printf '1\n\n10\n1\nXOA\n\n12\n' | "$APP_ISO/cleanup.sh" 2>&1)
+RUN_ISO=$(find "$APP_ISO/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_ISO" ] && [ ! -e "$RUN_ISO/du-lieu-lon.txt" ] && [ ! -e "$RUN_ISO/ket-qua-xoa.txt" ] && contains "$OUT_ISO" "[ĐÃ XÓA]"; then
+  pass "state isolation: menu 10 with refused root after menu 1 does not write to old folder"
+else
+  fail "state isolation: menu 10 leaked into previous run folder '$RUN_ISO'"
+fi
+rm -rf -- "$APP_ISO/tmp"
+
+# Menu 10 empty -> no folder created
+M10_EMPTY_HOME="$SANDBOX/m10_empty_home"
+mkdir -p "$M10_EMPTY_HOME"
+HOME="$M10_EMPTY_HOME"
+export HOME
+printf '10\n\n12\n' | "$APP_M10/cleanup.sh" >/dev/null 2>&1
+if [ ! -e "$APP_M10/tmp" ] || [ -z "$(find "$APP_M10/tmp" -type f 2>/dev/null)" ]; then
+  pass "menu 10 empty: creates no report folder"
+else
+  fail "menu 10 empty: unexpectedly created report files"
+fi
+HOME="$M10_OLD_HOME"
+export HOME
+
+# =========================================================================
+# 12. Menu 11 (OS update): cap-nhat-he-dieu-hanh.txt + report-only items,
+#     cancel prints only cancel line, confirmed deletion keeps command output
+#     on screen and writes ket-qua-xoa.txt, busy reason, empty creates no folder
+# =========================================================================
+M11_LOG="$SANDBOX/m11_cmd_output"
+APP_M11="$SANDBOX/m11 app"
+make_app_copy "$APP_M11" "clone"
+cat > "$SANDBOX/m11_snip.sh" <<'EOF'
+CLEANUP_OS=Linux
+export CLEANUP_OS
+CLEANUP_ELEVATED=1
+export CLEANUP_ELEVATED
+group_os_update_busy() { return 1; }
+group_os_update_actions() {
+  printf 'apt\tunknown\tGói apt không còn dùng: old-kernel\tGỡ kernel cũ\n'
+  printf 'journal\t50.00 MB\tLog hệ thống đã lưu\tXóa log cũ\n'
+}
+group_os_update_run_action() {
+  printf 'CMD_OUT_FOR_%s\n' "$1"
+  if [ "$1" = "journal" ]; then return 1; fi
+  return 0
+}
+EOF
+inject_before_loop "$APP_M11" "$SANDBOX/m11_snip.sh"
+
+# Cancel with Enter at confirmation
+OUT_M11C=$(printf '11\n1\n\n\n12\n' | "$APP_M11/cleanup.sh" 2>&1)
+RUN_M11C=$(find "$APP_M11/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if [ -n "$RUN_M11C" ] && [ -f "$RUN_M11C/cap-nhat-he-dieu-hanh.txt" ] && [ ! -e "$RUN_M11C/ket-qua-xoa.txt" ]; then
+  if grep -Fq "old-kernel" "$RUN_M11C/cap-nhat-he-dieu-hanh.txt" && grep -Fq "Log hệ thống đã lưu" "$RUN_M11C/cap-nhat-he-dieu-hanh.txt"; then
+    pass "menu 11 cancel: cap-nhat-he-dieu-hanh.txt written and no ket-qua-xoa.txt"
+  else
+    fail "menu 11 cancel: cap-nhat-he-dieu-hanh.txt missing expected items"
+  fi
+else
+  fail "menu 11 cancel: cap-nhat-he-dieu-hanh.txt missing or ket-qua-xoa.txt created"
+fi
+LINE_M11_PATH=$(printf '%s\n' "$OUT_M11C" | grep -n "Danh sách chi tiết đã lưu tại:" | head -n 1 | cut -d: -f1)
+LINE_M11_PROMPT=$(printf '%s\n' "$OUT_M11C" | grep -n "Nhập số mục cần xóa" | head -n 1 | cut -d: -f1)
+if [ -n "$LINE_M11_PATH" ] && [ -n "$LINE_M11_PROMPT" ] && [ "$LINE_M11_PATH" -lt "$LINE_M11_PROMPT" ]; then
+  pass "menu 11 cancel: report path printed before prompt"
+else
+  fail "menu 11 cancel: report path not before prompt (path=$LINE_M11_PATH prompt=$LINE_M11_PROMPT)"
+fi
+# Verify cancel after XOA prompt prints only the cancel line (no extra result summary)
+if not_contains "$OUT_M11C" "Đã xóa" && not_contains "$OUT_M11C" "Kết quả xóa đã lưu tại:" && contains "$OUT_M11C" "Đã hủy xóa."; then
+  pass "menu 11 cancel: prints only cancel line without deletion summary"
+else
+  fail "menu 11 cancel: unexpectedly printed extra deletion summary"
+fi
+rm -rf -- "$APP_M11/tmp"
+
+# Confirm deletion of both 1 (ok) and 2 (fail)
+OUT_M11D=$(printf '11\n1 2\nXOA\n\n12\n' | "$APP_M11/cleanup.sh" 2>&1)
+RUN_M11D=$(find "$APP_M11/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if contains "$OUT_M11D" "CMD_OUT_FOR_apt" && contains "$OUT_M11D" "Đã xóa 1, bỏ qua 0, lỗi 1" && contains "$OUT_M11D" "Kết quả xóa đã lưu tại:"; then
+  pass "menu 11 delete: command output stays on screen, counts and result path printed"
+else
+  fail "menu 11 delete: missing command output, counts, or result path"
+fi
+if [ -n "$RUN_M11D" ] && [ -f "$RUN_M11D/ket-qua-xoa.txt" ] && grep -Fq "[ĐÃ XÓA] Gói apt không còn dùng: old-kernel" "$RUN_M11D/ket-qua-xoa.txt" && grep -Fq "[LỖI] Log hệ thống đã lưu" "$RUN_M11D/ket-qua-xoa.txt"; then
+  pass "menu 11 delete: ket-qua-xoa.txt contains [ĐÃ XÓA] and [LỖI]"
+else
+  fail "menu 11 delete: ket-qua-xoa.txt missing expected lines"
+fi
+rm -rf -- "$APP_M11/tmp"
+
+# Menu 11 empty -> no folder created
+APP_M11E="$SANDBOX/m11 empty app"
+make_app_copy "$APP_M11E" "clone"
+cat > "$SANDBOX/m11e_snip.sh" <<'EOF'
+CLEANUP_OS=Linux
+export CLEANUP_OS
+PATH="/nonexistent-dir-xyz"
+group_os_update_actions() { return 0; }
+group_os_update_busy() { return 1; }
+EOF
+inject_before_loop "$APP_M11E" "$SANDBOX/m11e_snip.sh"
+printf '11\n\n12\n' | "$APP_M11E/cleanup.sh" >/dev/null 2>&1
+if [ ! -e "$APP_M11E/tmp" ] || [ -z "$(find "$APP_M11E/tmp" -type f 2>/dev/null)" ]; then
+  pass "menu 11 empty: creates no report folder"
+else
+  fail "menu 11 empty: unexpectedly created report files"
+fi
+
+# =========================================================================
+# 13. Menu 8 projects step: du-an-trong-thung-rac.txt in same run folder,
+#     Chi tiết line only, APPEND to ket-qua-xoa.txt keeping earlier lines
+# =========================================================================
+M8_TRASH_DIR="$SANDBOX/m8_trash_dir"
+M8_ORD="$M8_TRASH_DIR/ordinary.txt"
+M8_PROJ="$M8_TRASH_DIR/my_project"
+mkdir -p "$M8_PROJ/.git"
+printf 'ordinary trash data\n' > "$M8_ORD"
+printf 'project source data\n' > "$M8_PROJ/main.py"
+
+APP_M8="$SANDBOX/m8 app"
+make_app_copy "$APP_M8" "clone"
+cat > "$SANDBOX/m8_snip.sh" <<EOF
+group_trash_scan() {
+  manifest_add 6 file "$M8_ORD"
+  manifest_add 7 dir "$M8_PROJ" allow-project
+}
+group_trash_allowed() {
+  [ "\${1:-}" = "$M8_ORD" ]
+}
+group_trash_project_allowed() {
+  [ "\${1:-}" = "$M8_PROJ" ]
+}
+EOF
+inject_before_loop "$APP_M8" "$SANDBOX/m8_snip.sh"
+
+# Answer y to ordinary trash, XOA to projects
+OUT_M8=$(printf '8\ny\nXOA\n\n12\n' | "$APP_M8/cleanup.sh" 2>&1)
+RUN_M8=$(find "$APP_M8/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+if contains "$OUT_M8" "  Chi tiết: du-an-trong-thung-rac.txt" && contains "$OUT_M8" "my_project"; then
+  pass "menu 8 projects: prints detail filename and keeps project list on screen"
+else
+  fail "menu 8 projects: missing detail filename or project list on screen"
+fi
+if [ -n "$RUN_M8" ] && [ -f "$RUN_M8/du-an-trong-thung-rac.txt" ] && grep -Fq "$M8_PROJ" "$RUN_M8/du-an-trong-thung-rac.txt"; then
+  pass "menu 8 projects: du-an-trong-thung-rac.txt created in same run folder"
+else
+  fail "menu 8 projects: du-an-trong-thung-rac.txt missing or incomplete"
+fi
+if [ -n "$RUN_M8" ] && [ -f "$RUN_M8/ket-qua-xoa.txt" ] && grep -Fq "[ĐÃ XÓA] $M8_ORD" "$RUN_M8/ket-qua-xoa.txt" && grep -Fq "[ĐÃ XÓA] $M8_PROJ" "$RUN_M8/ket-qua-xoa.txt"; then
+  pass "menu 8 projects: ket-qua-xoa.txt APPENDED keeping ordinary trash line"
+else
+  fail "menu 8 projects: ket-qua-xoa.txt lost earlier line or missing project line"
+fi
+rm -rf -- "$APP_M8/tmp"
+
+# =========================================================================
+# 14. Menu R removes runs containing the 5 new report filenames
+# =========================================================================
+APP_RNEW="$SANDBOX/rnew app"
+make_app_copy "$APP_RNEW" "clone"
+RNEW_ROOT="$APP_RNEW/tmp"
+mkdir -p "$RNEW_ROOT/20261226/110000-1" "$RNEW_ROOT/20261226/110000-2" "$RNEW_ROOT/20261226/110000-3" "$RNEW_ROOT/20261226/110000-4" "$RNEW_ROOT/20261226/110000-5"
+printf 'a\n' > "$RNEW_ROOT/20261226/110000-1/xem-thu-muc-lon.txt"
+printf 'b\n' > "$RNEW_ROOT/20261226/110000-2/cache-trinh-duyet.txt"
+printf 'c\n' > "$RNEW_ROOT/20261226/110000-3/du-lieu-lon.txt"
+printf 'd\n' > "$RNEW_ROOT/20261226/110000-4/cap-nhat-he-dieu-hanh.txt"
+printf 'e\n' > "$RNEW_ROOT/20261226/110000-5/du-an-trong-thung-rac.txt"
+OUT_RNEW=$(printf 'R\ny\n\n12\n' | "$APP_RNEW/cleanup.sh" 2>&1)
+if contains "$OUT_RNEW" "Số phiên báo cáo: 5" && [ ! -e "$RNEW_ROOT/20261226" ]; then
+  pass "menu R: counts and removes runs containing all 5 new report files"
+else
+  fail "menu R: failed to remove runs with new report files"
+fi
+
 printf '\nSummary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

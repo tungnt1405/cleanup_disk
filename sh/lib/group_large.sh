@@ -276,17 +276,18 @@ _group_large_clean_selected() {
   local selected="$1"
   local saved_manifest="$MANIFEST"
   MANIFEST="$selected"
-  _clean_group_kind 8 _group_large_confirm_allowed
+  _clean_group_kind 8 _group_large_confirm_allowed "" "" group_large_blocked
   MANIFEST="$saved_manifest"
 }
 
 group_large_menu() {
-  local count choice ids_file selected_file size kind group p index total=0
-  local answer free
+  local count choice ids_file selected_file size kind group p index total=0 grand_total=0
+  local answer free body_file wrote_report=0
   : > "$MANIFEST"
   : > "$PATHS"
   MANIFEST_COUNT=0
   CLEAN_FREED=0
+  report_reset
   printf 'Đang quét dữ liệu lớn...\n'
   if ! group_large_scan; then
     printf 'Lỗi: không quét được danh sách dữ liệu lớn.\n' >&2
@@ -298,7 +299,19 @@ group_large_menu() {
     printf 'Không tìm thấy dữ liệu lớn nào.\n'
     return 0
   fi
-  _group_large_print_manifest "$MANIFEST"
+  body_file="$CLEANUP_DIR/group_large.report"
+  _group_large_print_manifest "$MANIFEST" > "$body_file"
+  cat "$body_file"
+  grand_total=$(manifest_group_total 8)
+  if report_begin; then
+    if report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "$count" "$(format_bytes "$grand_total")" "$body_file"; then
+      wrote_report=1
+    fi
+  fi
+  rm -f -- "$body_file"
+  if [ "$wrote_report" -eq 1 ]; then
+    printf 'Danh sách chi tiết đã lưu tại: %s\n' "$REPORT_RUN_DIR"
+  fi
   printf 'Nhập số mục cần xóa, cách nhau bằng dấu cách (Enter để hủy): '
   if ! IFS= read -r choice; then
     choice=""
@@ -335,8 +348,17 @@ group_large_menu() {
     return 0
   fi
   printf 'Đang dọn 1/1: Dữ liệu lớn (chọn từng mục để xóa)...\n'
+  CLEAN_DEL_COUNT=0
+  CLEAN_SKIP_COUNT=0
+  CLEAN_ERR_COUNT=0
+  report_result_begin || true
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+    report_result_append "[1/1] Dữ liệu lớn (chọn từng mục để xóa)" || true
+  fi
   _group_large_clean_selected "$selected_file"
+  printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "${CLEAN_DEL_COUNT:-0}" "${CLEAN_SKIP_COUNT:-0}" "${CLEAN_ERR_COUNT:-0}"
   printf 'Đã giải phóng: %s\n' "$(format_bytes "$CLEAN_FREED")"
+  report_result_finish "$CLEAN_FREED"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
   printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"

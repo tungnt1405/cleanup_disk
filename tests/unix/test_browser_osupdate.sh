@@ -25,9 +25,12 @@ chmod +x "$APP_COPY/cleanup.sh"
 
 . "$SCRIPT_DIR/sh/lib/common.sh"
 . "$SCRIPT_DIR/sh/lib/disk_info.sh"
+. "$SCRIPT_DIR/sh/lib/report.sh"
 . "$SCRIPT_DIR/sh/lib/group_browser.sh"
 . "$SCRIPT_DIR/sh/lib/group_os_update.sh"
 . "$SCRIPT_DIR/sh/lib/group_large.sh"
+
+report_root() { printf '%s\n' "$SANDBOX/reports"; }
 
 common_init || exit 1
 CLEANUP_ELEVATED=0

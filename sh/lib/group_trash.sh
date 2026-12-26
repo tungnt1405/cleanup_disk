@@ -502,19 +502,31 @@ _gt_delete_companion_info() {
 }
 
 group_trash_projects_menu() {
-  local stats count total sz kind grp p pretty ans=""
+  local stats count total sz kind grp p pretty ans="" body_file wrote_report=0 proj_freed=0
   stats=$(_gt_projects_stats)
   count="${stats%% *}"
   total="${stats#* }"
   case "$count" in
     ''|*[!0-9]*|0) return 0 ;;
   esac
+  body_file="$CLEANUP_DIR/group_trash_projects.report"
+  : > "$body_file"
   printf '\nThư mục dự án trong thùng rác (%d mục, %s):\n' "$count" "$(format_bytes "$total")"
   while IFS=$'\t' read -r -d '' sz kind grp p; do
     [ "$grp" = "7" ] || continue
     pretty=$(format_bytes "$sz")
     printf '  %s  %s\n' "$pretty" "$(sanitize_display "$p")"
+    printf '  %s  %s\n' "$pretty" "$(sanitize_display "$p")" >> "$body_file"
   done < "$MANIFEST"
+  if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+    if report_write_text_file "du-an-trong-thung-rac.txt" "THƯ MỤC DỰ ÁN TRONG THÙNG RÁC" "$count" "$(format_bytes "$total")" "$body_file"; then
+      wrote_report=1
+    fi
+  fi
+  rm -f -- "$body_file"
+  if [ "$wrote_report" -eq 1 ]; then
+    printf '  Chi tiết: du-an-trong-thung-rac.txt\n'
+  fi
   printf '%s\n' 'CẢNH BÁO: đây là thư mục dự án (mã nguồn), xóa là mất vĩnh viễn.'
   printf '%s' 'Gõ XOA để xóa các thư mục dự án này: '
   IFS= read -r ans || ans=""
@@ -522,10 +534,18 @@ group_trash_projects_menu() {
     printf '%s\n' 'Đã giữ lại các thư mục dự án trong thùng rác.'
     return 0
   fi
+  CLEAN_DEL_COUNT=0
+  CLEAN_SKIP_COUNT=0
+  CLEAN_ERR_COUNT=0
+  report_result_begin append || true
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+    report_result_append "Thư mục dự án trong thùng rác" || true
+  fi
   while IFS=$'\t' read -r -d '' sz kind grp p; do
     [ "$grp" = "7" ] || continue
     if ! group_trash_project_allowed "$p"; then
-      printf '  [BỎ QUA] %s\n' "$(sanitize_display "$p")"
+      CLEAN_SKIP_COUNT=$((CLEAN_SKIP_COUNT + 1))
+      report_result_log "  [BỎ QUA] $(sanitize_display "$p")"
       continue
     fi
     if safe_delete "$p" "$kind" allow-project; then
@@ -533,11 +553,16 @@ group_trash_projects_menu() {
         ''|*[!0-9]*) sz=0 ;;
       esac
       CLEAN_FREED=$(( ${CLEAN_FREED:-0} + sz ))
+      proj_freed=$((proj_freed + sz))
+      CLEAN_DEL_COUNT=$((CLEAN_DEL_COUNT + 1))
       _gt_delete_companion_info "$p"
-      printf '  [ĐÃ XÓA] %s\n' "$(sanitize_display "$p")"
+      report_result_log "  [ĐÃ XÓA] $(sanitize_display "$p")"
     else
-      printf '  [LỖI] %s\n' "$(sanitize_display "$p")"
+      CLEAN_ERR_COUNT=$((CLEAN_ERR_COUNT + 1))
+      report_result_log "  [LỖI] $(sanitize_display "$p")"
     fi
   done < "$MANIFEST"
+  printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "$CLEAN_DEL_COUNT" "$CLEAN_SKIP_COUNT" "$CLEAN_ERR_COUNT"
+  report_result_finish "$proj_freed"
   return 0
 }
