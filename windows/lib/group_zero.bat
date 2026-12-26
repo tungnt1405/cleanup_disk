@@ -39,7 +39,7 @@ exit /b 0
 echo [LỖI] Chưa khởi tạo common.bat.
 exit /b 1
 :scan_nops
-echo [CẢNH BÁO] Không tìm thấy PowerShell - bỏ qua quét nhóm 4.
+echo [CẢNH BÁO] Không tìm thấy PowerShell - bỏ qua quét file và thư mục thừa 0 KB.
 exit /b 0
 
 :clean

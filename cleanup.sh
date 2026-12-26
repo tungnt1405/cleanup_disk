@@ -18,6 +18,10 @@ umask 077
 . "$SCRIPT_DIR/sh/lib/group_zero.sh"
 # shellcheck source=sh/lib/group_trash.sh
 . "$SCRIPT_DIR/sh/lib/group_trash.sh"
+# shellcheck source=sh/lib/group_large.sh
+. "$SCRIPT_DIR/sh/lib/group_large.sh"
+# shellcheck source=sh/lib/disk_usage.sh
+. "$SCRIPT_DIR/sh/lib/disk_usage.sh"
 
 _SPIN_PID=""
 
@@ -69,10 +73,12 @@ _print_header() {
   printf '  0. Kiểm tra danh sách có thể dọn dẹp\n'
   printf '  1. Kiểm tra và dọn dẹp dung lượng\n'
   printf '  2. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất\n'
-  printf '  3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes; chỉ xóa session > 30 ngày)\n'
+  printf '  3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày)\n'
   printf '  4. Chỉ dọn dẹp thư mục và file thừa (0 KB)\n'
   printf '  5. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)\n'
   printf '  6. Chỉ dọn dẹp thùng rác\n'
+  printf '  8. Tìm dữ liệu lớn và chọn từng mục để xóa\n'
+  printf '  9. Phân tích dung lượng thư mục (chỉ xem, không xóa)\n'
   printf '  7. Thoát ứng dụng (Q - quit)\n'
   printf '%s\n' '------------------------------------------------------------'
 }
@@ -87,7 +93,7 @@ _reset_manifest() {
 _group_name() {
   case "$1" in
     2) printf 'Log hệ thống, file tạm, file mở gần nhất và cache an toàn' ;;
-    3) printf 'Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes; chỉ xóa session > 30 ngày)' ;;
+    3) printf 'Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày)' ;;
     4) printf 'File và thư mục thừa (0 KB)' ;;
     5) printf 'Package cache (npm, Python, Go, Rust, ...)' ;;
     6) printf 'Thùng rác' ;;
@@ -107,7 +113,9 @@ _scan_group() {
 
 _scan_group_ui() {
   local g="$1"
-  local label="Đang quét Nhóm $g"
+  local position="${2:-1}"
+  local total="${3:-1}"
+  local label="$position/$total: $(_group_name "$g")"
   local i ch
   if [ -t 1 ]; then
     (
@@ -119,7 +127,7 @@ _scan_group_ui() {
           2) ch='-' ;;
           3) ch='\' ;;
         esac
-        printf '\r  [%s] %s...\033[K' "$ch" "$label"
+        printf '\r  [%s] Đang quét %s...\033[K' "$ch" "$label"
         i=$((i + 1))
         sleep 0.15 2>/dev/null || sleep 1
       done
@@ -127,12 +135,22 @@ _scan_group_ui() {
     _SPIN_PID=$!
     _scan_group "$g"
     _spin_stop
-    printf '\r  [✓] Đã quét Nhóm %s\033[K\n' "$g"
+    printf '\r  [✓] Đã quét %s: %s\033[K\n' "$position/$total" "$(_group_name "$g")"
   else
-    printf '  [...] %s...\n' "$label"
+    printf '  [...] Đang quét %s...\n' "$label"
     _scan_group "$g"
-    printf '  [✓] Đã quét Nhóm %s\n' "$g"
+    printf '  [✓] Đã quét %s: %s\n' "$position/$total" "$(_group_name "$g")"
   fi
+}
+
+_scan_groups_ui() {
+  local total="$#"
+  local index=0
+  local g
+  for g in "$@"; do
+    index=$((index + 1))
+    _scan_group_ui "$g" "$index" "$total"
+  done
 }
 
 _clean_group() {
@@ -147,12 +165,24 @@ _clean_group() {
 
 _print_group() {
   local g="$1"
+  local position="${2:-1}"
+  local total="${3:-1}"
   local gt pretty
   gt=$(manifest_group_total "$g")
   pretty=$(format_bytes "$gt")
-  printf '[NHÓM %s] %s\n' "$g" "$(_group_name "$g")"
+  printf '[%s/%s] %s\n' "$position" "$total" "$(_group_name "$g")"
   manifest_print_group "$g"
-  printf '  Tổng nhóm %s: %s\n' "$g" "$pretty"
+  printf '  Tổng phần %s/%s: %s\n' "$position" "$total" "$pretty"
+}
+
+_print_groups() {
+  local total="$#"
+  local index=0
+  local g
+  for g in "$@"; do
+    index=$((index + 1))
+    _print_group "$g" "$index" "$total"
+  done
 }
 
 _print_summary() {
@@ -165,10 +195,11 @@ _print_summary() {
 }
 
 _do_clean_groups() {
-  local g freed free
+  local g freed free index=0 total="$#"
   CLEAN_FREED=0
   for g in "$@"; do
-    printf 'Đang dọn Nhóm %s: %s...\n' "$g" "$(_group_name "$g")"
+    index=$((index + 1))
+    printf 'Đang dọn %s/%s: %s...\n' "$index" "$total" "$(_group_name "$g")"
     _clean_group "$g"
   done
   freed="$CLEAN_FREED"
@@ -194,7 +225,7 @@ _confirm_and_clean() {
 
 while :; do
   _print_header
-  printf 'Chọn [0-7]: '
+  printf 'Chọn [0-9]: '
   if ! IFS= read -r choice; then
     printf '\n'
     exit 0
@@ -206,33 +237,34 @@ while :; do
       ;;
     0)
       _reset_manifest
-      for g in 2 3 4 5 6; do
-        _scan_group_ui "$g"
-      done
-      for g in 2 3 4 5 6; do
-        _print_group "$g"
-      done
+      _scan_groups_ui 2 3 4 5 6
+      _print_groups 2 3 4 5 6
       _print_summary
       wait_enter
       ;;
     1)
       _reset_manifest
-      for g in 2 3 4 5 6; do
-        _scan_group_ui "$g"
-      done
-      for g in 2 3 4 5 6; do
-        _print_group "$g"
-      done
+      _scan_groups_ui 2 3 4 5 6
+      _print_groups 2 3 4 5 6
       _print_summary
       _confirm_and_clean 2 3 4 5 6
       wait_enter
       ;;
     2|3|4|5|6)
       _reset_manifest
-      _scan_group_ui "$choice"
-      _print_group "$choice"
+      _scan_group_ui "$choice" 1 1
+      _print_group "$choice" 1 1
       _print_summary
       _confirm_and_clean "$choice"
+      wait_enter
+      ;;
+    8)
+      group_large_menu
+      wait_enter
+      ;;
+    9)
+      printf 'Đang phân tích dung lượng, có thể mất vài phút...\n'
+      disk_usage_report
       wait_enter
       ;;
     *)

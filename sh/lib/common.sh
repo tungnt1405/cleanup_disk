@@ -334,12 +334,12 @@ _tree_has_mount_point() {
   return 1
 }
 
-is_older_than() {
+_is_older_than_seconds() {
   local p="${1:-}"
-  local days="${2:-0}"
+  local seconds="${2:-0}"
   [ -n "$p" ] || return 1
   [ -e "$p" ] || [ -L "$p" ] || return 1
-  case "$days" in
+  case "$seconds" in
     ''|*[!0-9]*) return 1 ;;
   esac
   local m now cutoff
@@ -348,8 +348,24 @@ is_older_than() {
     ''|*[!0-9]*) return 1 ;;
   esac
   now=$(date +%s) || return 1
-  cutoff=$(( now - days * 86400 ))
+  cutoff=$(( now - seconds ))
   [ "$m" -lt "$cutoff" ]
+}
+
+is_older_than() {
+  local days="${2:-0}"
+  case "$days" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  _is_older_than_seconds "${1:-}" "$(( days * 86400 ))"
+}
+
+is_older_than_hours() {
+  local hours="${2:-0}"
+  case "$hours" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  _is_older_than_seconds "${1:-}" "$(( hours * 3600 ))"
 }
 
 path_size_bytes() {
@@ -364,6 +380,40 @@ path_size_bytes() {
     esac
   elif [ -d "$p" ]; then
     du -xsk "$p" 2>/dev/null | awk '{ print $1 * 1024 }'
+  else
+    return 1
+  fi
+}
+
+path_alloc_bytes() {
+  local p="${1:-}"
+  [ -n "$p" ] || return 1
+  [ -L "$p" ] && return 1
+  if [ -d "$p" ]; then
+    path_size_bytes "$p"
+  elif [ -f "$p" ]; then
+    local blocks block_size output
+    case "${STAT_STYLE:-}" in
+      gnu)
+        output=$(stat -c '%b %B' "$p" 2>/dev/null) || return 1
+        set -- $output
+        [ "$#" -eq 2 ] || return 1
+        blocks="$1"
+        block_size="$2"
+        case "$blocks$block_size" in
+          ''|*[!0-9]*) return 1 ;;
+        esac
+        printf '%s\n' "$(( blocks * block_size ))"
+        ;;
+      bsd)
+        blocks=$(stat -f %b "$p" 2>/dev/null) || return 1
+        case "$blocks" in
+          ''|*[!0-9]*) return 1 ;;
+        esac
+        printf '%s\n' "$(( blocks * 512 ))"
+        ;;
+      *) return 1 ;;
+    esac
   else
     return 1
   fi
@@ -411,7 +461,7 @@ manifest_add() {
     _tree_has_mount_point "$p" && return 1
   fi
   local sz
-  sz=$(path_size_bytes "$p") || return 1
+  sz=$(path_alloc_bytes "$p") || return 1
   case "$sz" in
     ''|*[!0-9]*) return 1 ;;
   esac

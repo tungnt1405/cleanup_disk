@@ -95,7 +95,7 @@ _gz_scan_pass() {
         fi
         _gz_dir_empty "$p" || continue
       fi
-      is_older_than "$p" 24 || continue
+      is_older_than_hours "$p" 24 || continue
       path_no_symlink "$p" || continue
       path_same_fs "$croot" "$p" || continue
       manifest_add 4 "$kind" "$p" || true
@@ -143,7 +143,7 @@ group_zero_allowed() {
   else
     return 1
   fi
-  is_older_than "$p" 24 || return 1
+  is_older_than_hours "$p" 24 || return 1
   local parent name roots root croot
   parent=$(dirname "$p")
   name=$(basename "$p")

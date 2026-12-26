@@ -1,0 +1,378 @@
+# shellcheck shell=bash
+# Nhóm 8: liệt kê dữ liệu lớn đã định danh; chỉ xóa mục người dùng chọn.
+
+_group_large_home() {
+  [ -n "${HOME:-}" ] || return 1
+  safe_root_dir "$HOME"
+}
+
+_group_large_emit() {
+  local p
+  for p in "$@"; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    is_bad_path "$p" && continue
+    printf '%s\n' "$p"
+  done
+}
+
+_group_large_emit_children() {
+  local root="$1"
+  local p
+  [ -d "$root" ] && [ ! -L "$root" ] || return 0
+  path_no_symlink "$root" || return 0
+  for p in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    [ -d "$p" ] || continue
+    is_bad_path "$p" && continue
+    printf '%s\n' "$p"
+  done
+}
+
+_group_large_candidates() {
+  local home os
+  home=$(_group_large_home) || return 0
+  os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  case "$os" in
+    Darwin)
+      _group_large_emit "$home/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+      _group_large_emit "$home/Library/Parallels/Downloads/"*.iso "$home/Library/iTunes/iPhone Software Updates/"*.ipsw
+      _group_large_emit_children "$home/.gemini/antigravity-ide/browser_recordings"
+      _group_large_emit_children "$home/.gemini/antigravity/browser_recordings"
+      _group_large_emit "$home/Library/Caches/ms-playwright" "$home/Library/Caches/ms-playwright-go" "$home/Library/Caches/Cypress" "$home/.cache/puppeteer"
+      _group_large_emit "$home/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel"
+      _group_large_emit "$home/.cache/huggingface/hub" "$home/.ollama/models"
+      _group_large_emit "$home/Library/Developer/Xcode/DerivedData" "$home/Library/Developer/Xcode/iOS DeviceSupport" "$home/Library/Developer/CoreSimulator/Caches"
+      ;;
+    Linux)
+      _group_large_emit "$home/.docker/desktop/vms/0/data/Docker.raw"
+      _group_large_emit_children "$home/.gemini/antigravity-ide/browser_recordings"
+      _group_large_emit_children "$home/.gemini/antigravity/browser_recordings"
+      _group_large_emit "$home/.cache/ms-playwright" "$home/.cache/ms-playwright-go" "$home/.cache/Cypress" "$home/.cache/puppeteer"
+      _group_large_emit "$home/.config/google-chrome/OptGuideOnDeviceModel"
+      _group_large_emit "$home/.cache/huggingface/hub" "$home/.ollama/models"
+      ;;
+  esac
+}
+
+_group_large_is_candidate() {
+  local p="${1:-}"
+  local candidate
+  [ -n "$p" ] || return 1
+  while IFS= read -r candidate; do
+    [ "$candidate" = "$p" ] && return 0
+  done <<EOF
+$(_group_large_candidates)
+EOF
+  return 1
+}
+
+_group_large_forbidden_name() {
+  local name
+  name=$(basename "${1:-}") || return 1
+  case "$name" in
+    [Pp][Ee][Nn][Dd][Ii][Nn][Gg]|*[Cc][Oo][Nn][Ff][Ii][Gg]*|*[Aa][Uu][Tt][Hh]*|*[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][Ss]*)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+_group_large_category() {
+  local p="${1:-}"
+  local home
+  home=$(_group_large_home) || return 1
+  case "$p" in
+    "$home/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"|"$home/.docker/desktop/vms/0/data/Docker.raw")
+      printf 'docker\n'
+      ;;
+    "$home/Library/Parallels/Downloads/"*.iso|"$home/Library/iTunes/iPhone Software Updates/"*.ipsw)
+      printf 'os-images\n'
+      ;;
+    "$home/.gemini/antigravity-ide/browser_recordings/"*|"$home/.gemini/antigravity/browser_recordings/"*)
+      printf 'recordings\n'
+      ;;
+    "$home/Library/Caches/ms-playwright"|"$home/Library/Caches/ms-playwright-go"|"$home/Library/Caches/Cypress"|"$home/.cache/ms-playwright"|"$home/.cache/ms-playwright-go"|"$home/.cache/Cypress"|"$home/.cache/puppeteer")
+      printf 'test-browsers\n'
+      ;;
+    "$home/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel"|"$home/.config/google-chrome/OptGuideOnDeviceModel")
+      printf 'chrome-model\n'
+      ;;
+    "$home/.cache/huggingface/hub")
+      printf 'ai-models\n'
+      ;;
+    "$home/.ollama/models")
+      printf 'ollama-models\n'
+      ;;
+    "$home/Library/Developer/Xcode/DerivedData"|"$home/Library/Developer/Xcode/iOS DeviceSupport"|"$home/Library/Developer/CoreSimulator/Caches")
+      printf 'xcode\n'
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+group_large_allowed() {
+  local p="${1:-}"
+  local home category
+  [ -n "$p" ] || return 1
+  case "$p" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  is_bad_path "$p" && return 1
+  path_no_symlink "$p" || return 1
+  [ -e "$p" ] || [ -L "$p" ] || return 1
+  [ ! -L "$p" ] || return 1
+  _group_large_is_candidate "$p" || return 1
+  _group_large_forbidden_name "$p" && return 1
+  home=$(_group_large_home) || return 1
+  path_same_fs "$home" "$p" || return 1
+  if [ -d "$p" ]; then
+    is_project_dir "$p" && return 1
+    _tree_has_mount_point "$p" && return 1
+  elif [ ! -f "$p" ]; then
+    return 1
+  fi
+  category=$(_group_large_category "$p") || return 1
+  [ -n "$category" ]
+}
+
+group_large_note() {
+  local category
+  category=$(_group_large_category "${1:-}") || return 1
+  case "$category" in
+    docker) printf 'Mất VĨNH VIỄN mọi image, container và volume (kể cả database) của Docker Desktop\n' ;;
+    os-images) printf 'Bộ cài hệ điều hành, cần thì phải tải lại\n' ;;
+    recordings) printf 'Bản ghi trình duyệt của Antigravity, xóa là không xem lại được\n' ;;
+    test-browsers) printf 'Trình duyệt kiểm thử, phải cài lại trước khi chạy test\n' ;;
+    chrome-model) printf 'Model AI trong Chrome, Chrome có thể tự tải lại\n' ;;
+    ai-models|ollama-models) printf 'Model AI đã tải, phải tải lại; model tự tạo sẽ mất\n' ;;
+    xcode) printf 'Dữ liệu build của Xcode, tự tạo lại khi build\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+_group_large_pgrep() {
+  local mode="$1"
+  local pattern="$2"
+  local rc
+  if ! command -v pgrep >/dev/null 2>&1; then
+    return 0
+  fi
+  pgrep "$mode" "$pattern" >/dev/null 2>&1
+  rc=$?
+  [ "$rc" -eq 1 ] && return 1
+  return 0
+}
+
+group_large_blocked() {
+  local p="${1:-}"
+  local category os
+  category=$(_group_large_category "$p") || return 1
+  os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  case "$category:$os" in
+    docker:Darwin) _group_large_pgrep -f 'Docker\.app/Contents/MacOS/|com\.docker\.backend' ;;
+    docker:Linux) _group_large_pgrep -f 'com\.docker\.backend' ;;
+    recordings:Darwin) _group_large_pgrep -f 'Antigravity( IDE)?\.app/Contents/MacOS/' ;;
+    recordings:Linux) _group_large_pgrep -x antigravity ;;
+    chrome-model:Darwin) _group_large_pgrep -f 'Google Chrome\.app/Contents/MacOS/Google Chrome' ;;
+    chrome-model:Linux) _group_large_pgrep -x chrome ;;
+    xcode:Darwin) _group_large_pgrep -f 'Xcode\.app/Contents/MacOS/Xcode' ;;
+    ollama-models:Darwin)
+      _group_large_pgrep -x ollama && return 0
+      _group_large_pgrep -f 'Ollama\.app/Contents/MacOS/' && return 0
+      return 1
+      ;;
+    ollama-models:Linux) _group_large_pgrep -x ollama ;;
+    *) return 1 ;;
+  esac
+}
+
+_group_large_min_bytes() {
+  local value="${CLEANUP_LARGE_MIN_BYTES:-104857600}"
+  case "$value" in
+    ''|*[!0-9]*) value=104857600 ;;
+  esac
+  while [ "${value#0}" != "$value" ]; do
+    value="${value#0}"
+  done
+  [ -n "$value" ] || value=0
+  if [ "${#value}" -gt 18 ]; then
+    value=104857600
+  fi
+  printf '%s\n' "$((10#$value))"
+}
+
+group_large_scan() {
+  local min_bytes raw sorted tab p kind size
+  [ -d "${CLEANUP_DIR:-}" ] || return 1
+  [ -f "${MANIFEST:-}" ] && [ -f "${PATHS:-}" ] || return 1
+  min_bytes=$(_group_large_min_bytes)
+  raw="$CLEANUP_DIR/group_large.raw.$$"
+  sorted="$CLEANUP_DIR/group_large.sorted.$$"
+  : > "$raw" || return 1
+  tab=$(printf '\t')
+  while IFS= read -r p; do
+    group_large_allowed "$p" || continue
+    if [ -d "$p" ]; then
+      kind=dir
+    else
+      kind=file
+    fi
+    size=$(path_alloc_bytes "$p") || continue
+    case "$size" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    [ "$size" -ge "$min_bytes" ] || continue
+    printf '%s\t%s\t%s\n' "$size" "$kind" "$p" >> "$raw" || return 1
+  done <<EOF
+$(_group_large_candidates)
+EOF
+  if [ -s "$raw" ]; then
+    LC_ALL=C sort -t "$tab" -k1,1nr -k3,3 "$raw" > "$sorted" || {
+      rm -f -- "$raw" "$sorted"
+      return 1
+    }
+    while IFS=$'\t' read -r size kind p; do
+      manifest_add 8 "$kind" "$p" || true
+    done < "$sorted"
+  fi
+  rm -f -- "$raw" "$sorted"
+  return 0
+}
+
+_group_large_print_manifest() {
+  local manifest="$1"
+  local size kind group p index=0 note suffix
+  while IFS=$'\t' read -r -d '' size kind group p; do
+    [ "$group" = "8" ] || continue
+    index=$((index + 1))
+    note=$(group_large_note "$p") || note=""
+    suffix=""
+    if group_large_blocked "$p"; then
+      suffix=' [ĐANG CHẠY - sẽ bỏ qua]'
+    fi
+    printf '  [%s] %s  %s\n' "$index" "$(format_bytes "$size")" "$(sanitize_display "$p")"
+    printf '      %s%s\n' "$(sanitize_display "$note")" "$suffix"
+  done < "$manifest"
+}
+
+_group_large_validate_selection() {
+  local input="$1"
+  local count="$2"
+  local ids_file="$3"
+  local rest="$input"
+  local token normalized index added=0
+  : > "$ids_file" || return 1
+  while [ -n "$rest" ]; do
+    while [ "${rest# }" != "$rest" ]; do
+      rest="${rest# }"
+    done
+    [ -n "$rest" ] || break
+    case "$rest" in
+      *' '*)
+        token="${rest%% *}"
+        rest="${rest#* }"
+        ;;
+      *)
+        token="$rest"
+        rest=""
+        ;;
+    esac
+    case "$token" in
+      ''|*[!0-9]*) return 1 ;;
+    esac
+    normalized="$token"
+    while [ "${normalized#0}" != "$normalized" ]; do
+      normalized="${normalized#0}"
+    done
+    [ -n "$normalized" ] || normalized=0
+    [ "${#normalized}" -le "${#count}" ] || return 1
+    index=$((10#$normalized))
+    [ "$index" -ge 1 ] && [ "$index" -le "$count" ] || return 1
+    if ! grep -Fxq "$index" "$ids_file"; then
+      printf '%s\n' "$index" >> "$ids_file" || return 1
+      added=$((added + 1))
+    fi
+  done
+  [ "$added" -gt 0 ]
+}
+
+_group_large_confirm_allowed() {
+  local p="${1:-}"
+  group_large_allowed "$p" || return 1
+  if group_large_blocked "$p"; then
+    return 1
+  fi
+  return 0
+}
+
+_group_large_clean_selected() {
+  local selected="$1"
+  local saved_manifest="$MANIFEST"
+  MANIFEST="$selected"
+  _clean_group_kind 8 _group_large_confirm_allowed
+  MANIFEST="$saved_manifest"
+}
+
+group_large_menu() {
+  local count choice ids_file selected_file size kind group p index total=0
+  local answer free
+  : > "$MANIFEST"
+  : > "$PATHS"
+  MANIFEST_COUNT=0
+  CLEAN_FREED=0
+  printf 'Đang quét dữ liệu lớn...\n'
+  if ! group_large_scan; then
+    printf 'Lỗi: không quét được danh sách dữ liệu lớn.\n' >&2
+    return 1
+  fi
+  printf '[1/1] Dữ liệu lớn (chọn từng mục để xóa)\n'
+  count=$(manifest_count)
+  if [ "$count" -eq 0 ]; then
+    printf 'Không tìm thấy dữ liệu lớn nào.\n'
+    return 0
+  fi
+  _group_large_print_manifest "$MANIFEST"
+  printf 'Nhập số mục cần xóa, cách nhau bằng dấu cách (Enter để hủy): '
+  if ! IFS= read -r choice; then
+    choice=""
+  fi
+  if [ -z "$choice" ]; then
+    printf 'Đã hủy xóa.\n'
+    return 0
+  fi
+  ids_file="$CLEANUP_DIR/group_large.selection"
+  selected_file="$CLEANUP_DIR/group_large.selected"
+  if ! _group_large_validate_selection "$choice" "$count" "$ids_file"; then
+    printf 'Lựa chọn không hợp lệ.\n'
+    return 0
+  fi
+  : > "$selected_file" || return 1
+  index=0
+  while IFS=$'\t' read -r -d '' size kind group p; do
+    [ "$group" = "8" ] || continue
+    index=$((index + 1))
+    if grep -Fxq "$index" "$ids_file"; then
+      printf '%s\t%s\t%s\t%s\0' "$size" "$kind" "$group" "$p" >> "$selected_file" || return 1
+      total=$((total + size))
+      printf '  [%s] %s  %s\n' "$index" "$(format_bytes "$size")" "$(sanitize_display "$p")"
+    fi
+  done < "$MANIFEST"
+  printf '  Tổng mục đã chọn: %s\n' "$(format_bytes "$total")"
+  printf '%s\n' 'CẢNH BÁO: dữ liệu bị xóa vĩnh viễn, không vào thùng rác.'
+  printf 'Gõ XOA để xác nhận: '
+  if ! IFS= read -r answer; then
+    answer=""
+  fi
+  if [ "$answer" != "XOA" ]; then
+    printf 'Đã hủy xóa.\n'
+    return 0
+  fi
+  printf 'Đang dọn 1/1: Dữ liệu lớn (chọn từng mục để xóa)...\n'
+  _group_large_clean_selected "$selected_file"
+  printf 'Đã giải phóng: %s\n' "$(format_bytes "$CLEAN_FREED")"
+  disk_info_refresh
+  free="${DISK_FREE_BYTES:-0}"
+  printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"
+  return 0
+}

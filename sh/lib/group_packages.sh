@@ -51,7 +51,16 @@ _gp_home_roots() {
     "$home/Library/Caches/composer" \
     "$home/Library/Caches/CocoaPods" \
     "$home/.local/share/NuGet/v3-cache" \
-    "$home/Library/Caches/NuGet"
+    "$home/Library/Caches/NuGet" \
+    "$home/Library/Caches/pnpm" \
+    "$home/.cache/pnpm" \
+    "$home/Library/Caches/typescript" \
+    "$home/.cache/typescript" \
+    "$home/Library/Caches/node-gyp" \
+    "$home/.cache/node-gyp" \
+    "$home/.nvm/.cache" \
+    "$home/Library/Caches/deno" \
+    "$home/.cache/deno"
   if [ "$is_cur" = "1" ] && command -v go >/dev/null 2>&1; then
     has_go=1
     gc=$(go env GOCACHE 2>/dev/null) || gc=""
@@ -155,7 +164,7 @@ group_packages_scan() {
   case "$os" in
     Linux|Darwin) ;;
     *)
-      printf 'Cảnh báo: hệ điều hành %s không được hỗ trợ cho nhóm 5.\n' "$os" >&2
+      printf 'Cảnh báo: hệ điều hành %s không được hỗ trợ cho package cache.\n' "$os" >&2
       return 0
       ;;
   esac

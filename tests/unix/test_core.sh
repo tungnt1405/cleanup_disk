@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -P "$(dirname "$0")" && pwd -P)
+ROOT=$(CDPATH= cd -P "$SCRIPT_DIR/../.." && pwd -P)
+SANDBOX=$(mktemp -d "${TMPDIR:-/tmp}/cleanup-core-test.XXXXXX") || exit 1
+SANDBOX=$(CDPATH= cd -P "$SANDBOX" && pwd -P)
+HOME="$SANDBOX/home with & ! % ' dấu"
+TMPDIR="$SANDBOX/tmp"
+export HOME TMPDIR CLEANUP_LARGE_MIN_BYTES=1
+mkdir -p "$HOME" "$TMPDIR"
+
+cleanup_test_sandbox() {
+  case "$SANDBOX" in
+    ""|/|"$HOME"|"$TMPDIR") return ;;
+  esac
+  rm -rf -- "$SANDBOX"
+}
+trap cleanup_test_sandbox EXIT
+
+. "$ROOT/sh/lib/common.sh"
+. "$ROOT/sh/lib/group_zero.sh"
+. "$ROOT/sh/lib/disk_info.sh"
+. "$ROOT/sh/lib/group_large.sh"
+. "$ROOT/sh/lib/disk_usage.sh"
+
+FAILURES=0
+
+run_case() {
+  local name="$1"
+  shift
+  if "$@"; then
+    printf 'PASS: %s\n' "$name"
+  else
+    printf 'FAIL: %s\n' "$name"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+contains() {
+  case "$1" in
+    *"$2"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+reset_manifest() {
+  : > "$MANIFEST"
+  : > "$PATHS"
+  MANIFEST_COUNT=0
+  CLEAN_FREED=0
+}
+
+set_mtime_hours_ago() {
+  local path="$1"
+  local hours="$2"
+  local stamp
+  if stamp=$(date -v-"${hours}"H '+%Y%m%d%H%M.%S' 2>/dev/null); then
+    :
+  else
+    stamp=$(date -d "$hours hours ago" '+%Y%m%d%H%M.%S') || return 1
+  fi
+  touch -t "$stamp" "$path"
+}
+
+group_system_zero_roots() {
+  printf '%s\n' "$ZERO_ROOT"
+}
+
+group_ai_zero_roots() {
+  :
+}
+
+group_packages_zero_roots() {
+  :
+}
+
+test_group_zero_age_and_size() {
+  ZERO_ROOT="$HOME/zero-root"
+  mkdir -p "$ZERO_ROOT"
+  local old_empty="$ZERO_ROOT/old-empty"
+  local recent_empty="$ZERO_ROOT/recent-empty"
+  local old_one_byte="$ZERO_ROOT/old-one-byte"
+  : > "$old_empty"
+  : > "$recent_empty"
+  printf x > "$old_one_byte"
+  set_mtime_hours_ago "$old_empty" 25 || return 1
+  set_mtime_hours_ago "$recent_empty" 23 || return 1
+  set_mtime_hours_ago "$old_one_byte" 25 || return 1
+  reset_manifest
+  group_zero_scan
+  grep -Fxq "$old_empty" "$PATHS" || return 1
+  grep -Fxq "$recent_empty" "$PATHS" && return 1
+  grep -Fxq "$old_one_byte" "$PATHS" && return 1
+  group_zero_allowed "$old_empty" || return 1
+  group_zero_allowed "$recent_empty" && return 1
+  if group_zero_allowed "$old_one_byte"; then
+    return 1
+  fi
+  return 0
+}
+
+test_sparse_file_uses_allocated_bytes() {
+  local sparse="$SANDBOX/sparse-file"
+  dd if=/dev/zero of="$sparse" bs=1 count=1 seek=200000000 >/dev/null 2>&1 || return 1
+  local allocated apparent manifest_bytes
+  allocated=$(path_alloc_bytes "$sparse") || return 1
+  apparent=$(path_size_bytes "$sparse") || return 1
+  [ "$allocated" -lt 1048576 ] || return 1
+  [ "$apparent" -ge 200000000 ] || return 1
+  reset_manifest
+  manifest_add 99 file "$sparse" || return 1
+  manifest_bytes=$(manifest_total) || return 1
+  [ "$manifest_bytes" = "$allocated" ]
+}
+
+prepare_large_fixtures() {
+  local puppeteer="$HOME/.cache/puppeteer"
+  case "$(uname -s)" in
+    Darwin)
+      CYPRESS_ITEM="$HOME/Library/Caches/Cypress"
+      SYMLINK_ITEM="$HOME/Library/Caches/ms-playwright"
+      ;;
+    Linux)
+      CYPRESS_ITEM="$HOME/.cache/Cypress"
+      SYMLINK_ITEM="$HOME/.cache/ms-playwright"
+      ;;
+    *) return 1 ;;
+  esac
+  local cypress="$CYPRESS_ITEM"
+  mkdir -p "$puppeteer" "$cypress" "$(dirname "$SYMLINK_ITEM")" || return 1
+  dd if=/dev/zero of="$puppeteer/model with & ! % ' dữ liệu.bin" bs=1024 count=64 >/dev/null 2>&1 || return 1
+  dd if=/dev/zero of="$cypress/keep.bin" bs=1024 count=1 >/dev/null 2>&1 || return 1
+  ln -s "$puppeteer" "$SYMLINK_ITEM" 2>/dev/null || return 1
+}
+
+test_large_allowlist_safety() {
+  prepare_large_fixtures || return 1
+  group_large_allowed "$HOME/.cache/puppeteer" || return 1
+  group_large_allowed "$HOME/.cache/puppeteer-sibling" && return 1
+  group_large_allowed "$SYMLINK_ITEM" && return 1
+  reset_manifest
+  group_large_scan || return 1
+  grep -Fxq "$HOME/.cache/puppeteer" "$PATHS" || return 1
+  grep -Fxq "$CYPRESS_ITEM" "$PATHS" || return 1
+  if grep -Fxq "$SYMLINK_ITEM" "$PATHS"; then
+    return 1
+  fi
+  return 0
+}
+
+test_chrome_model_allowlist_and_home_name() {
+  local original_home="$HOME"
+  local original_os="${CLEANUP_OS:-}"
+  local model="$SANDBOX/author/.config/google-chrome/OptGuideOnDeviceModel"
+  local result=0
+  HOME="$SANDBOX/author"
+  export HOME CLEANUP_OS=Linux
+  mkdir -p "$model" || result=1
+  printf x > "$model/model.bin" 2>/dev/null || result=1
+  group_large_allowed "$model" || result=1
+  reset_manifest
+  group_large_scan || result=1
+  grep -Fxq "$model" "$PATHS" || result=1
+  HOME="$original_home"
+  export HOME
+  if [ -n "$original_os" ]; then
+    CLEANUP_OS="$original_os"
+    export CLEANUP_OS
+  else
+    unset CLEANUP_OS
+  fi
+  [ "$result" -eq 0 ]
+}
+
+test_large_rejects_bad_inputs() {
+  local bad output
+  for bad in '1 abc' '0' '99' '01x' '*'; do
+    output=$(group_large_menu <<EOF
+$bad
+EOF
+) || return 1
+    contains "$output" 'Lựa chọn không hợp lệ.' || return 1
+    if [ "$bad" = '1 abc' ]; then
+      contains "$output" 'Đang quét dữ liệu lớn...' || return 1
+      contains "$output" '[1/1] Dữ liệu lớn (chọn từng mục để xóa)' || return 1
+    fi
+  done
+  [ -d "$HOME/.cache/puppeteer" ] && [ -d "$CYPRESS_ITEM" ]
+}
+
+test_large_cancel_and_delete_selected() {
+  local output
+  output=$(group_large_menu <<'EOF'
+1
+y
+EOF
+) || return 1
+  contains "$output" "$HOME/.cache/puppeteer" || return 1
+  contains "$output" 'Đã hủy xóa.' || return 1
+  [ -d "$HOME/.cache/puppeteer" ] || return 1
+
+  output=$(group_large_menu <<'EOF'
+1 1
+XOA
+EOF
+) || return 1
+  contains "$output" "$HOME/.cache/puppeteer" || return 1
+  contains "$output" 'CẢNH BÁO: dữ liệu bị xóa vĩnh viễn, không vào thùng rác.' || return 1
+  contains "$output" 'Đang dọn 1/1: Dữ liệu lớn (chọn từng mục để xóa)...' || return 1
+  [ "$(printf '%s\n' "$output" | grep -Fo "$HOME/.cache/puppeteer" | wc -l | tr -d ' ')" = "3" ] || return 1
+  [ ! -e "$HOME/.cache/puppeteer" ] || return 1
+  [ -f "$CYPRESS_ITEM/keep.bin" ]
+}
+
+test_large_rechecks_running_guard() {
+  local target="$HOME/.cache/puppeteer"
+  mkdir -p "$target"
+  dd if=/dev/zero of="$target/recreate.bin" bs=1024 count=64 >/dev/null 2>&1 || return 1
+  _blocked_calls=0
+  group_large_blocked() {
+    _blocked_calls=$((_blocked_calls + 1))
+    [ "$_blocked_calls" -ge 3 ]
+  }
+  local output
+  output=$(group_large_menu <<'EOF'
+1
+XOA
+EOF
+) || return 1
+  contains "$output" '[BỎ QUA]' || return 1
+  [ -f "$target/recreate.bin" ] || return 1
+  . "$ROOT/sh/lib/group_large.sh"
+}
+
+expect_guard_status() {
+  local expected="$1"
+  local p="$2"
+  if group_large_blocked "$p"; then
+    [ "$expected" = "blocked" ]
+  else
+    [ "$expected" = "clear" ]
+  fi
+}
+
+test_running_app_patterns_are_specific() {
+  local original_os="${CLEANUP_OS:-}"
+  local result=0
+  _FAKE_PROCESS_LIST=""
+  pgrep() {
+    local mode="${1:-}"
+    local pattern="${2:-}"
+    case "$mode" in
+      -x) printf '%s\n' "$_FAKE_PROCESS_LIST" | grep -Fxq "$pattern" ;;
+      -f) printf '%s\n' "$_FAKE_PROCESS_LIST" | grep -Eq "$pattern" ;;
+      -fi) printf '%s\n' "$_FAKE_PROCESS_LIST" | grep -Eiq "$pattern" ;;
+      *) return 2 ;;
+    esac
+  }
+
+  CLEANUP_OS=Darwin
+  _FAKE_PROCESS_LIST='/usr/local/bin/chrome-devtools-mcp'
+  expect_guard_status clear "$HOME/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel" || result=1
+  _FAKE_PROCESS_LIST='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  expect_guard_status blocked "$HOME/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel" || result=1
+  _FAKE_PROCESS_LIST='/usr/local/bin/antigravity-cli'
+  expect_guard_status clear "$HOME/.gemini/antigravity-ide/browser_recordings/recording" || result=1
+  _FAKE_PROCESS_LIST='/Applications/Antigravity IDE.app/Contents/MacOS/Antigravity IDE'
+  expect_guard_status blocked "$HOME/.gemini/antigravity-ide/browser_recordings/recording" || result=1
+  _FAKE_PROCESS_LIST='/tmp/Xcode helper'
+  expect_guard_status clear "$HOME/Library/Developer/Xcode/DerivedData" || result=1
+  _FAKE_PROCESS_LIST='/Applications/Xcode.app/Contents/MacOS/Xcode'
+  expect_guard_status blocked "$HOME/Library/Developer/Xcode/DerivedData" || result=1
+  _FAKE_PROCESS_LIST='/Applications/Docker.app/Contents/MacOS/Docker'
+  expect_guard_status blocked "$HOME/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw" || result=1
+  _FAKE_PROCESS_LIST='ollama'
+  expect_guard_status blocked "$HOME/.ollama/models" || result=1
+  _FAKE_PROCESS_LIST='/Applications/Ollama.app/Contents/MacOS/Ollama'
+  expect_guard_status blocked "$HOME/.ollama/models" || result=1
+
+  CLEANUP_OS=Linux
+  _FAKE_PROCESS_LIST='chrome-devtools-mcp'
+  expect_guard_status clear "$HOME/.config/google-chrome/OptGuideOnDeviceModel" || result=1
+  _FAKE_PROCESS_LIST='chrome'
+  expect_guard_status blocked "$HOME/.config/google-chrome/OptGuideOnDeviceModel" || result=1
+  _FAKE_PROCESS_LIST='antigravity-cli'
+  expect_guard_status clear "$HOME/.gemini/antigravity-ide/browser_recordings/recording" || result=1
+  _FAKE_PROCESS_LIST='antigravity'
+  expect_guard_status blocked "$HOME/.gemini/antigravity-ide/browser_recordings/recording" || result=1
+  _FAKE_PROCESS_LIST='com.docker.backend'
+  expect_guard_status blocked "$HOME/.docker/desktop/vms/0/data/Docker.raw" || result=1
+  _FAKE_PROCESS_LIST='ollama'
+  expect_guard_status blocked "$HOME/.ollama/models" || result=1
+
+  unset -f pgrep
+  if [ -n "$original_os" ]; then
+    CLEANUP_OS="$original_os"
+    export CLEANUP_OS
+  else
+    unset CLEANUP_OS
+  fi
+  [ "$result" -eq 0 ]
+}
+
+test_menu_one_excludes_large_data() {
+  local output="$SANDBOX/menu-one.out"
+  printf '1\nn\n\n7\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  ! grep -Fq "$HOME/.cache/puppeteer" "$output"
+}
+
+test_group_headings_numbered_by_position() {
+  local output="$SANDBOX/menu-zero.out"
+  local position
+  printf '0\n\n7\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  for position in 1 2 3 4 5; do
+    grep -Fq "[$position/5]" "$output" || return 1
+  done
+  if grep -Eq '([Nn]hóm|NHÓM|nhóm)[[:space:]]+[0-9]' "$output"; then
+    return 1
+  fi
+
+  output="$SANDBOX/menu-five.out"
+  printf '5\nn\n\n7\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  grep -Fq '[1/1]' "$output" || return 1
+  if grep -Eq '([Nn]hóm|NHÓM|nhóm)[[:space:]]+[0-9]' "$output"; then
+    return 1
+  fi
+  return 0
+}
+
+test_analysis_does_not_delete() {
+  local marker="$HOME/.cache/puppeteer/recreate.bin"
+  local control_dir="$HOME/"$'control\001name'
+  local unreadable="$HOME/Library/Caches/big-folder"
+  local locked="$unreadable/locked"
+  local report_status
+  [ -f "$marker" ] || return 1
+  mkdir -p "$control_dir" || return 1
+  mkdir -p "$locked" || return 1
+  dd if=/dev/zero of="$unreadable/data.bin" bs=1024 count=64 >/dev/null 2>&1 || return 1
+  chmod 000 "$locked" || return 1
+  disk_usage_report > "$SANDBOX/disk-usage.out"
+  report_status=$?
+  chmod 700 "$locked" || return 1
+  [ "$report_status" -eq 0 ] || return 1
+  grep -Fq "$HOME/.cache" "$SANDBOX/disk-usage.out" || return 1
+  grep -Fq "$HOME/controlname" "$SANDBOX/disk-usage.out" || return 1
+  grep -Fq "$unreadable" "$SANDBOX/disk-usage.out" || return 1
+  grep -Fq 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.' "$SANDBOX/disk-usage.out" || return 1
+  [ -f "$marker" ] || return 1
+  printf '9\n\n7\n' | "$ROOT/cleanup.sh" > "$SANDBOX/menu-nine.out" 2>&1 || return 1
+  grep -Fq 'Đang phân tích dung lượng, có thể mất vài phút...' "$SANDBOX/menu-nine.out" || return 1
+  grep -Fq "$HOME/.cache" "$SANDBOX/menu-nine.out" || return 1
+  [ -f "$marker" ]
+}
+
+common_init || exit 1
+
+sparse="$SANDBOX/sparse-file"
+FAILURES=0
+run_case 'group 4 uses a 24-hour age threshold and excludes non-empty files' test_group_zero_age_and_size
+run_case 'manifest file sizes use sparse-file allocated blocks' test_sparse_file_uses_allocated_bytes
+run_case 'group 8 lists only allowlisted non-symlink items' test_large_allowlist_safety
+run_case 'Chrome model is allowed under .config and a home named author' test_chrome_model_allowlist_and_home_name
+run_case 'group 8 rejects malformed, out-of-range, and glob input' test_large_rejects_bad_inputs
+run_case 'group 8 cancels on y and deletes only the selected item on XOA' test_large_cancel_and_delete_selected
+run_case 'group 8 rechecks the running-app guard before deletion' test_large_rechecks_running_guard
+run_case 'running-app guards match only the owning applications' test_running_app_patterns_are_specific
+run_case 'menu 1 never lists group 8 data' test_menu_one_excludes_large_data
+run_case 'menu 0 and 5 headings use positional numbering' test_group_headings_numbered_by_position
+run_case 'menu 9 reports usage without deleting data' test_analysis_does_not_delete
+
+if [ "$FAILURES" -ne 0 ]; then
+  printf 'FAIL: %s test case(s)\n' "$FAILURES"
+  exit 1
+fi
+printf 'All core Unix tests passed.\n'

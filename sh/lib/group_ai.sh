@@ -43,7 +43,7 @@ _gai_home_roots() {
   local is_current="$2"
   local os="$3"
   local app
-  for app in claude antigravity copilot opencode hermes; do
+  for app in claude antigravity antigravity-ide "antigravity ide" copilot opencode hermes codex; do
     if [ "$os" = "Linux" ]; then
       printf '%s\n' "$home/.$app"
       printf '%s\n' "$home/.cache/$app"
@@ -62,6 +62,21 @@ _gai_home_roots() {
       printf '%s\n' "$home/Library/Application Support/$app"
     fi
   done
+}
+
+_gai_dir_name_ok() {
+  local app="${1:-}"
+  local low="${2:-}"
+  case "$low" in
+    tmp|temp)
+      [ "$app" = "codex" ] && return 1
+      return 0
+      ;;
+    cache|caches|log|logs|debug|"code cache"|gpucache|cacheddata|cachedextensionvsixs|dawnwebgpucache|dawngraphitecache)
+      return 0
+      ;;
+  esac
+  return 1
 }
 
 _gai_session_name_ok() {
@@ -171,14 +186,12 @@ _gai_scan_root() {
     name=$(basename "$p")
     low=$(_gai_lower "$name")
     if [ -d "$p" ]; then
-      case "$low" in
-        cache|caches|log|logs|tmp|temp|debug)
-          is_project_dir "$p" && continue
-          path_no_symlink "$p" || continue
-          path_same_fs "$croot" "$p" || continue
-          manifest_add 3 dir "$p" || true
-          ;;
-      esac
+      if _gai_dir_name_ok "$app" "$low"; then
+        is_project_dir "$p" && continue
+        path_no_symlink "$p" || continue
+        path_same_fs "$croot" "$p" || continue
+        manifest_add 3 dir "$p" || true
+      fi
     elif [ -f "$p" ]; then
       case "$name" in
         *.log|*.log.*)
@@ -228,7 +241,7 @@ group_ai_scan() {
   case "$os" in
     Linux|Darwin) ;;
     *)
-      printf 'Cảnh báo: hệ điều hành %s không được hỗ trợ cho nhóm 3.\n' "$os" >&2
+      printf 'Cảnh báo: hệ điều hành %s không được hỗ trợ cho cache và session ứng dụng AI.\n' "$os" >&2
       return 0
       ;;
   esac
@@ -257,13 +270,11 @@ _gai_allowed_in_root() {
   low=$(_gai_lower "$name")
   if [ "$parent" = "$croot" ]; then
     if [ "$kind" = "dir" ]; then
-      case "$low" in
-        cache|caches|log|logs|tmp|temp|debug)
-          if path_same_fs "$croot" "$p"; then
-            return 0
-          fi
-          ;;
-      esac
+      if _gai_dir_name_ok "$app" "$low"; then
+        if path_same_fs "$croot" "$p"; then
+          return 0
+        fi
+      fi
     elif [ "$kind" = "file" ]; then
       case "$name" in
         *.log|*.log.*)
@@ -398,7 +409,7 @@ _gai_print_zero_roots_home() {
   local home="$1"
   local is_current="$2"
   local os="$3"
-  local root croot p low
+  local root croot app p low
   while IFS= read -r root; do
     [ -n "$root" ] || continue
     [ -d "$root" ] || continue
@@ -407,18 +418,17 @@ _gai_print_zero_roots_home() {
     is_bad_path "$croot" && continue
     path_no_symlink "$croot" || continue
     is_project_dir "$croot" && continue
+    app=$(_gai_app_from_root "$root")
     for p in "$croot"/*; do
       [ -d "$p" ] || continue
       [ -L "$p" ] && continue
       is_bad_path "$p" && continue
       is_project_dir "$p" && continue
       low=$(_gai_lower "$(basename "$p")")
-      case "$low" in
-        cache|caches|log|logs|tmp|temp|debug)
-          path_no_symlink "$p" || continue
-          printf '%s\n' "$p"
-          ;;
-      esac
+      if _gai_dir_name_ok "$app" "$low"; then
+        path_no_symlink "$p" || continue
+        printf '%s\n' "$p"
+      fi
     done
   done <<EOF
 $(_gai_home_roots "$home" "$is_current" "$os")

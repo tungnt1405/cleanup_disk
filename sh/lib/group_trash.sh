@@ -66,7 +66,7 @@ group_trash_scan() {
   case "$os" in
     Linux|Darwin) ;;
     *)
-      printf 'Cảnh báo: hệ điều hành %s không được hỗ trợ cho nhóm 6.\n' "$os" >&2
+      printf 'Cảnh báo: hệ điều hành %s không được hỗ trợ cho thùng rác.\n' "$os" >&2
       return 0
       ;;
   esac
@@ -75,6 +75,13 @@ group_trash_scan() {
   while IFS= read -r root; do
     [ -n "$root" ] || continue
     [ -d "$root" ] || continue
+    [ -L "$root" ] && continue
+    is_bad_path "$root" && continue
+    path_no_symlink "$root" || continue
+    if ! ls -A "$root" >/dev/null 2>&1; then
+      printf 'Cảnh báo: không đọc được thùng rác %s; trên macOS hãy cấp Full Disk Access cho Terminal.\n' "$(sanitize_display "$root")" >&2
+      continue
+    fi
     croot=$(safe_root_dir "$root") || continue
     [ -L "$croot" ] && continue
     is_bad_path "$croot" && continue
