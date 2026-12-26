@@ -1,5 +1,29 @@
 # shellcheck shell=bash
-# Nhóm 3: cache/log/tmp của các ứng dụng AI và session AI cũ (Unix).
+# Nhóm 3: cache/log/tmp của các ứng dụng AI, SQLite log của Codex và chat AI cũ (Unix).
+
+_GAI_DAYS=7
+_GAI_DRY=0
+
+_gai_days() {
+  local d="${_GAI_DAYS:-7}"
+  case "$d" in
+    ''|*[!0-9]*) printf '7\n'; return 0 ;;
+  esac
+  while [ "${d#0}" != "$d" ]; do
+    d="${d#0}"
+  done
+  [ -n "$d" ] || d=0
+  if [ "${#d}" -gt 4 ]; then
+    printf '7\n'
+    return 0
+  fi
+  local n=$(( 10#$d ))
+  if [ "$n" -lt 1 ] || [ "$n" -gt 3650 ]; then
+    printf '7\n'
+    return 0
+  fi
+  printf '%s\n' "$n"
+}
 
 _gai_lower() {
   printf '%s' "${1:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]'
@@ -10,6 +34,297 @@ _gai_app_from_root() {
   n=$(basename "${1:-}")
   n="${n#.}"
   _gai_lower "$n"
+}
+
+_gai_agent_from_app() {
+  local a="${1:-}"
+  case "$a" in
+    antigravity|"antigravity-ide"|"antigravity ide"|"antigravity-cli") printf 'antigravity\n' ;;
+    claude|codex|copilot|opencode|hermes) printf '%s\n' "$a" ;;
+    *) return 1 ;;
+  esac
+}
+
+_gai_agent_label() {
+  case "${1:-}" in
+    claude) printf 'Claude\n' ;;
+    antigravity) printf 'Antigravity\n' ;;
+    copilot) printf 'Copilot\n' ;;
+    opencode) printf 'OpenCode\n' ;;
+    hermes) printf 'Hermes\n' ;;
+    codex) printf 'Codex\n' ;;
+    *) printf '%s\n' "${1:-}" ;;
+  esac
+}
+
+_gai_agent_exe_names() {
+  case "${1:-}" in
+    claude) printf '%s\n' claude claude-code Claude ;;
+    codex) printf '%s\n' codex Codex ;;
+    copilot) printf '%s\n' copilot github-copilot ;;
+    opencode) printf '%s\n' opencode opencode.exe .opencode OpenCode ;;
+    hermes) printf '%s\n' hermes hermes-agent ;;
+    antigravity) printf '%s\n' antigravity antigravity-ide antigravity-cli agy Antigravity ;;
+    *) return 1 ;;
+  esac
+}
+
+_gai_agent_pattern() {
+  case "${1:-}" in
+    claude)
+      printf '%s\n' '^([^[:space:]]*/)?\.?claude(-code)?(\.exe)?([[:space:]]|$)|^([^[:space:]]*/)?(node|bun|deno)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?(@anthropic-ai/claude-code/[^[:space:]]*|claude(\.(c|m)?js|\.exe)?([[:space:]]|$))|/Claude\.app/Contents/MacOS/Claude'
+      ;;
+    codex)
+      printf '%s\n' '^([^[:space:]]*/)?\.?codex(\.exe)?([[:space:]]|$)|^([^[:space:]]*/)?(node|bun|deno)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?(@openai/codex/[^[:space:]]*|codex(\.(c|m)?js|\.exe)?([[:space:]]|$))|/Codex\.app/Contents/MacOS/Codex'
+      ;;
+    copilot)
+      printf '%s\n' '^([^[:space:]]*/)?\.?(copilot|github-copilot)(\.exe)?([[:space:]]|$)|^([^[:space:]]*/)?(node|bun|deno)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?(@github/copilot/[^[:space:]]*|copilot(\.(c|m)?js|\.exe)?([[:space:]]|$))'
+      ;;
+    opencode)
+      printf '%s\n' '^([^[:space:]]*/)?\.?opencode(\.exe)?([[:space:]]|$)|^([^[:space:]]*/)?(node|bun|deno)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?(opencode-ai/[^[:space:]]*|\.?opencode(\.(c|m)?js|\.exe)?([[:space:]]|$))|/OpenCode\.app/Contents/MacOS/OpenCode'
+      ;;
+    hermes)
+      printf '%s\n' '^([^[:space:]]*/)?\.?(hermes|hermes-agent)(\.exe)?([[:space:]]|$)|^([^[:space:]]*/)?(node|bun|deno|python[0-9.]*)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?hermes(-agent)?(\.(c|m)?js|\.py|\.exe)?([[:space:]]|$)'
+      ;;
+    antigravity)
+      printf '%s\n' '^([^[:space:]]*/)?\.?(antigravity|antigravity-ide|antigravity-cli|agy)(\.exe)?([[:space:]]|$)|/Antigravity( IDE)?\.app/Contents/MacOS/'
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+_gai_agent_is_running() {
+  local agent="${1:-}"
+  local pat os rc nm names
+  pat=$(_gai_agent_pattern "$agent") || return 0
+  if ! command -v pgrep >/dev/null 2>&1; then
+    return 0
+  fi
+  os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  if [ "$os" = "Darwin" ]; then
+    pgrep -a -f "$pat" >/dev/null 2>&1
+    rc=$?
+  else
+    pgrep -f "$pat" >/dev/null 2>&1
+    rc=$?
+  fi
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  elif [ "$rc" -ne 1 ]; then
+    return 0
+  fi
+  names=$(_gai_agent_exe_names "$agent") || return 0
+  for nm in $names; do
+    if [ "$os" = "Darwin" ]; then
+      pgrep -a -x "$nm" >/dev/null 2>&1
+      rc=$?
+    else
+      pgrep -x "$nm" >/dev/null 2>&1
+      rc=$?
+    fi
+    if [ "$rc" -eq 0 ]; then
+      return 0
+    elif [ "$rc" -ne 1 ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+group_ai_reset() {
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+    rm -f -- \
+      "$CLEANUP_DIR/group_ai.skipped" \
+      "$CLEANUP_DIR/group_ai.checked" \
+      "$CLEANUP_DIR/group_ai.has_chats" 2>/dev/null || true
+  fi
+  return 0
+}
+
+_gai_agent_running_cached() {
+  local agent="${1:-}"
+  local cf="" line
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+    cf="$CLEANUP_DIR/group_ai.checked"
+    if [ -f "$cf" ]; then
+      line=$(grep -E "^${agent}=[01]$" "$cf" 2>/dev/null | head -n 1 || true)
+      if [ "$line" = "${agent}=0" ]; then
+        return 0
+      elif [ "$line" = "${agent}=1" ]; then
+        return 1
+      fi
+    fi
+  fi
+  if _gai_agent_is_running "$agent"; then
+    if [ -n "$cf" ]; then
+      printf '%s=0\n' "$agent" >> "$cf" 2>/dev/null || true
+    fi
+    return 0
+  fi
+  if [ -n "$cf" ]; then
+    printf '%s=1\n' "$agent" >> "$cf" 2>/dev/null || true
+  fi
+  return 1
+}
+
+_gai_mark_skipped() {
+  local agent="${1:-}"
+  local sf=""
+  [ -n "$agent" ] || return 0
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+    sf="$CLEANUP_DIR/group_ai.skipped"
+    if [ -f "$sf" ] && grep -Fxq -e "$agent" "$sf" 2>/dev/null; then
+      return 0
+    fi
+    printf '%s\n' "$agent" >> "$sf" 2>/dev/null || true
+  fi
+  return 0
+}
+
+group_ai_skipped_agents() {
+  local sf="" agent
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -s "$CLEANUP_DIR/group_ai.skipped" ]; then
+    sf="$CLEANUP_DIR/group_ai.skipped"
+    while IFS= read -r agent; do
+      [ -n "$agent" ] || continue
+      printf '  %s [ĐANG CHẠY - sẽ bỏ qua]\n' "$(_gai_agent_label "$agent")"
+    done < "$sf"
+  fi
+  return 0
+}
+
+_gai_mark_has_chats() {
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+    : > "$CLEANUP_DIR/group_ai.has_chats" 2>/dev/null || true
+  fi
+  return 0
+}
+
+group_ai_has_chats() {
+  [ -n "${CLEANUP_DIR:-}" ] && [ -f "$CLEANUP_DIR/group_ai.has_chats" ]
+}
+
+_gai_emit() {
+  local agent="$1"
+  local kind="$2"
+  local p="$3"
+  local is_chat="${4:-0}"
+  if [ "${_GAI_DRY:-0}" = "1" ]; then
+    _gai_mark_skipped "$agent"
+    return 0
+  fi
+  if manifest_add 3 "$kind" "$p"; then
+    if [ "$is_chat" = "1" ]; then
+      _gai_mark_has_chats
+    fi
+  fi
+  return 0
+}
+
+_gai_is_uuid() {
+  case "${1:-}" in
+    [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+_gai_is_digits_len() {
+  local val="${1:-}" len="${2:-0}"
+  [ "${#val}" -eq "$len" ] || return 1
+  case "$val" in
+    ''|*[!0-9]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+_gai_is_codex_logs_sqlite() {
+  local name="${1:-}" mid
+  case "$name" in
+    logs_*.sqlite)
+      mid="${name#logs_}"
+      mid="${mid%.sqlite}"
+      [ -n "$mid" ] || return 1
+      case "$mid" in
+        *[!0-9]*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  return 1
+}
+
+_gai_is_codex_logs_sidecar() {
+  local name="${1:-}" base
+  case "$name" in
+    logs_*.sqlite-wal) base="${name%-wal}" ;;
+    logs_*.sqlite-shm) base="${name%-shm}" ;;
+    *) return 1 ;;
+  esac
+  _gai_is_codex_logs_sqlite "$base"
+}
+
+_gai_sidecar_main() {
+  local p="${1:-}" name dir base
+  name=$(basename "$p")
+  dir=$(dirname "$p")
+  case "$name" in
+    *-wal) base="${name%-wal}" ;;
+    *-shm) base="${name%-shm}" ;;
+    *) return 1 ;;
+  esac
+  if _gai_is_codex_logs_sqlite "$base"; then
+    printf '%s/%s\n' "$dir" "$base"
+    return 0
+  fi
+  case "$base" in
+    *.db)
+      if _gai_is_uuid "${base%.db}"; then
+        printf '%s/%s\n' "$dir" "$base"
+        return 0
+      fi
+      ;;
+  esac
+  return 1
+}
+
+_gai_dir_all_older_than() {
+  local croot="$1"
+  local dir="$2"
+  local days="$3"
+  local listf errf item rc=0
+  [ -d "$dir" ] || return 1
+  [ -L "$dir" ] && return 1
+  is_bad_path "$dir" && return 1
+  is_project_dir "$dir" && return 1
+  path_no_symlink "$dir" || return 1
+  path_same_fs "$croot" "$dir" || return 1
+  is_older_than "$dir" "$days" || return 1
+  listf=$(mktemp "${CLEANUP_DIR:-/tmp}/gai_find.XXXXXX") || return 1
+  errf="${listf}.err"
+  find "$dir" -print0 >"$listf" 2>"$errf"
+  rc=$?
+  if [ "$rc" -ne 0 ] || [ -s "$errf" ]; then
+    rm -f -- "$listf" "$errf"
+    return 1
+  fi
+  while IFS= read -r -d '' item; do
+    [ -n "$item" ] || continue
+    if [ -L "$item" ] || is_bad_path "$item" || ! path_same_fs "$croot" "$item" || ! is_older_than "$item" "$days"; then
+      rm -f -- "$listf" "$errf"
+      return 1
+    fi
+  done < "$listf"
+  rm -f -- "$listf" "$errf"
+  return 0
+}
+
+_gai_antigravity_roots() {
+  local home="$1"
+  printf '%s\n' "$home/.gemini/antigravity"
+  printf '%s\n' "$home/.gemini/antigravity-cli"
+  printf '%s\n' "$home/.gemini/antigravity-ide"
 }
 
 _gai_other_users() {
@@ -72,9 +387,16 @@ _gai_dir_name_ok() {
       [ "$app" = "codex" ] && return 1
       return 0
       ;;
-    cache|caches|log|logs|debug|"code cache"|gpucache|cacheddata|cachedextensionvsixs|dawnwebgpucache|dawngraphitecache)
+    cache|caches|"code cache"|gpucache|cacheddata|cachedextensionvsixs|dawnwebgpucache|dawngraphitecache)
       return 0
       ;;
+  esac
+  return 1
+}
+
+_gai_log_dir_name_ok() {
+  case "${1:-}" in
+    log|logs|debug) return 0 ;;
   esac
   return 1
 }
@@ -86,10 +408,278 @@ _gai_session_name_ok() {
   return 1
 }
 
-_gai_scan_jsonl_dir() {
+_gai_scan_log_dir() {
+  local agent="$1"
+  local croot="$2"
+  local ldir="$3"
+  local days="$4"
+  local e low
+  [ -d "$ldir" ] || return 0
+  [ -L "$ldir" ] && return 0
+  is_bad_path "$ldir" && return 0
+  path_no_symlink "$ldir" || return 0
+  is_project_dir "$ldir" && return 0
+  path_same_fs "$croot" "$ldir" || return 0
+  for e in "$ldir"/* "$ldir"/.[!.]* "$ldir"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    [ -L "$e" ] && continue
+    is_bad_path "$e" && continue
+    if [ -f "$e" ]; then
+      low=$(_gai_lower "$(basename "$e")")
+      case "$low" in
+        *.db|*.sqlite|*.sqlite3) continue ;;
+      esac
+      is_older_than "$e" "$days" || continue
+      path_no_symlink "$e" || continue
+      path_same_fs "$croot" "$e" || continue
+      _gai_emit "$agent" file "$e" 0
+    elif [ -d "$e" ]; then
+      if _gai_dir_all_older_than "$croot" "$e" "$days"; then
+        _gai_emit "$agent" dir "$e" 0
+      fi
+    fi
+  done
+  return 0
+}
+
+_gai_scan_codex_sqlite_dir() {
+  local agent="$1"
+  local croot="$2"
+  local dir="$3"
+  local f name sc
+  [ -d "$dir" ] || return 0
+  [ -L "$dir" ] && return 0
+  is_bad_path "$dir" && return 0
+  path_no_symlink "$dir" || return 0
+  is_project_dir "$dir" && return 0
+  path_same_fs "$croot" "$dir" || return 0
+  for f in "$dir"/logs_*.sqlite; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    is_bad_path "$f" && continue
+    name=$(basename "$f")
+    _gai_is_codex_logs_sqlite "$name" || continue
+    path_no_symlink "$f" || continue
+    path_same_fs "$croot" "$f" || continue
+    _gai_emit "$agent" file "$f" 0
+    for sc in "${f}-wal" "${f}-shm"; do
+      [ -f "$sc" ] || continue
+      [ -L "$sc" ] && continue
+      is_bad_path "$sc" && continue
+      path_no_symlink "$sc" || continue
+      path_same_fs "$croot" "$sc" || continue
+      _gai_emit "$agent" file "$sc" 0
+    done
+  done
+  return 0
+}
+
+_gai_scan_codex_sessions() {
+  local agent="$1"
+  local croot="$2"
+  local sdir="$3"
+  local days="$4"
+  local y m d f name
+  [ -d "$sdir" ] || return 0
+  [ -L "$sdir" ] && return 0
+  is_bad_path "$sdir" && return 0
+  path_no_symlink "$sdir" || return 0
+  is_project_dir "$sdir" && return 0
+  path_same_fs "$croot" "$sdir" || return 0
+  for y in "$sdir"/*; do
+    [ -d "$y" ] || continue
+    [ -L "$y" ] && continue
+    is_bad_path "$y" && continue
+    _gai_is_digits_len "$(basename "$y")" 4 || continue
+    is_project_dir "$y" && continue
+    path_no_symlink "$y" || continue
+    path_same_fs "$croot" "$y" || continue
+    for m in "$y"/*; do
+      [ -d "$m" ] || continue
+      [ -L "$m" ] && continue
+      is_bad_path "$m" && continue
+      _gai_is_digits_len "$(basename "$m")" 2 || continue
+      is_project_dir "$m" && continue
+      path_no_symlink "$m" || continue
+      path_same_fs "$croot" "$m" || continue
+      for d in "$m"/*; do
+        [ -d "$d" ] || continue
+        [ -L "$d" ] && continue
+        is_bad_path "$d" && continue
+        _gai_is_digits_len "$(basename "$d")" 2 || continue
+        is_project_dir "$d" && continue
+        path_no_symlink "$d" || continue
+        path_same_fs "$croot" "$d" || continue
+        for f in "$d"/*.jsonl; do
+          [ -f "$f" ] || continue
+          [ -L "$f" ] && continue
+          is_bad_path "$f" && continue
+          name=$(basename "$f")
+          case "$name" in
+            *.db|*.sqlite|*.sqlite3) continue ;;
+          esac
+          is_older_than "$f" "$days" || continue
+          path_no_symlink "$f" || continue
+          path_same_fs "$croot" "$f" || continue
+          _gai_emit "$agent" file "$f" 1
+        done
+      done
+    done
+  done
+  return 0
+}
+
+_gai_scan_codex_archived() {
+  local agent="$1"
+  local croot="$2"
+  local adir="$3"
+  local days="$4"
+  local f name
+  [ -d "$adir" ] || return 0
+  [ -L "$adir" ] && return 0
+  is_bad_path "$adir" && return 0
+  path_no_symlink "$adir" || return 0
+  is_project_dir "$adir" && return 0
+  path_same_fs "$croot" "$adir" || return 0
+  for f in "$adir"/*.jsonl; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    is_bad_path "$f" && continue
+    name=$(basename "$f")
+    case "$name" in
+      *.db|*.sqlite|*.sqlite3) continue ;;
+    esac
+    is_older_than "$f" "$days" || continue
+    path_no_symlink "$f" || continue
+    path_same_fs "$croot" "$f" || continue
+    _gai_emit "$agent" file "$f" 1
+  done
+  return 0
+}
+
+_gai_scan_copilot_sessions() {
+  local agent="$1"
+  local croot="$2"
+  local sdir="$3"
+  local days="$4"
+  local d name
+  [ -d "$sdir" ] || return 0
+  [ -L "$sdir" ] && return 0
+  is_bad_path "$sdir" && return 0
+  path_no_symlink "$sdir" || return 0
+  is_project_dir "$sdir" && return 0
+  path_same_fs "$croot" "$sdir" || return 0
+  for d in "$sdir"/*; do
+    [ -d "$d" ] || continue
+    [ -L "$d" ] && continue
+    is_bad_path "$d" && continue
+    name=$(basename "$d")
+    case "$name" in
+      .session-operation-locks|session-store.db) continue ;;
+    esac
+    _gai_is_uuid "$name" || continue
+    if _gai_dir_all_older_than "$croot" "$d" "$days"; then
+      _gai_emit "$agent" dir "$d" 1
+    fi
+  done
+  return 0
+}
+
+_gai_antigravity_db_old() {
   local croot="$1"
-  local projdir="$2"
-  local pd f name
+  local db="$2"
+  local days="$3"
+  local wal="${db}-wal"
+  is_older_than "$db" "$days" || return 1
+  if [ -e "$wal" ] || [ -L "$wal" ]; then
+    [ -f "$wal" ] || return 1
+    [ -L "$wal" ] && return 1
+    is_bad_path "$wal" && return 1
+    path_no_symlink "$wal" || return 1
+    path_same_fs "$croot" "$wal" || return 1
+    is_older_than "$wal" "$days" || return 1
+  fi
+  return 0
+}
+
+_gai_scan_antigravity_root() {
+  local root="$1"
+  local days="$2"
+  local croot cdir f name stem sc
+  local _GAI_DRY=0
+  if _gai_agent_running_cached antigravity; then
+    _GAI_DRY=1
+  fi
+  [ -d "$root" ] || return 0
+  croot=$(safe_root_dir "$root") || return 0
+  [ -L "$croot" ] && return 0
+  is_bad_path "$croot" && return 0
+  path_no_symlink "$croot" || return 0
+  is_project_dir "$croot" && return 0
+  cdir="$croot/conversations"
+  [ -d "$cdir" ] || return 0
+  [ -L "$cdir" ] && return 0
+  is_bad_path "$cdir" && return 0
+  path_no_symlink "$cdir" || return 0
+  is_project_dir "$cdir" && return 0
+  path_same_fs "$croot" "$cdir" || return 0
+  for f in "$cdir"/*.db "$cdir"/*.pb; do
+    [ -f "$f" ] || continue
+    [ -L "$f" ] && continue
+    is_bad_path "$f" && continue
+    name=$(basename "$f")
+    case "$name" in
+      *.db)
+        stem="${name%.db}"
+        _gai_is_uuid "$stem" || continue
+        path_no_symlink "$f" || continue
+        path_same_fs "$croot" "$f" || continue
+        _gai_antigravity_db_old "$croot" "$f" "$days" || continue
+        _gai_emit antigravity file "$f" 1
+        for sc in "${f}-wal" "${f}-shm"; do
+          [ -f "$sc" ] || continue
+          [ -L "$sc" ] && continue
+          is_bad_path "$sc" && continue
+          path_no_symlink "$sc" || continue
+          path_same_fs "$croot" "$sc" || continue
+          _gai_emit antigravity file "$sc" 1
+        done
+        ;;
+      *.pb)
+        stem="${name%.pb}"
+        _gai_is_uuid "$stem" || continue
+        is_older_than "$f" "$days" || continue
+        path_no_symlink "$f" || continue
+        path_same_fs "$croot" "$f" || continue
+        _gai_emit antigravity file "$f" 1
+        ;;
+    esac
+  done
+  return 0
+}
+
+_gai_claude_uuid_dir_ok() {
+  local croot="$1"
+  local d="$2"
+  local days="$3"
+  local name sib
+  name=$(basename "$d")
+  _gai_is_uuid "$name" || return 1
+  sib="$(dirname "$d")/${name}.jsonl"
+  if [ -e "$sib" ] || [ -L "$sib" ]; then
+    [ -f "$sib" ] || return 1
+    [ -L "$sib" ] && return 1
+    is_older_than "$sib" "$days" || return 1
+  fi
+  _gai_dir_all_older_than "$croot" "$d" "$days"
+}
+
+_gai_scan_jsonl_dir() {
+  local agent="$1"
+  local croot="$2"
+  local projdir="$3"
+  local days="$4"
+  local pd f name d
   [ -d "$projdir" ] || return 0
   [ -L "$projdir" ] && return 0
   is_bad_path "$projdir" && return 0
@@ -111,18 +701,28 @@ _gai_scan_jsonl_dir() {
       case "$name" in
         *.db|*.sqlite|*.sqlite3) continue ;;
       esac
-      is_older_than "$f" 30 || continue
+      is_older_than "$f" "$days" || continue
       path_no_symlink "$f" || continue
       path_same_fs "$croot" "$f" || continue
-      manifest_add 3 file "$f" || true
+      _gai_emit "$agent" file "$f" 1
+    done
+    for d in "$pd"/*; do
+      [ -d "$d" ] || continue
+      [ -L "$d" ] && continue
+      is_bad_path "$d" && continue
+      if _gai_claude_uuid_dir_ok "$croot" "$d" "$days"; then
+        _gai_emit "$agent" dir "$d" 1
+      fi
     done
   done
   return 0
 }
 
 _gai_scan_todos_dir() {
-  local croot="$1"
-  local todos="$2"
+  local agent="$1"
+  local croot="$2"
+  local todos="$3"
+  local days="$4"
   local f
   [ -d "$todos" ] || return 0
   [ -L "$todos" ] && return 0
@@ -134,17 +734,19 @@ _gai_scan_todos_dir() {
     [ -f "$f" ] || continue
     [ -L "$f" ] && continue
     is_bad_path "$f" && continue
-    is_older_than "$f" 30 || continue
+    is_older_than "$f" "$days" || continue
     path_no_symlink "$f" || continue
     path_same_fs "$croot" "$f" || continue
-    manifest_add 3 file "$f" || true
+    _gai_emit "$agent" file "$f" 1
   done
   return 0
 }
 
 _gai_scan_session_dir() {
-  local croot="$1"
-  local sdir="$2"
+  local agent="$1"
+  local croot="$2"
+  local sdir="$3"
+  local days="$4"
   local f low
   [ -d "$sdir" ] || return 0
   [ -L "$sdir" ] && return 0
@@ -160,10 +762,10 @@ _gai_scan_session_dir() {
     case "$low" in
       *.db|*.sqlite|*.sqlite3) continue ;;
     esac
-    is_older_than "$f" 30 || continue
+    is_older_than "$f" "$days" || continue
     path_no_symlink "$f" || continue
     path_same_fs "$croot" "$f" || continue
-    manifest_add 3 file "$f" || true
+    _gai_emit "$agent" file "$f" 1
   done
   return 0
 }
@@ -171,7 +773,13 @@ _gai_scan_session_dir() {
 _gai_scan_root() {
   local app="$1"
   local root="$2"
-  local croot p name low d lowd sdir
+  local days="$3"
+  local croot p name low d lowd sdir agent
+  local _GAI_DRY=0
+  agent=$(_gai_agent_from_app "$app") || return 0
+  if _gai_agent_running_cached "$agent"; then
+    _GAI_DRY=1
+  fi
   [ -d "$root" ] || return 0
   croot=$(safe_root_dir "$root") || return 0
   [ -L "$croot" ] && return 0
@@ -190,22 +798,46 @@ _gai_scan_root() {
         is_project_dir "$p" && continue
         path_no_symlink "$p" || continue
         path_same_fs "$croot" "$p" || continue
-        manifest_add 3 dir "$p" || true
+        _gai_emit "$agent" dir "$p" 0
+      elif _gai_log_dir_name_ok "$low"; then
+        _gai_scan_log_dir "$agent" "$croot" "$p" "$days"
       fi
     elif [ -f "$p" ]; then
       case "$name" in
         *.log|*.log.*)
+          is_older_than "$p" "$days" || continue
           path_no_symlink "$p" || continue
           path_same_fs "$croot" "$p" || continue
-          manifest_add 3 file "$p" || true
+          _gai_emit "$agent" file "$p" 0
           ;;
       esac
     fi
   done
 
+  if [ "$app" = "codex" ] && [ "$(basename "$croot")" = ".codex" ]; then
+    _gai_scan_codex_sqlite_dir "$agent" "$croot" "$croot"
+    _gai_scan_codex_sqlite_dir "$agent" "$croot" "$croot/sqlite"
+  fi
+
   if [ "$app" = "claude" ]; then
-    _gai_scan_jsonl_dir "$croot" "$croot/projects"
-    _gai_scan_todos_dir "$croot" "$croot/todos"
+    _gai_scan_jsonl_dir "$agent" "$croot" "$croot/projects" "$days"
+    _gai_scan_todos_dir "$agent" "$croot" "$croot/todos" "$days"
+  elif [ "$app" = "codex" ]; then
+    _gai_scan_codex_sessions "$agent" "$croot" "$croot/sessions" "$days"
+    _gai_scan_codex_archived "$agent" "$croot" "$croot/archived_sessions" "$days"
+  elif [ "$app" = "copilot" ]; then
+    _gai_scan_copilot_sessions "$agent" "$croot" "$croot/session-state" "$days"
+    for sdir in sessions history chats conversations; do
+      for d in "$croot"/*; do
+        [ -d "$d" ] || continue
+        [ -L "$d" ] && continue
+        is_bad_path "$d" && continue
+        lowd=$(_gai_lower "$(basename "$d")")
+        if [ "$lowd" = "$sdir" ]; then
+          _gai_scan_session_dir "$agent" "$croot" "$d" "$days"
+        fi
+      done
+    done
   else
     for sdir in sessions session-state history chats conversations; do
       for d in "$croot"/*; do
@@ -214,7 +846,7 @@ _gai_scan_root() {
         is_bad_path "$d" && continue
         lowd=$(_gai_lower "$(basename "$d")")
         if [ "$lowd" = "$sdir" ]; then
-          _gai_scan_session_dir "$croot" "$d"
+          _gai_scan_session_dir "$agent" "$croot" "$d" "$days"
         fi
       done
     done
@@ -226,17 +858,24 @@ _gai_scan_home() {
   local home="$1"
   local is_current="$2"
   local os="$3"
+  local days="$4"
   local root
   _gai_home_roots "$home" "$is_current" "$os" | while IFS= read -r root; do
     [ -n "$root" ] || continue
     [ -d "$root" ] || continue
-    _gai_scan_root "$(_gai_app_from_root "$root")" "$root"
+    _gai_scan_root "$(_gai_app_from_root "$root")" "$root" "$days"
+  done
+  _gai_antigravity_roots "$home" | while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    [ -d "$root" ] || continue
+    _gai_scan_antigravity_root "$root" "$days"
   done
   return 0
 }
 
 group_ai_scan() {
-  local os cur h
+  local os cur h days
+  group_ai_reset
   os=$(uname -s)
   case "$os" in
     Linux|Darwin) ;;
@@ -245,17 +884,57 @@ group_ai_scan() {
       return 0
       ;;
   esac
+  days=$(_gai_days)
   cur=$(canonical_dir "${HOME:-}" 2>/dev/null) || cur=""
   if [ -n "$cur" ] && [ -d "$cur" ] && ! is_bad_path "$cur"; then
-    _gai_scan_home "$cur" 1 "$os"
+    _gai_scan_home "$cur" 1 "$os" "$days"
   fi
   if [ "${CLEANUP_ELEVATED:-0}" = "1" ]; then
     _gai_other_users "$os" | while IFS= read -r h; do
       [ -n "$h" ] || continue
-      _gai_scan_home "$h" 0 "$os"
+      _gai_scan_home "$h" 0 "$os" "$days"
     done
   fi
   return 0
+}
+
+_gai_allowed_antigravity_root() {
+  local croot="$1"
+  local p="$2"
+  local kind="$3"
+  local days="$4"
+  local parent name stem main
+  [ "$kind" = "file" ] || return 1
+  is_project_dir "$croot" && return 1
+  parent=$(dirname "$p")
+  [ "$parent" = "$croot/conversations" ] || return 1
+  [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent" || return 1
+  path_no_symlink "$parent" || return 1
+  path_same_fs "$croot" "$p" || return 1
+  name=$(basename "$p")
+  case "$name" in
+    *.pb)
+      stem="${name%.pb}"
+      _gai_is_uuid "$stem" || return 1
+      is_older_than "$p" "$days" || return 1
+      return 0
+      ;;
+    *.db)
+      stem="${name%.db}"
+      _gai_is_uuid "$stem" || return 1
+      _gai_antigravity_db_old "$croot" "$p" "$days" || return 1
+      return 0
+      ;;
+    *.db-wal|*.db-shm)
+      main=$(_gai_sidecar_main "$p") || return 1
+      [ -f "$main" ] && [ ! -L "$main" ] && ! is_bad_path "$main" || return 1
+      path_no_symlink "$main" || return 1
+      path_same_fs "$croot" "$main" || return 1
+      _gai_antigravity_db_old "$croot" "$main" "$days" || return 1
+      return 0
+      ;;
+  esac
+  return 1
 }
 
 _gai_allowed_in_root() {
@@ -263,11 +942,13 @@ _gai_allowed_in_root() {
   local croot="$2"
   local p="$3"
   local kind="$4"
-  local parent gp name low lowparent
+  local days="$5"
+  local parent gp ggp gggp name low lowparent
   is_project_dir "$croot" && return 1
   parent=$(dirname "$p")
   name=$(basename "$p")
   low=$(_gai_lower "$name")
+
   if [ "$parent" = "$croot" ]; then
     if [ "$kind" = "dir" ]; then
       if _gai_dir_name_ok "$app" "$low"; then
@@ -278,20 +959,55 @@ _gai_allowed_in_root() {
     elif [ "$kind" = "file" ]; then
       case "$name" in
         *.log|*.log.*)
-          if path_same_fs "$croot" "$p"; then
+          if path_same_fs "$croot" "$p" && is_older_than "$p" "$days"; then
             return 0
           fi
           ;;
       esac
     fi
   fi
+
+  # Rule 6: log/logs/debug direct children
+  lowparent=$(_gai_lower "$(basename "$parent")")
+  if [ "$(dirname "$parent")" = "$croot" ] && _gai_log_dir_name_ok "$lowparent"; then
+    [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent" || return 1
+    path_no_symlink "$parent" || return 1
+    if [ "$kind" = "file" ]; then
+      case "$low" in
+        *.db|*.sqlite|*.sqlite3) return 1 ;;
+      esac
+      if path_same_fs "$croot" "$p" && is_older_than "$p" "$days"; then
+        return 0
+      fi
+    elif [ "$kind" = "dir" ]; then
+      if _gai_dir_all_older_than "$croot" "$p" "$days"; then
+        return 0
+      fi
+    fi
+    return 1
+  fi
+
+  # Rule 1: Codex SQLite logs directly in ~/.codex and ~/.codex/sqlite
+  if [ "$app" = "codex" ] && [ "$(basename "$croot")" = ".codex" ] && [ "$kind" = "file" ]; then
+    if [ "$parent" = "$croot" ] || [ "$parent" = "$croot/sqlite" ]; then
+      if _gai_is_codex_logs_sqlite "$name" || _gai_is_codex_logs_sidecar "$name"; then
+        if [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent"; then
+          if path_no_symlink "$parent" && path_same_fs "$croot" "$p"; then
+            return 0
+          fi
+        fi
+      fi
+    fi
+  fi
+
+  # Rule 5 + addition: Claude
   if [ "$app" = "claude" ]; then
     if [ "$kind" = "file" ]; then
       if [ "$parent" = "$croot/todos" ]; then
         case "$name" in
           *.json)
             if [ -d "$croot/todos" ] && [ ! -L "$croot/todos" ] && ! is_project_dir "$croot/todos"; then
-              if path_no_symlink "$croot/todos" && path_same_fs "$croot" "$p" && is_older_than "$p" 30; then
+              if path_no_symlink "$croot/todos" && path_same_fs "$croot" "$p" && is_older_than "$p" "$days"; then
                 return 0
               fi
             fi
@@ -307,7 +1023,7 @@ _gai_allowed_in_root() {
             esac
             if [ -d "$croot/projects" ] && [ ! -L "$croot/projects" ] && ! is_project_dir "$croot/projects"; then
               if [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent"; then
-                if path_no_symlink "$parent" && path_same_fs "$croot" "$p" && is_older_than "$p" 30; then
+                if path_no_symlink "$parent" && path_same_fs "$croot" "$p" && is_older_than "$p" "$days"; then
                   return 0
                 fi
               fi
@@ -315,18 +1031,80 @@ _gai_allowed_in_root() {
             ;;
         esac
       fi
+    elif [ "$kind" = "dir" ]; then
+      gp=$(dirname "$parent")
+      if [ "$gp" = "$croot/projects" ]; then
+        if [ -d "$croot/projects" ] && [ ! -L "$croot/projects" ] && ! is_project_dir "$croot/projects"; then
+          if [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent"; then
+            if path_no_symlink "$parent" && _gai_claude_uuid_dir_ok "$croot" "$p" "$days"; then
+              return 0
+            fi
+          fi
+        fi
+      fi
     fi
     return 1
   fi
+
+  # Rule 2: Codex chats
+  if [ "$app" = "codex" ] && [ "$kind" = "file" ]; then
+    case "$name" in
+      *.jsonl)
+        case "$name" in
+          *.db|*.sqlite|*.sqlite3) return 1 ;;
+        esac
+        if [ "$parent" = "$croot/archived_sessions" ]; then
+          if [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent"; then
+            if path_no_symlink "$parent" && path_same_fs "$croot" "$p" && is_older_than "$p" "$days"; then
+              return 0
+            fi
+          fi
+        fi
+        gp=$(dirname "$parent")
+        ggp=$(dirname "$gp")
+        gggp=$(dirname "$ggp")
+        if [ "$gggp" = "$croot/sessions" ]; then
+          if _gai_is_digits_len "$(basename "$ggp")" 4 \
+            && _gai_is_digits_len "$(basename "$gp")" 2 \
+            && _gai_is_digits_len "$(basename "$parent")" 2; then
+            if [ -d "$gggp" ] && [ ! -L "$gggp" ] && ! is_project_dir "$gggp" \
+              && [ -d "$ggp" ] && [ ! -L "$ggp" ] && ! is_project_dir "$ggp" \
+              && [ -d "$gp" ] && [ ! -L "$gp" ] && ! is_project_dir "$gp" \
+              && [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent"; then
+              if path_no_symlink "$parent" && path_same_fs "$croot" "$p" && is_older_than "$p" "$days"; then
+                return 0
+              fi
+            fi
+          fi
+        fi
+        ;;
+    esac
+    return 1
+  fi
+
+  # Rule 3: Copilot UUID session dirs
+  if [ "$app" = "copilot" ] && [ "$kind" = "dir" ]; then
+    if [ "$parent" = "$croot/session-state" ]; then
+      case "$name" in
+        .session-operation-locks|session-store.db) return 1 ;;
+      esac
+      if _gai_is_uuid "$name" && [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent"; then
+        if path_no_symlink "$parent" && _gai_dir_all_older_than "$croot" "$p" "$days"; then
+          return 0
+        fi
+      fi
+    fi
+    return 1
+  fi
+
   if [ "$kind" = "file" ]; then
-    lowparent=$(_gai_lower "$(basename "$parent")")
     if _gai_session_name_ok "$lowparent"; then
       if [ "$(dirname "$parent")" = "$croot" ]; then
         case "$low" in
           *.db|*.sqlite|*.sqlite3) return 1 ;;
         esac
         if [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent"; then
-          if path_no_symlink "$parent" && path_same_fs "$croot" "$p" && is_older_than "$p" 30; then
+          if path_no_symlink "$parent" && path_same_fs "$croot" "$p" && is_older_than "$p" "$days"; then
             return 0
           fi
         fi
@@ -342,23 +1120,116 @@ _gai_allowed_home() {
   local os="$3"
   local p="$4"
   local kind="$5"
+  local days="$6"
   local root croot app
   while IFS= read -r root; do
     [ -n "$root" ] || continue
     [ -d "$root" ] || continue
     croot=$(safe_root_dir "$root") || continue
     app=$(_gai_app_from_root "$root")
-    if _gai_allowed_in_root "$app" "$croot" "$p" "$kind"; then
+    if _gai_allowed_in_root "$app" "$croot" "$p" "$kind" "$days"; then
       return 0
     fi
   done <<EOF
 $(_gai_home_roots "$home" "$is_current" "$os")
 EOF
+  while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    [ -d "$root" ] || continue
+    croot=$(safe_root_dir "$root") || continue
+    if _gai_allowed_antigravity_root "$croot" "$p" "$kind" "$days"; then
+      return 0
+    fi
+  done <<EOF
+$(_gai_antigravity_roots "$home")
+EOF
   return 1
+}
+
+_gai_agent_for_path_home() {
+  local home="$1"
+  local is_current="$2"
+  local os="$3"
+  local p="$4"
+  local root croot app
+  while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    case "$p" in
+      "$root"/*)
+        app=$(_gai_app_from_root "$root")
+        _gai_agent_from_app "$app" && return 0
+        ;;
+    esac
+    if [ -d "$root" ]; then
+      croot=$(safe_root_dir "$root" 2>/dev/null) || continue
+      case "$p" in
+        "$croot"/*)
+          app=$(_gai_app_from_root "$root")
+          _gai_agent_from_app "$app" && return 0
+          ;;
+      esac
+    fi
+  done <<EOF
+$(_gai_home_roots "$home" "$is_current" "$os")
+EOF
+  while IFS= read -r root; do
+    [ -n "$root" ] || continue
+    case "$p" in
+      "$root"/*)
+        printf 'antigravity\n'
+        return 0
+        ;;
+    esac
+    if [ -d "$root" ]; then
+      croot=$(safe_root_dir "$root" 2>/dev/null) || continue
+      case "$p" in
+        "$croot"/*)
+          printf 'antigravity\n'
+          return 0
+          ;;
+      esac
+    fi
+  done <<EOF
+$(_gai_antigravity_roots "$home")
+EOF
+  return 1
+}
+
+_gai_agent_for_path() {
+  local p="${1:-}"
+  local os cur h agent
+  [ -n "$p" ] || return 1
+  os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  cur=$(canonical_dir "${HOME:-}" 2>/dev/null) || cur=""
+  if [ -n "$cur" ]; then
+    if agent=$(_gai_agent_for_path_home "$cur" 1 "$os" "$p"); then
+      printf '%s\n' "$agent"
+      return 0
+    fi
+  fi
+  if [ "${CLEANUP_ELEVATED:-0}" = "1" ]; then
+    while IFS= read -r h; do
+      [ -n "$h" ] || continue
+      if agent=$(_gai_agent_for_path_home "$h" 0 "$os" "$p"); then
+        printf '%s\n' "$agent"
+        return 0
+      fi
+    done <<EOF
+$(_gai_other_users "$os")
+EOF
+  fi
+  return 1
+}
+
+group_ai_blocked() {
+  local p="${1:-}" agent
+  agent=$(_gai_agent_for_path "$p") || return 0
+  _gai_agent_is_running "$agent"
 }
 
 group_ai_allowed() {
   local p="${1:-}"
+  local days
   [ -n "$p" ] || return 1
   case "$p" in
     /*) ;;
@@ -383,14 +1254,15 @@ group_ai_allowed() {
     Linux|Darwin) ;;
     *) return 1 ;;
   esac
+  days=$(_gai_days)
   cur=$(canonical_dir "${HOME:-}" 2>/dev/null) || cur=""
-  if [ -n "$cur" ] && _gai_allowed_home "$cur" 1 "$os" "$p" "$kind"; then
+  if [ -n "$cur" ] && _gai_allowed_home "$cur" 1 "$os" "$p" "$kind" "$days"; then
     return 0
   fi
   if [ "${CLEANUP_ELEVATED:-0}" = "1" ]; then
     while IFS= read -r h; do
       [ -n "$h" ] || continue
-      if _gai_allowed_home "$h" 0 "$os" "$p" "$kind"; then
+      if _gai_allowed_home "$h" 0 "$os" "$p" "$kind" "$days"; then
         return 0
       fi
     done <<EOF
@@ -400,8 +1272,78 @@ EOF
   return 1
 }
 
+_gai_sidecar_allowed_with_deleted() {
+  local p="${1:-}" main="${2:-}" del_file="${3:-}"
+  [ -n "$p" ] && [ -n "$main" ] && [ -n "$del_file" ] || return 1
+  # File chính không được xuất hiện lại trên đĩa
+  if [ -e "$main" ] || [ -L "$main" ]; then
+    return 1
+  fi
+  # File chính phải đã được xóa thành công trong chính lần dọn này
+  [ -f "$del_file" ] && grep -Fxq -e "$main" "$del_file" 2>/dev/null || return 1
+  # Kiểm tra an toàn cho sidecar (không áp ngưỡng tuổi cho sidecar khi file chính đã xóa)
+  [ -f "$p" ] || return 1
+  [ -L "$p" ] && return 1
+  is_bad_path "$p" && return 1
+  path_no_symlink "$p" || return 1
+  local parent
+  parent=$(dirname "$p")
+  [ -d "$parent" ] && [ ! -L "$parent" ] && ! is_project_dir "$parent" || return 1
+  path_same_fs "$parent" "$p" || return 1
+  return 0
+}
+
+_gai_log_result() {
+  local line="${1:-}"
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ] && report_result_append "$line"; then
+    return 0
+  fi
+  printf '%s\n' "$line"
+  return 0
+}
+
 group_ai_clean() {
-  clean_group 3 group_ai_allowed
+  local del_file="" sz kind grp p main ok line
+  [ -f "$MANIFEST" ] || return 0
+  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+    del_file="$CLEANUP_DIR/group_ai.deleted_mains"
+    : > "$del_file" 2>/dev/null || del_file=""
+  fi
+  while IFS=$'\t' read -r -d '' sz kind grp p; do
+    [ "$grp" = "3" ] || continue
+    if group_ai_blocked "$p"; then
+      CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+      _gai_log_result "  [BỎ QUA - ĐANG CHẠY] $(sanitize_display "$p")"
+      continue
+    fi
+    ok=0
+    if main=$(_gai_sidecar_main "$p"); then
+      if _gai_sidecar_allowed_with_deleted "$p" "$main" "$del_file"; then
+        ok=1
+      fi
+    elif group_ai_allowed "$p"; then
+      ok=1
+    fi
+    if [ "$ok" -ne 1 ]; then
+      CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+      _gai_log_result "  [BỎ QUA] $(sanitize_display "$p")"
+      continue
+    fi
+    if safe_delete "$p" "$kind" ""; then
+      if [ "$kind" = "file" ] && [ -n "$del_file" ]; then
+        printf '%s\n' "$p" >> "$del_file" 2>/dev/null || true
+      fi
+      case "$sz" in
+        ''|*[!0-9]*) sz=0 ;;
+      esac
+      CLEAN_FREED=$(( ${CLEAN_FREED:-0} + sz ))
+      CLEAN_DEL_COUNT=$(( ${CLEAN_DEL_COUNT:-0} + 1 ))
+      _gai_log_result "  [ĐÃ XÓA] $(sanitize_display "$p")"
+    else
+      CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
+      _gai_log_result "  [LỖI] $(sanitize_display "$p")"
+    fi
+  done < "$MANIFEST"
   return 0
 }
 
@@ -425,7 +1367,7 @@ _gai_print_zero_roots_home() {
       is_bad_path "$p" && continue
       is_project_dir "$p" && continue
       low=$(_gai_lower "$(basename "$p")")
-      if _gai_dir_name_ok "$app" "$low"; then
+      if _gai_dir_name_ok "$app" "$low" || _gai_log_dir_name_ok "$low"; then
         path_no_symlink "$p" || continue
         printf '%s\n' "$p"
       fi

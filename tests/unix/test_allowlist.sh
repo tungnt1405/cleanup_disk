@@ -256,6 +256,15 @@ assert_no_dupes "g2 darwin no dupes"
 # =========================================================================
 # Group 3: Linux & Darwin
 # =========================================================================
+# Stub pgrep returning 1 so real agents running on host do not skip test fixtures.
+G3_STUB_BIN="$SANDBOX/g3_stub_bin"
+mkdir -p "$G3_STUB_BIN"
+printf '#!/bin/sh\nexit 1\n' > "$G3_STUB_BIN/pgrep"
+chmod +x "$G3_STUB_BIN/pgrep"
+G3_ORIG_PATH="$PATH"
+PATH="$G3_STUB_BIN:$PATH"
+export PATH
+
 for os in Linux Darwin; do
   TEST_OS="$os"
   new_home "g3_$os"
@@ -273,12 +282,12 @@ for os in Linux Darwin; do
   mk_dir_item "$HOME/.antigravity ide/Code Cache"
 
   if [ "$os" = "Linux" ]; then
-    mk_dir_item "$HOME/.cache/codex/logs"
+    mk_old_file "$HOME/.cache/codex/logs/old.log"
     mk_dir_item "$HOME/.cache/codex/tmp"
     mk_dir_item "$HOME/.local/share/antigravity ide/GPUCache"
     mk_dir_item "$HOME/.cache/antigravity-ide/DawnGraphiteCache"
   else
-    mk_dir_item "$HOME/Library/Caches/codex/logs"
+    mk_old_file "$HOME/Library/Caches/codex/logs/old.log"
     mk_dir_item "$HOME/Library/Caches/codex/tmp"
     mk_dir_item "$HOME/Library/Application Support/antigravity ide/GPUCache"
     mk_dir_item "$HOME/Library/Caches/antigravity-ide/DawnGraphiteCache"
@@ -296,18 +305,23 @@ for os in Linux Darwin; do
   assert_listed_and_allowed "g3 $os .antigravity ide/Code Cache" group_ai_allowed "$HOME/.antigravity ide/Code Cache"
 
   if [ "$os" = "Linux" ]; then
-    assert_listed_and_allowed "g3 Linux .cache/codex/logs" group_ai_allowed "$HOME/.cache/codex/logs"
+    assert_neither "g3 Linux .cache/codex/logs dir excluded" group_ai_allowed "$HOME/.cache/codex/logs"
+    assert_listed_and_allowed "g3 Linux .cache/codex/logs/old.log" group_ai_allowed "$HOME/.cache/codex/logs/old.log"
     assert_neither "g3 Linux .cache/codex/tmp excluded" group_ai_allowed "$HOME/.cache/codex/tmp"
     assert_listed_and_allowed "g3 Linux .local/share/antigravity ide/GPUCache" group_ai_allowed "$HOME/.local/share/antigravity ide/GPUCache"
     assert_listed_and_allowed "g3 Linux .cache/antigravity-ide/DawnGraphiteCache" group_ai_allowed "$HOME/.cache/antigravity-ide/DawnGraphiteCache"
   else
-    assert_listed_and_allowed "g3 Darwin Library/Caches/codex/logs" group_ai_allowed "$HOME/Library/Caches/codex/logs"
+    assert_neither "g3 Darwin Library/Caches/codex/logs dir excluded" group_ai_allowed "$HOME/Library/Caches/codex/logs"
+    assert_listed_and_allowed "g3 Darwin Library/Caches/codex/logs/old.log" group_ai_allowed "$HOME/Library/Caches/codex/logs/old.log"
     assert_neither "g3 Darwin Library/Caches/codex/tmp excluded" group_ai_allowed "$HOME/Library/Caches/codex/tmp"
     assert_listed_and_allowed "g3 Darwin Library/Application Support/antigravity ide/GPUCache" group_ai_allowed "$HOME/Library/Application Support/antigravity ide/GPUCache"
     assert_listed_and_allowed "g3 Darwin Library/Caches/antigravity-ide/DawnGraphiteCache" group_ai_allowed "$HOME/Library/Caches/antigravity-ide/DawnGraphiteCache"
   fi
   assert_no_dupes "g3 $os no dupes"
 done
+
+PATH="$G3_ORIG_PATH"
+export PATH
 
 # =========================================================================
 # Group 5: Packages (new roots + negative cases)

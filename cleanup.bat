@@ -9,6 +9,50 @@ set "EXIT_CODE=0"
 set "CLEANUP_TRASH_UNREADABLE=0"
 set "CLEANUP_EMPTY_COUNT=0"
 
+set "CLEANUP_AI_DAYS=7"
+set "_seen_aidays=0"
+:_parse_args
+if "%~1"=="" goto :_args_done
+set "_arg=%~1"
+if /i "%_arg%"=="--ai-days" goto :_arg_aidays_next
+if /i "%_arg:~0,10%"=="--ai-days=" goto :_arg_aidays_eq
+shift
+goto :_parse_args
+:_arg_aidays_next
+if "%_seen_aidays%"=="1" goto :_arg_aidays_dup
+if "%~2"=="" goto :_arg_aidays_miss
+set "CLEANUP_AI_DAYS_RAW=%~2"
+shift
+shift
+goto :_arg_aidays_val
+:_arg_aidays_eq
+if "%_seen_aidays%"=="1" goto :_arg_aidays_dup
+set "CLEANUP_AI_DAYS_RAW=%_arg:~10%"
+shift
+if not defined CLEANUP_AI_DAYS_RAW goto :_arg_aidays_miss
+:_arg_aidays_val
+where powershell >nul 2>nul
+if errorlevel 1 goto :_arg_aidays_bad
+set "_aid_ok="
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -NonInteractive -Command "$v=$env:CLEANUP_AI_DAYS_RAW; if($v -notmatch '^\d+$'){exit 1}; $s=$v.TrimStart('0'); if($s -eq ''){exit 1}; if($s.Length -gt 4){exit 1}; $n=[int]$s; if($n -lt 1 -or $n -gt 3650){exit 1}; Write-Output $n" 2^>nul`) do set "_aid_ok=%%D"
+if not defined _aid_ok goto :_arg_aidays_bad
+set "CLEANUP_AI_DAYS=%_aid_ok%"
+set "_seen_aidays=1"
+goto :_parse_args
+:_arg_aidays_dup
+echo Lỗi: cờ --ai-days bị lặp lại. 1>&2
+goto :_arg_aidays_usage
+:_arg_aidays_miss
+echo Lỗi: --ai-days thiếu giá trị. 1>&2
+goto :_arg_aidays_usage
+:_arg_aidays_bad
+echo Lỗi: giá trị --ai-days không hợp lệ ^(phải là số nguyên thập phân 1..3650^). 1>&2
+:_arg_aidays_usage
+echo Cách dùng: cleanup.bat [--ai-days N] 1>&2
+echo   --ai-days N   Số ngày giữ lại chat và log AI ^(số nguyên 1..3650, mặc định: 7^) 1>&2
+exit /b 2
+:_args_done
+
 call "%LIB%\common.bat" :init
 if errorlevel 1 goto :exit_fail
 call "%LIB%\common.bat" :detect_elevated
@@ -28,7 +72,7 @@ echo   1. Xem trước những gì có thể dọn (chỉ xem, không xóa)
 echo   2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)
 echo   3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)
 echo   4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất
-echo   5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session ^> 30 ngày)
+echo   5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log ^> %CLEANUP_AI_DAYS% ngày)
 echo   6. Chỉ dọn dẹp thư mục và file thừa (0 KB)
 echo   7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)
 echo   8. Chỉ dọn dẹp thùng rác
@@ -97,6 +141,7 @@ call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
 :do_disk_usage
+call "%LIB%\group_ai.bat" reset
 call "%LIB%\report.bat" :reset
 call "%LIB%\disk_usage.bat" report
 call "%CLEANUP_COMMON%" :wait_enter
@@ -282,7 +327,7 @@ exit /b 0
 
 :_group_name
 if "%_g%"=="2" set "_nm=Log hệ thống, file tạm, file mở gần nhất và cache an toàn"
-if "%_g%"=="3" set "_nm=Ứng dụng AI: Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session quá 30 ngày"
+if "%_g%"=="3" set "_nm=Ứng dụng AI: Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log quá %CLEANUP_AI_DAYS% ngày"
 if "%_g%"=="4" set "_nm=File và thư mục thừa 0 KB"
 if "%_g%"=="5" set "_nm=Package cache: npm, Python, Go, Rust, ..."
 if "%_g%"=="6" set "_nm=Thùng rác"
@@ -335,6 +380,11 @@ echo   Chi tiết: %CLEANUP_REPORT_FNAME%
 call "%LIB%\group_trash.bat" projects_notice
 exit /b 0
 :_pg_detail
+if "%_pg%"=="3" (
+  call "%LIB%\group_ai.bat" skipped_agents
+  call "%LIB%\group_ai.bat" has_chats
+  if not errorlevel 1 echo   Lưu ý: gồm đoạn chat AI cũ hơn %CLEANUP_AI_DAYS% ngày, xóa là không khôi phục được.
+)
 if not "%_wrote_rep%"=="1" exit /b 0
 call "%LIB%\report.bat" :group_filename "%_pg%"
 echo   Chi tiết: %CLEANUP_REPORT_FNAME%

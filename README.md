@@ -10,6 +10,19 @@ Công cụ CLI an toàn để giải phóng dung lượng trên Windows (`cleanu
 
 ## Cách chạy
 
+### Tùy chọn dòng lệnh `--ai-days N`
+
+Cả `cleanup.sh` và `cleanup.bat` hỗ trợ `--ai-days N` (hoặc `--ai-days=N`) để đặt ngưỡng ngày giữ lại cho **cả chat AI và log AI** ở mục `5` (cũng áp dụng cho mục `1` và mục `3`):
+
+- Mặc định: `7` ngày.
+- Hợp lệ: số nguyên thập phân từ `1` đến `3650` (không đọc từ biến môi trường; giá trị sai, `0`, âm, rỗng, thiếu, vượt `3650`, hoặc lặp cờ sẽ báo lỗi tiếng Việt + hướng dẫn sử dụng ra stderr và thoát mã `2` trước khi hiện menu hay quét).
+- Không ảnh hưởng cache ứng dụng AI, SQLite log của Codex (không áp ngưỡng tuổi) hay các nhóm khác.
+
+Ví dụ:
+- Chạy cục bộ (Linux/macOS): `./cleanup.sh --ai-days 30` hoặc `./cleanup.sh --ai-days=30`
+- Tải bằng `curl` (Linux/macOS): `bash cleanup-disk/cleanup.sh --ai-days 30`
+- Windows (`cmd.exe`): `cleanup.bat --ai-days 30` hoặc `cleanup.bat --ai-days=30`
+
 ### Linux / macOS
 
 ```bash
@@ -73,7 +86,7 @@ Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa v�
 | `2` | Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa) |
 | `3` | Dọn tất cả các phần an toàn (gồm mục 4 đến 8) |
 | `4` | Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất |
-| `5` | Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày) |
+| `5` | Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log > 7 ngày, chỉnh bằng `--ai-days N`) |
 | `6` | Chỉ dọn dẹp thư mục và file thừa (0 KB) |
 | `7` | Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...) |
 | `8` | Chỉ dọn dẹp thùng rác |
@@ -93,12 +106,12 @@ Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa v�
 - **Quét nông theo allowlist cố định:** mỗi root chỉ duyệt tối đa 1 cấp con trực tiếp (trừ các mẫu profile trình duyệt/IDE/session AI cố định đã khai báo). Không quét toàn bộ ổ đĩa hay home, không đệ quy tìm file.
 - **Bỏ qua dự án:** thư mục có dấu hiệu dự án (`.git`, `.svn`, `.hg`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `composer.json`) bị bỏ qua khỏi dọn dẹp thông thường (kể cả trong thùng rác).
 - **Bỏ qua symlink/junction/reparse point và mount point:** kiểm tra lại allowlist, symlink/reparse và cùng filesystem ngay trước khi xóa.
-- **Không xóa:** config, auth, credentials, database/index (`*.db`, `*.sqlite`, `*.sqlite3`), bookmark/password/cookie/history trình duyệt, tài liệu người dùng, `Downloads`, file dự án, log đang hoạt động, package đã cài, `~/.m2/repository`, `~/.nuget/packages`, `~/.gem`, `~/.cargo/bin`, `node_modules`, `C:\ProgramData\Package Cache`, `/var/cache/pacman/pkg`.
+- **Không xóa:** config, auth, credentials, database/index (`*.db`, `*.sqlite`, `*.sqlite3`) — trừ hai ngoại lệ rất hẹp ở mục `5` là SQLite log của Codex (`logs_<chữ số>.sqlite` cùng `-wal`/`-shm` trong `~/.codex` và `~/.codex/sqlite`) và file hội thoại Antigravity (`<uuid>.db` cùng `-wal`/`-shm` cũ hơn ngưỡng ngày trong `conversations/` của đúng 3 root `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, `~/.gemini/antigravity-ide`) — bookmark/password/cookie/history trình duyệt, tài liệu người dùng, `Downloads`, file dự án, log đang hoạt động, package đã cài, `~/.m2/repository`, `~/.nuget/packages`, `~/.gem`, `~/.cargo/bin`, `node_modules`, `C:\ProgramData\Package Cache`, `/var/cache/pacman/pkg`.
 - **Ngưỡng tuổi:**
   - File tạm/log xoay vòng/log hệ thống: cũ hơn **7 ngày**.
   - File 0 KB / thư mục rỗng: cũ hơn **24 giờ**.
-  - Session AI cũ: cũ hơn **30 ngày** (chỉ file thường đúng mẫu allowlist, không phải database/index).
-  - Recent list, cache thumbnail/browser/IDE (trừ log IDE) và cache ứng dụng AI không áp ngưỡng tuổi; log IDE dùng ngưỡng 7 ngày.
+  - Chat AI và log AI (mục `5`): mặc định cũ hơn **7 ngày** (có thể chỉnh bằng `--ai-days N`, từ `1` đến `3650`).
+  - Recent list, cache thumbnail/browser/IDE (trừ log IDE), cache ứng dụng AI và SQLite log của Codex không áp ngưỡng tuổi; log IDE dùng ngưỡng 7 ngày.
 - **Chống trùng lặp:** mỗi đường dẫn chỉ ghi một lần vào manifest tạm (Unix dùng bản ghi NUL phân tách tab; Windows dùng TSV UTF-8), chỉ tính tổng và xóa một lần.
 - **Chống ký tự điều khiển:** đường dẫn chứa ký tự điều khiển bị từ chối; khi hiển thị được lọc để tránh lỗi terminal injection.
 - **Xác nhận:** mục `3`–`8` mặc định `N` (chỉ `y`/`Y` mới xóa). Các mục có cảnh báo riêng (`9`, `10`, `11`, và thư mục dự án trong thùng rác ở mục `8`) bắt buộc gõ chính xác `XOA`.
@@ -130,9 +143,20 @@ Không bao gồm cache trình duyệt (đã chuyển sang mục `9`). Code, Curs
 
 ### Mục 5 — Ứng dụng AI
 
-- Root ứng dụng: `~/.claude`, `~/.antigravity`, `~/.antigravity-ide`, `~/.antigravity ide`, `~/.copilot`, `~/.opencode`, `~/.hermes`, `~/.codex` và các biến thể cache/data tương ứng theo nền tảng (`~/.cache`, `~/.local/share`; `~/Library/Caches`, `~/Library/Application Support`; `%LOCALAPPDATA%`, `%APPDATA%`). Không thêm `gemini` (không bao giờ xóa `~/.gemini/tmp`).
-- Chỉ dọn thư mục con tên `cache`, `caches`, `log`, `logs`, `tmp`, `temp`, `debug`, `code cache`, `gpucache`, `cacheddata`, `cachedextensionvsixs`, `dawnwebgpucache`, `dawngraphitecache` và file `*.log`, `*.log.*` cấp trực tiếp trong root ứng dụng. Riêng `codex` không bao giờ chọn `tmp`/`temp`.
-- Session AI cũ hơn 30 ngày: Claude `projects/*/*.jsonl`, `todos/*.json`; các ứng dụng khác trong `sessions`, `session-state`, `history`, `chats`, `conversations` (tối đa 1 cấp con, chỉ file thường không phải database/index).
+Áp dụng cho cả mục `1` (chỉ xem trước), mục `3` và mục `5`. Ngưỡng tuổi mặc định cho **chat AI và log AI** là **7 ngày** (có thể chỉnh bằng `--ai-days N` từ `1` đến `3650`).
+
+- **Root ứng dụng:** `~/.claude`, `~/.antigravity`, `~/.antigravity-ide`, `~/.antigravity ide`, `~/.copilot`, `~/.opencode`, `~/.hermes`, `~/.codex` và các biến thể cache/data tương ứng theo nền tảng (`~/.cache`, `~/.local/share`; `~/Library/Caches`, `~/Library/Application Support`; `%LOCALAPPDATA%`, `%APPDATA%`).
+- **Cache/tmp (không áp ngưỡng tuổi):** thư mục con tên `cache`, `caches`, `tmp`, `temp`, `code cache`, `gpucache`, `cacheddata`, `cachedextensionvsixs`, `dawnwebgpucache`, `dawngraphitecache`. Riêng `codex` không bao giờ chọn `tmp`, `temp` hoặc `.tmp`.
+- **Log (ngưỡng `--ai-days`, mặc định 7 ngày):** thư mục `log`, `logs`, `debug` **không** bị chọn nguyên thư mục — chỉ chọn file con trực tiếp cũ hơn ngưỡng, và thư mục con trực tiếp khi **mọi thứ bên trong** đều cũ hơn ngưỡng. File `*.log` / `*.log.*` cấp root cũng phải cũ hơn ngưỡng.
+- **Codex SQLite log (không áp ngưỡng tuổi):** chỉ `logs_<chữ số>.sqlite` và `-wal`/`-shm` đi kèm nằm trực tiếp trong `~/.codex` và `~/.codex/sqlite`. Xóa file chính trước; nếu xóa file chính lỗi thì giữ lại sidecar. Không bao giờ đụng `state_*`, `memories_*`, `goals_*`, `queue_*`, `codex-dev.db`.
+- **Chat AI cũ (ngưỡng `--ai-days`, mặc định 7 ngày; xóa là không khôi phục được):**
+  - **Codex:** `*.jsonl` trong `sessions/YYYY/MM/DD/` (đúng độ sâu, tên là chữ số) và trực tiếp trong `archived_sessions/`.
+  - **Copilot:** thư mục con trực tiếp tên UUID trong `~/.copilot/session-state/` (chỉ khi thư mục và mọi thứ bên trong đều cũ hơn ngưỡng; không bao giờ chọn `.session-operation-locks` hoặc `session-store.db`).
+  - **Antigravity:** `<uuid>.db` và `<uuid>.pb` trực tiếp trong `conversations/` của đúng 3 root: `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, `~/.gemini/antigravity-ide` (kèm `-wal`/`-shm` của `.db` được chọn; tuổi tính theo file mới nhất giữa `.db` và `-wal`; xóa file chính trước). Không đụng `tmp`, `brain`, `config`, `antigravity-backup`, `conversation_summaries.db`.
+  - **Claude:** `projects/*/*.jsonl`, `todos/*.json`, và thư mục per-chat `projects/*/<uuid>/` (chỉ khi mọi thứ bên trong đều cũ hơn ngưỡng và file `<uuid>.jsonl` cạnh nó vắng mặt hoặc cũng cũ hơn ngưỡng; không bao giờ chọn `memory/`, `history.jsonl`, `file-history`, `sessions`, `plugins`, `skills`, `backups`).
+  - **OpenCode & ứng dụng khác:** các quy tắc session cũ (không phải database/index); `opencode.db` không bao giờ bị xóa.
+- **Kiểm tra agent đang chạy:** bỏ qua toàn bộ mục của agent đang chạy (kiểm tra lúc quét và kiểm tra lại ngay trước khi xóa từng mục; cơ chế fail-closed nếu không xác định được trạng thái tiến trình). Mọi biến thể Antigravity (kể cả CLI `agy`) dùng chung một trạng thái. Trên macOS dùng `pgrep -a` để phát hiện cả tiến trình cha. Agent có dữ liệu bị bỏ qua sẽ in `  <Tên agent> [ĐANG CHẠY - sẽ bỏ qua]` ở màn hình xem trước và file `2-ung-dung-ai.txt`.
+- **Lưu ý hiển thị:** khi có chat AI được chọn, mục `1`, `3` và `5` in `  Lưu ý: gồm đoạn chat AI cũ hơn <N> ngày, xóa là không khôi phục được.` Tên của các đoạn chat đã xóa có thể vẫn còn trong danh sách hiển thị của ứng dụng agent.
 
 ### Mục 6 — File và thư mục thừa (0 KB)
 
@@ -244,7 +268,7 @@ Công cụ tự chọn thư mục gốc dựa trên cách cài đặt (không c�
 Mỗi lần quét tạo một thư mục mới theo dạng `<root>/yyyymmdd/hhmmss-N` (`N` bắt đầu từ `1` và tăng dần nếu trùng giây, không bao giờ tái sử dụng thư mục cũ):
 
 - `1-he-thong.txt` — log hệ thống, file tạm, file mở gần nhất và cache an toàn
-- `2-ung-dung-ai.txt` — cache và session AI cũ hơn 30 ngày
+- `2-ung-dung-ai.txt` — cache/log ứng dụng AI, SQLite log của Codex và chat AI cũ hơn ngưỡng `--ai-days` (mặc định 7 ngày)
 - `3-file-0kb.txt` — file 0 KB và thư mục rỗng
 - `4-package-cache.txt` — package cache
 - `5-thung-rac.txt` — thùng rác
@@ -275,6 +299,7 @@ Các lệnh kiểm tra:
 /bin/bash -n cleanup.sh sh/lib/*.sh
 /bin/bash tests/unix/test_core.sh
 /bin/bash tests/unix/test_allowlist.sh
+/bin/bash tests/unix/test_ai_chats_logs.sh
 /bin/bash tests/unix/test_trash.sh
 /bin/bash tests/unix/test_browser_osupdate.sh
 /bin/bash tests/unix/test_report.sh
