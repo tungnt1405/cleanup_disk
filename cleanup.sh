@@ -26,6 +26,8 @@ umask 077
 . "$SCRIPT_DIR/sh/lib/group_os_update.sh"
 # shellcheck source=sh/lib/disk_usage.sh
 . "$SCRIPT_DIR/sh/lib/disk_usage.sh"
+# shellcheck source=sh/lib/report.sh
+. "$SCRIPT_DIR/sh/lib/report.sh"
 
 _SPIN_PID=""
 
@@ -85,6 +87,7 @@ _print_header() {
   printf '  9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng\n'
   printf '  10. Tìm dữ liệu lớn và chọn từng mục để xóa\n'
   printf '  11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng\n'
+  printf '  R. Xóa các báo cáo đối soát đã lưu\n'
   printf '  12. Thoát ứng dụng (Q - quit)\n'
   printf '%s\n' '------------------------------------------------------------'
 }
@@ -175,18 +178,30 @@ _print_group() {
   local g="$1"
   local position="${2:-1}"
   local total="${3:-1}"
-  local gt pretty
+  local gt pretty cnt fname wrote_report=0
   gt=$(manifest_group_total "$g")
   pretty=$(format_bytes "$gt")
+  cnt=$(manifest_group_count "$g")
   printf '[%s/%s] %s\n' "$position" "$total" "$(_group_name "$g")"
-  manifest_print_group "$g"
+  if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+    if report_write_group "$g" "$(_group_name "$g")"; then
+      wrote_report=1
+    fi
+  fi
+  if [ "$wrote_report" = "0" ]; then
+    manifest_print_group "$g"
+  fi
   if [ "$g" = "6" ] && group_trash_unreadable && [ "$gt" -eq 0 ]; then
     printf '  Thùng rác: không đọc được\n'
   else
-    printf '  Tổng phần %s/%s: %s\n' "$position" "$total" "$pretty"
+    printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
     if [ "$g" = "6" ] && group_trash_unreadable; then
       printf '  Thùng rác: không đọc được\n'
     fi
+  fi
+  if [ "$wrote_report" = "1" ]; then
+    fname=$(report_group_filename "$g")
+    printf '  Chi tiết: %s\n' "$fname"
   fi
   if [ "$g" = "6" ]; then
     group_trash_projects_notice
@@ -212,16 +227,31 @@ _print_summary() {
   printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
 }
 
+_print_report_saved() {
+  if [ "${REPORT_ANY_WRITTEN:-0}" = "1" ] && [ -n "${REPORT_RUN_DIR:-}" ]; then
+    printf 'Danh sách chi tiết đã lưu tại: %s\n' "$REPORT_RUN_DIR"
+  fi
+}
+
 _do_clean_groups() {
   local g freed free index=0 total="$#"
   CLEAN_FREED=0
+  report_result_begin || true
   for g in "$@"; do
     index=$((index + 1))
     printf 'Đang dọn %s/%s: %s...\n' "$index" "$total" "$(_group_name "$g")"
+    CLEAN_DEL_COUNT=0
+    CLEAN_SKIP_COUNT=0
+    CLEAN_ERR_COUNT=0
+    if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+      report_result_append "[$index/$total] $(_group_name "$g")" || true
+    fi
     _clean_group "$g"
+    printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "${CLEAN_DEL_COUNT:-0}" "${CLEAN_SKIP_COUNT:-0}" "${CLEAN_ERR_COUNT:-0}"
   done
   freed="$CLEAN_FREED"
   printf 'Đã giải phóng: %s\n' "$(format_bytes "$freed")"
+  report_result_finish "$freed"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
   printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"
@@ -243,7 +273,7 @@ _confirm_and_clean() {
 
 while :; do
   _print_header
-  printf 'Chọn [1-12]: '
+  printf 'Chọn [1-12, R]: '
   if ! IFS= read -r choice; then
     printf '\n'
     exit 0
@@ -253,11 +283,20 @@ while :; do
     q|Q|12)
       exit 0
       ;;
+    r|R)
+      report_cleanup_menu
+      wait_enter
+      ;;
     1)
       _reset_manifest
       _scan_groups_ui 2 3 4 5 6
+      report_begin || true
       _print_groups 2 3 4 5 6
       _print_summary
+      if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+        report_write_summary "$(manifest_total)" "${DISK_FREE_BYTES:-0}" 2 3 4 5 6 || true
+      fi
+      _print_report_saved
       printf 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).\n'
       wait_enter
       ;;
@@ -269,8 +308,13 @@ while :; do
     3)
       _reset_manifest
       _scan_groups_ui 2 3 4 5 6
+      report_begin || true
       _print_groups 2 3 4 5 6
       _print_summary
+      if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+        report_write_summary "$(manifest_total)" "${DISK_FREE_BYTES:-0}" 2 3 4 5 6 || true
+      fi
+      _print_report_saved
       printf 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).\n'
       _confirm_and_clean 2 3 4 5 6
       wait_enter
@@ -284,16 +328,26 @@ while :; do
         7) group_id=5 ;;
       esac
       _scan_group_ui "$group_id" 1 1
+      report_begin || true
       _print_group "$group_id" 1 1
       _print_summary
+      if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+        report_write_summary "$(manifest_total)" "${DISK_FREE_BYTES:-0}" "$group_id" || true
+      fi
+      _print_report_saved
       _confirm_and_clean "$group_id"
       wait_enter
       ;;
     8)
       _reset_manifest
       _scan_group_ui 6 1 1
+      report_begin || true
       _print_group 6 1 1
       _print_summary
+      if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+        report_write_summary "$(manifest_total)" "${DISK_FREE_BYTES:-0}" 6 || true
+      fi
+      _print_report_saved
       _confirm_and_clean 6
       group_trash_projects_menu
       wait_enter

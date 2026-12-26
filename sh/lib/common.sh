@@ -623,7 +623,7 @@ _clean_group_kind() {
   local allowed_fn="${2:-}"
   local kind_filter="${3:-}"
   local mode="${4:-}"
-  local sz kind grp p
+  local sz kind grp p line
   [ -f "$MANIFEST" ] || return 0
   while IFS=$'\t' read -r -d '' sz kind grp p; do
     [ "$grp" = "$group" ] || continue
@@ -631,7 +631,13 @@ _clean_group_kind() {
       continue
     fi
     if ! "$allowed_fn" "$p"; then
-      printf '  [BỎ QUA] %s\n' "$(sanitize_display "$p")"
+      line="  [BỎ QUA] $(sanitize_display "$p")"
+      CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+      if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ] && report_result_append "$line"; then
+        :
+      else
+        printf '%s\n' "$line"
+      fi
       continue
     fi
     if safe_delete "$p" "$kind" "$mode"; then
@@ -639,9 +645,21 @@ _clean_group_kind() {
         ''|*[!0-9]*) sz=0 ;;
       esac
       CLEAN_FREED=$(( ${CLEAN_FREED:-0} + sz ))
-      printf '  [ĐÃ XÓA] %s\n' "$(sanitize_display "$p")"
+      CLEAN_DEL_COUNT=$(( ${CLEAN_DEL_COUNT:-0} + 1 ))
+      line="  [ĐÃ XÓA] $(sanitize_display "$p")"
+      if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ] && report_result_append "$line"; then
+        :
+      else
+        printf '%s\n' "$line"
+      fi
     else
-      printf '  [LỖI] %s\n' "$(sanitize_display "$p")"
+      CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
+      line="  [LỖI] $(sanitize_display "$p")"
+      if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ] && report_result_append "$line"; then
+        :
+      else
+        printf '%s\n' "$line"
+      fi
     fi
   done < "$MANIFEST"
   return 0

@@ -17,6 +17,12 @@ cleanup_test_sandbox() {
 }
 trap cleanup_test_sandbox EXIT
 
+APP_COPY="$SANDBOX/app-copy"
+mkdir -p "$APP_COPY/sh"
+cp "$SCRIPT_DIR/cleanup.sh" "$APP_COPY/cleanup.sh"
+cp -R "$SCRIPT_DIR/sh/"* "$APP_COPY/sh/"
+chmod +x "$APP_COPY/cleanup.sh"
+
 . "$SCRIPT_DIR/sh/lib/common.sh"
 . "$SCRIPT_DIR/sh/lib/disk_info.sh"
 . "$SCRIPT_DIR/sh/lib/group_browser.sh"
@@ -52,15 +58,16 @@ reset_manifest() {
 test_menu_contract() {
   local output
   for bad in 0 13 ''; do
-    output=$(printf '%s\n12\n' "$bad" | "$SCRIPT_DIR/cleanup.sh" 2>&1) || return 1
+    output=$(printf '%s\n12\n' "$bad" | "$APP_COPY/cleanup.sh" 2>&1) || return 1
     contains "$output" 'Lựa chọn không hợp lệ.' || return 1
   done
-  output=$(printf '1\n\n12\n' | "$SCRIPT_DIR/cleanup.sh" 2>&1) || return 1
+  output=$(printf '1\n\n12\n' | "$APP_COPY/cleanup.sh" 2>&1) || return 1
   contains "$output" '  1. Xem trước những gì có thể dọn' || return 1
+  contains "$output" '  R. Xóa các báo cáo đối soát đã lưu' || return 1
   contains "$output" '  12. Thoát ứng dụng (Q - quit)' || return 1
   contains "$output" 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).' || return 1
-  printf '1\n\n12\n' | "$SCRIPT_DIR/cleanup.sh" >/dev/null 2>&1
-  printf '2\n\n12\n' | "$SCRIPT_DIR/cleanup.sh" >/dev/null 2>&1
+  printf '1\n\n12\n' | "$APP_COPY/cleanup.sh" >/dev/null 2>&1
+  printf '2\n\n12\n' | "$APP_COPY/cleanup.sh" >/dev/null 2>&1
   return 0
 }
 

@@ -18,6 +18,12 @@ cleanup_test_sandbox() {
 }
 trap cleanup_test_sandbox EXIT
 
+APP_COPY="$SANDBOX/app-copy"
+mkdir -p "$APP_COPY/sh"
+cp "$ROOT/cleanup.sh" "$APP_COPY/cleanup.sh"
+cp -R "$ROOT/sh/"* "$APP_COPY/sh/"
+chmod +x "$APP_COPY/cleanup.sh"
+
 . "$ROOT/sh/lib/common.sh"
 . "$ROOT/sh/lib/group_zero.sh"
 . "$ROOT/sh/lib/disk_info.sh"
@@ -304,14 +310,14 @@ test_running_app_patterns_are_specific() {
 
 test_menu_one_excludes_large_data() {
   local output="$SANDBOX/menu-one.out"
-  printf '1\nn\n\n12\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  printf '1\nn\n\n12\n' | "$APP_COPY/cleanup.sh" > "$output" 2>&1 || return 1
   ! grep -Fq "$HOME/.cache/puppeteer" "$output"
 }
 
 test_group_headings_numbered_by_position() {
   local output="$SANDBOX/menu-zero.out"
   local position
-  printf '1\n\n12\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  printf '1\n\n12\n' | "$APP_COPY/cleanup.sh" > "$output" 2>&1 || return 1
   for position in 1 2 3 4 5; do
     grep -Fq "[$position/5]" "$output" || return 1
   done
@@ -320,7 +326,7 @@ test_group_headings_numbered_by_position() {
   fi
 
   output="$SANDBOX/menu-five.out"
-  printf '7\nn\n\n12\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  printf '7\nn\n\n12\n' | "$APP_COPY/cleanup.sh" > "$output" 2>&1 || return 1
   grep -Fq '[1/1]' "$output" || return 1
   if grep -Eq '([Nn]hóm|NHÓM|nhóm)[[:space:]]+[0-9]' "$output"; then
     return 1
@@ -348,7 +354,7 @@ test_analysis_does_not_delete() {
   grep -Fq "$unreadable" "$SANDBOX/disk-usage.out" || return 1
   grep -Fq 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.' "$SANDBOX/disk-usage.out" || return 1
   [ -f "$marker" ] || return 1
-  printf '2\n\n12\n' | "$ROOT/cleanup.sh" > "$SANDBOX/menu-nine.out" 2>&1 || return 1
+  printf '2\n\n12\n' | "$APP_COPY/cleanup.sh" > "$SANDBOX/menu-nine.out" 2>&1 || return 1
   grep -Fq 'Đang phân tích dung lượng, có thể mất vài phút...' "$SANDBOX/menu-nine.out" || return 1
   grep -Fq "$HOME/.cache" "$SANDBOX/menu-nine.out" || return 1
   [ -f "$marker" ]

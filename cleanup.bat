@@ -35,17 +35,18 @@ echo   8. Chỉ dọn dẹp thùng rác
 echo   9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng
 echo   10. Tìm dữ liệu lớn và chọn từng mục để xóa
 echo   11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng
+echo   R. Xóa các báo cáo đối soát đã lưu
 echo   12. Thoát ứng dụng (Q - quit)
 echo ------------------------------------------------------------
 set "CLEANUP_CHOICE="
-set /p "CLEANUP_CHOICE=Chọn [1-12]: "
+set /p "CLEANUP_CHOICE=Chọn [1-12, R]: "
 if not defined CLEANUP_CHOICE goto :empty_choice
 set "CLEANUP_EMPTY_COUNT=0"
 where powershell >nul 2>nul
 if errorlevel 1 goto :invalid
 set "_ch_out=%CLEANUP_DIR%\choice.tmp"
 if exist "%_ch_out%" del /f /q "%_ch_out%" >nul 2>nul
-powershell -NoProfile -NonInteractive -Command "$c=$env:CLEANUP_CHOICE; if([string]::IsNullOrEmpty($c)){exit 1}; if($c -imatch '^q$'){Write-Output '12'; exit 0}; if($c -match '^(?:[1-9]|1[0-2])$'){Write-Output $c; exit 0}; exit 1" > "%_ch_out%" 2>nul
+powershell -NoProfile -NonInteractive -Command "$c=$env:CLEANUP_CHOICE; if([string]::IsNullOrEmpty($c)){exit 1}; if($c -imatch '^q$'){Write-Output '12'; exit 0}; if($c -imatch '^r$'){Write-Output 'R'; exit 0}; if($c -match '^(?:[1-9]|1[0-2])$'){Write-Output $c; exit 0}; exit 1" > "%_ch_out%" 2>nul
 if errorlevel 1 goto :invalid
 set "_ch="
 if exist "%_ch_out%" for /f "usebackq delims=" %%A in ("%_ch_out%") do set "_ch=%%A"
@@ -61,6 +62,7 @@ if "%_ch%"=="8" goto :do_trash
 if "%_ch%"=="9" goto :do_browser
 if "%_ch%"=="10" goto :do_large
 if "%_ch%"=="11" goto :do_os_update
+if /i "%_ch%"=="R" goto :do_clean_reports
 if "%_ch%"=="12" goto :clean_exit
 goto :invalid
 
@@ -78,9 +80,17 @@ goto :menu
 :do_preview
 call :_reset
 call :_scan_all
+call "%LIB%\report.bat" :begin
 call :_print_groups
 call :_print_summary
+call "%LIB%\report.bat" :write_summary "2 3 4 5 6"
+call :_print_report_saved
 call :_print_excluded
+call "%CLEANUP_COMMON%" :wait_enter
+goto :menu
+
+:do_clean_reports
+call "%LIB%\report.bat" :cleanup_menu
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
@@ -92,8 +102,11 @@ goto :menu
 :do_all
 call :_reset
 call :_scan_all
+call "%LIB%\report.bat" :begin
 call :_print_groups
 call :_print_summary
+call "%LIB%\report.bat" :write_summary "2 3 4 5 6"
+call :_print_report_saved
 call :_print_excluded
 call :_confirm_all
 call "%CLEANUP_COMMON%" :wait_enter
@@ -119,8 +132,11 @@ goto :do_one
 call :_reset
 set "_g=6"
 call :_scan_one
+call "%LIB%\report.bat" :begin
 call :_print_group 6 1 1
 call :_print_summary
+call "%LIB%\report.bat" :write_summary "6"
+call :_print_report_saved
 call :_confirm_one 6
 call "%LIB%\group_trash.bat" projects_menu
 call "%CLEANUP_COMMON%" :wait_enter
@@ -147,8 +163,11 @@ goto :menu
 :do_one
 call :_reset
 call :_scan_one
+call "%LIB%\report.bat" :begin
 call :_print_group "%_g%" 1 1
 call :_print_summary
+call "%LIB%\report.bat" :write_summary "%_g%"
+call :_print_report_saved
 call :_confirm_one "%_g%"
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
@@ -246,25 +265,48 @@ set "_pg=%_g%"
 set "_pn=%_nm%"
 call "%CLEANUP_COMMON%" :manifest_group_total "%_pg%"
 set "_gt=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :manifest_group_count "%_pg%"
+set "_gc=%CLEANUP_COUNT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_gt%"
 set "_gtf=%CLEANUP_RESULT%"
 echo [%_pos%/%_tot%] %_pn%
-call "%CLEANUP_COMMON%" :manifest_print_group "%_pg%"
+set "_wrote_rep=0"
+if not "%CLEANUP_REPORT_ACTIVE%"=="1" goto :_pg_no_write
+call "%LIB%\report.bat" :write_group "%_pg%" "%_pn%"
+if not errorlevel 1 set "_wrote_rep=1"
+:_pg_no_write
+if "%_wrote_rep%"=="0" call "%CLEANUP_COMMON%" :manifest_print_group "%_pg%"
 if "%_pg%"=="6" goto :_pg_trash
-echo   Tổng phần %_pos%/%_tot%: %_gtf%
-exit /b 0
+echo   Tổng phần %_pos%/%_tot%: %_gtf% (%_gc% mục)
+goto :_pg_detail
 :_pg_trash
-if "%CLEANUP_TRASH_UNREADABLE%"=="1" (
-  if "%_gt%"=="0" (
-    echo   Thùng rác: không đọc được
-  ) else (
-    echo   Tổng phần %_pos%/%_tot%: %_gtf%
-    echo   Thùng rác: không đọc được
-  )
-) else (
-  echo   Tổng phần %_pos%/%_tot%: %_gtf%
-)
+if not "%CLEANUP_TRASH_UNREADABLE%"=="1" goto :_pg_trash_ok
+if "%_gt%"=="0" goto :_pg_trash_only_unr
+echo   Tổng phần %_pos%/%_tot%: %_gtf% (%_gc% mục)
+echo   Thùng rác: không đọc được
+goto :_pg_trash_detail
+:_pg_trash_only_unr
+echo   Thùng rác: không đọc được
+goto :_pg_trash_detail
+:_pg_trash_ok
+echo   Tổng phần %_pos%/%_tot%: %_gtf% (%_gc% mục)
+:_pg_trash_detail
+if not "%_wrote_rep%"=="1" goto :_pg_trash_notice
+call "%LIB%\report.bat" :group_filename "%_pg%"
+echo   Chi tiết: %CLEANUP_REPORT_FNAME%
+:_pg_trash_notice
 call "%LIB%\group_trash.bat" projects_notice
+exit /b 0
+:_pg_detail
+if not "%_wrote_rep%"=="1" exit /b 0
+call "%LIB%\report.bat" :group_filename "%_pg%"
+echo   Chi tiết: %CLEANUP_REPORT_FNAME%
+exit /b 0
+
+:_print_report_saved
+if not "%CLEANUP_REPORT_ANY_WRITTEN%"=="1" exit /b 0
+if not defined CLEANUP_REPORT_RUN_DIR exit /b 0
+echo Danh sách chi tiết đã lưu tại: "%CLEANUP_REPORT_RUN_DIR%"
 exit /b 0
 
 :_print_groups
@@ -355,15 +397,24 @@ if not defined _tot set "_tot=1"
 set "_g=%_dg_ui%"
 call :_group_name
 echo Đang dọn %_pos%/%_tot%: %_nm%...
+set "CLEANUP_DEL_COUNT=0"
+set "CLEANUP_SKIP_COUNT=0"
+set "CLEANUP_ERR_COUNT=0"
+if "%CLEANUP_RESULT_ACTIVE%"=="1" (
+  set "CLEANUP_MSG_LINE=[%_pos%/%_tot%] %_nm%"
+  call "%LIB%\report.bat" :result_append
+)
 if "%_dg_ui%"=="2" call "%LIB%\group_system.bat" clean
 if "%_dg_ui%"=="3" call "%LIB%\group_ai.bat" clean
 if "%_dg_ui%"=="4" call "%LIB%\group_zero.bat" clean
 if "%_dg_ui%"=="5" call "%LIB%\group_packages.bat" clean
 if "%_dg_ui%"=="6" call "%LIB%\group_trash.bat" clean
+echo   Đã xóa %CLEANUP_DEL_COUNT%, bỏ qua %CLEANUP_SKIP_COUNT%, lỗi %CLEANUP_ERR_COUNT%
 exit /b 0
 
 :_do_clean_all
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
+call "%LIB%\report.bat" :result_begin
 call :_do_clean_group_ui 2 1 5
 call :_do_clean_group_ui 3 2 5
 call :_do_clean_group_ui 4 3 5
@@ -375,6 +426,7 @@ exit /b 0
 :_do_clean_one
 set "_dg=%~1"
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
+call "%LIB%\report.bat" :result_begin
 call :_do_clean_group_ui "%_dg%" 1 1
 call :_finish_clean
 exit /b 0
@@ -385,6 +437,7 @@ set "_freed=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_freed%"
 set "_freedf=%CLEANUP_RESULT%"
 echo Đã giải phóng: %_freedf%
+call "%LIB%\report.bat" :result_finish "%_freed%"
 call "%LIB%\disk_info.bat" :refresh
 call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
 set "_freef=%CLEANUP_RESULT%"

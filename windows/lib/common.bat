@@ -327,6 +327,7 @@ for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
     set "CLEANUP_CANDIDATE=%%D"
     call "%CLEANUP_MODULE%" is_allowed
     if errorlevel 1 (
+      set /a "CLEANUP_SKIP_COUNT+=1" >nul
       set "CLEANUP_MSG_PREFIX=  [BỎ QUA] "
       set "CLEANUP_MSG_PATH=%%D"
       call :_print_path_msg
@@ -334,11 +335,13 @@ for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
       set "CLEANUP_DELETE_KIND=%%B"
       call :delete_record
       if errorlevel 1 (
+        set /a "CLEANUP_ERR_COUNT+=1" >nul
         set "CLEANUP_MSG_PREFIX=  [LỖI] "
         set "CLEANUP_MSG_PATH=%%D"
         call :_print_path_msg
       ) else (
         >>"%CLEANUP_FREED_FILE%" echo(%%A
+        set /a "CLEANUP_DEL_COUNT+=1" >nul
         set "CLEANUP_MSG_PREFIX=  [ĐÃ XÓA] "
         set "CLEANUP_MSG_PATH=%%D"
         call :_print_path_msg
@@ -411,6 +414,17 @@ where powershell >nul 2>nul
 if errorlevel 1 (
   echo %CLEANUP_MSG_PREFIX%
   exit /b 0
+)
+if "%CLEANUP_RESULT_ACTIVE%"=="1" if defined CLEANUP_RESULT_FILE (
+  set "CLEANUP_PS_FPATH=%CLEANUP_RESULT_FILE%"
+  powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $ln=$env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'); [IO.File]::AppendAllText($env:CLEANUP_PS_FPATH,$ln+$crlf,$enc); exit 0" >nul 2>nul
+  if not errorlevel 1 exit /b 0
+  set "CLEANUP_RESULT_ACTIVE=0"
+  set "CLEANUP_RESULT_INCOMPLETE=1"
+  if not "%CLEANUP_RESULT_WARNED%"=="1" (
+    set "CLEANUP_RESULT_WARNED=1"
+    echo Cảnh báo: không ghi được file kết quả xóa "%CLEANUP_RESULT_FILE%"; các dòng còn lại sẽ in trực tiếp trên màn hình. 1>&2
+  )
 )
 powershell -NoProfile -NonInteractive -Command "Write-Output ($env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'))" 2>nul
 exit /b 0
