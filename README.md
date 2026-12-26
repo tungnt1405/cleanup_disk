@@ -168,7 +168,7 @@ Hiển thị dung lượng và ghi chú cho từng mục cập nhật. Không n�
 
 - **Yêu cầu quyền:** nếu không chạy quyền root/Administrator, công cụ vẫn liệt kê danh sách nhưng in `Cần chạy bằng quyền root/Administrator để dọn các mục này.` và không cho chọn xóa.
 - **Kiểm tra hệ điều hành đang bận cập nhật:** nếu phát hiện đang tải/cài đặt bản cập nhật hoặc chờ khởi động lại (hoặc kiểm tra bị lỗi — fail-closed), công cụ in `Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.` và không cho chọn xóa. Kiểm tra được chạy lại ngay trước từng thao tác.
-  - **macOS:** có mục `*MacSoftwareUpdate*` trong `/System/Library/AssetsV2/downloadDir`, tồn tại `/macOS Install Data`, hoặc có tiến trình `InstallAssistant`.
+  - **macOS:** có mục `*MacSoftwareUpdate*` trong `/System/Library/AssetsV2/downloadDir`, hoặc gói `*.asset` đang chờ cài trong `/System/Library/AssetsV2/com_apple_MobileAsset_MacSoftwareUpdate` (đọc `Info.plist`, so sánh phiên bản/build với hệ thống; thông tin không đọc được sẽ chặn dọn); tồn tại `/macOS Install Data` hoặc có tiến trình `InstallAssistant`.
   - **Linux:** tồn tại `/var/run/reboot-required`, hoặc có tiến trình `apt`, `apt-get`, `dpkg`, `dnf`, `yum`, `zypper`, `pacman`, `snap` đang chạy (không tính daemon nhàn rỗi `unattended-upgrade-shutdown` hay `snapd`).
   - **Windows:** tồn tại registry `RebootPending` (`Component Based Servicing`) hoặc `RebootRequired` (`WindowsUpdate\Auto Update`), hoặc tiến trình `TiWorker`, `SetupHost`, `Dism`.
 - **Dung lượng giải phóng:** đo bằng khoảng trống ổ đĩa trước và sau khi chạy các lệnh hệ thống (không ước đoán). Dung lượng không rõ in `chưa rõ`; không đọc được in `không đọc được`.

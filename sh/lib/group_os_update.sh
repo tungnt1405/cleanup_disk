@@ -19,6 +19,36 @@ group_os_update_busy() {
       elif [ -e "$download_dir" ]; then
         return 0
       fi
+      local pending_root=$(_gou_macos_pending_root)
+      if [ -d "$pending_root" ]; then
+        [ -r "$pending_root" ] && [ -x "$pending_root" ] || return 0
+        local asset asset_info asset_build asset_version running_version running_build version_order
+        for asset in "$pending_root"/*.asset; do
+          [ -e "$asset" ] || [ -L "$asset" ] || continue
+          [ -d "$asset" ] && [ ! -L "$asset" ] && [ -r "$asset" ] && [ -x "$asset" ] || return 0
+          asset_info="$asset/Info.plist"
+          [ -f "$asset_info" ] && [ ! -L "$asset_info" ] && [ -r "$asset_info" ] || return 0
+          asset_build=$(/usr/libexec/PlistBuddy -c 'Print :MobileAssetProperties:Build' "$asset_info" 2>/dev/null) || return 0
+          asset_version=$(/usr/libexec/PlistBuddy -c 'Print :MobileAssetProperties:OSVersion' "$asset_info" 2>/dev/null) || return 0
+          [[ "$asset_build" =~ ^[0-9]+[A-Za-z][0-9]+[A-Za-z]?$ ]] || return 0
+          case "$asset_version" in ''|*[!0-9.]*) return 0 ;; esac
+          case "$asset_version" in .*|*.|*..*) return 0 ;; esac
+          running_version=$(sw_vers -productVersion 2>/dev/null) || return 0
+          running_build=$(sw_vers -buildVersion 2>/dev/null) || return 0
+          [[ "$running_build" =~ ^[0-9]+[A-Za-z][0-9]+[A-Za-z]?$ ]] || return 0
+          case "$running_version" in ''|*[!0-9.]*) return 0 ;; esac
+          case "$running_version" in .*|*.|*..*) return 0 ;; esac
+          [ "$asset_build" = "$running_build" ] && continue
+          version_order=$(_gou_macos_version_compare "$asset_version" "$running_version") || return 0
+          case "$version_order" in
+            -1) ;;
+            0|1) return 0 ;;
+            *) return 0 ;;
+          esac
+        done
+      elif [ -e "$pending_root" ] || [ -L "$pending_root" ]; then
+        return 0
+      fi
       [ -d '/macOS Install Data' ] && return 0
       if command -v pgrep >/dev/null 2>&1; then
         pgrep -fi 'InstallAssistant' >/dev/null 2>&1
@@ -68,7 +98,7 @@ _gou_linux_actions() {
     [ -n "$names" ] && printf 'apt\tunknown\tGói apt không còn dùng: %s\tGỡ kernel cũ và gói không còn dùng; kernel đang chạy được giữ lại\n' "$names"
   fi
   if command -v journalctl >/dev/null 2>&1; then
-    local size raw
+    local size raw num
     raw=$(LC_ALL=C journalctl --disk-usage </dev/null 2>/dev/null) || raw=""
     size=$(printf '%s\n' "$raw" | LC_ALL=C awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+([.][0-9]+)?[KMGT]?(B)?$/ && $i ~ /[KMGT]([B])?$/){print $i; exit}}')
     if [ -n "$size" ]; then
@@ -92,7 +122,8 @@ _gou_linux_actions() {
     LC_ALL=C snap list --all </dev/null 2>/dev/null | awk '
       NR>1 {
         disabled=0
-        for (i=1;i<=NF;i++) if ($i=="disabled") disabled=1
+        note_count=split($NF, notes, ",")
+        for (i=1;i<=note_count;i++) if (notes[i]=="disabled") disabled=1
         if (disabled) print "snap:" $1 ":" $3 "\tunknown\t" $1 " (revision " $3 ")\tXóa bản snap cũ đã tắt; không quay lại bản trước được"
       }
     '
@@ -113,6 +144,43 @@ _gou_macos_updates_root() {
 
 _gou_macos_assets_root() {
   printf '%s\n' '/System/Library/AssetsV2'
+}
+
+_gou_macos_pending_root() {
+  printf '%s\n' '/System/Library/AssetsV2/com_apple_MobileAsset_MacSoftwareUpdate'
+}
+
+_gou_macos_version_compare() {
+  local left="$1" right="$2" left_part right_part left_number right_number
+  while [ -n "$left" ] || [ -n "$right" ]; do
+    if [ -n "$left" ]; then
+      case "$left" in
+        *.*) left_part="${left%%.*}"; left="${left#*.}" ;;
+        *) left_part="$left"; left="" ;;
+      esac
+    else
+      left_part=0
+    fi
+    if [ -n "$right" ]; then
+      case "$right" in
+        *.*) right_part="${right%%.*}"; right="${right#*.}" ;;
+        *) right_part="$right"; right="" ;;
+      esac
+    else
+      right_part=0
+    fi
+    left_number=$((10#$left_part))
+    right_number=$((10#$right_part))
+    if [ "$left_number" -gt "$right_number" ]; then
+      printf '1\n'
+      return 0
+    fi
+    if [ "$left_number" -lt "$right_number" ]; then
+      printf '%s\n' '-1'
+      return 0
+    fi
+  done
+  printf '0\n'
 }
 
 _gou_macos_path_size() {
@@ -225,6 +293,7 @@ group_os_update_run_action() {
 
 group_os_update_menu() {
   local count=0 report_count=0 choice ids_file index id size name note answer free before after
+  local assets_size updates_size assets_display updates_root updates_display
   local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
   printf '[1/1] Bản cập nhật hệ điều hành\n'
   local actions="$CLEANUP_DIR/group_os_update.actions"
@@ -312,12 +381,10 @@ group_os_update_menu() {
   if ! IFS= read -r answer; then answer=""; fi
   if [ "$answer" != "XOA" ]; then
     printf 'Đã hủy xóa.\n'
-    printf 'Đã giải phóng: %s\n' "$(format_bytes 0)"
     return 0
   fi
   if group_os_update_busy; then
     printf 'Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.\n'
-    printf 'Đã giải phóng: %s\n' "$(format_bytes 0)"
     return 0
   fi
   before=$(_gou_free_bytes)
