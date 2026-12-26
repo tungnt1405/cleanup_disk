@@ -397,6 +397,90 @@ test_menu_three_sandbox_excludes_special_paths() {
   return 0
 }
 
+test_spinner_does_not_repeat_label_on_narrow_tty() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf 'SKIP: python3 not available for narrow-TTY spinner test\n'
+    return 0
+  fi
+  local script="$SANDBOX/spinner-test.sh"
+  {
+    printf '_SPIN_PID=""\n'
+    awk '
+      /^_spin_stop\(\) \{/ || /^_group_name\(\) \{/ || /^_scan_group_ui\(\) \{/ { in_fn=1 }
+      in_fn { print }
+      in_fn && /^\}$/ { in_fn=0; print "" }
+    ' "$ROOT/cleanup.sh"
+    printf '_scan_group() { sleep 1; }\n'
+    printf '_scan_group_ui 3 2 5\n'
+  } > "$script" || return 1
+
+  python3 - "$script" <<'PY'
+import errno
+import fcntl
+import os
+import pty
+import select
+import struct
+import sys
+import termios
+
+script = sys.argv[1]
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 60, 0, 0))
+
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    os.dup2(slave, 0)
+    os.dup2(slave, 1)
+    os.dup2(slave, 2)
+    os.close(master)
+    os.close(slave)
+    os.execvp("bash", ["bash", script])
+
+os.close(slave)
+chunks = []
+while True:
+    r, _, _ = select.select([master], [], [], 5.0)
+    if not r:
+        break
+    try:
+        data = os.read(master, 4096)
+    except OSError as exc:
+        if exc.errno == errno.EIO:
+            break
+        raise
+    if not data:
+        break
+    chunks.append(data)
+
+os.close(master)
+_, status = os.waitpid(pid, 0)
+if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+    sys.stderr.write(f"spinner child exited with status {status}\n")
+    sys.exit(1)
+
+output = b"".join(chunks).decode("utf-8", errors="replace")
+scan_count = output.count("Đang quét 2/5")
+done_count = output.count("[✓] Đã quét 2/5")
+frame_count = sum(output.count(f"\r  [{ch}") for ch in ("|", "/", "-", "\\"))
+distinct_glyphs = sum(1 for ch in ("|", "/", "-", "\\") if f"\r  [{ch}" in output)
+
+if scan_count != 1:
+    sys.stderr.write(f"expected 'Đang quét 2/5' once, got {scan_count}\n")
+    sys.exit(1)
+if frame_count < 3 or distinct_glyphs < 2:
+    sys.stderr.write(
+        f"expected several glyph frames, got {frame_count} frames across {distinct_glyphs} glyphs\n"
+    )
+    sys.exit(1)
+if done_count != 1:
+    sys.stderr.write(f"expected '[✓] Đã quét 2/5' once, got {done_count}\n")
+    sys.exit(1)
+PY
+}
+
 common_init || exit 1
 
 sparse="$SANDBOX/sparse-file"
@@ -413,6 +497,7 @@ run_case 'menu 1 never lists group 8 data' test_menu_one_excludes_large_data
 run_case 'menu 0 and 5 headings use positional numbering' test_group_headings_numbered_by_position
 run_case 'menu 9 reports usage without deleting data' test_analysis_does_not_delete
 run_case 'menu 3 sandbox deletes only safe temp and excludes special paths' test_menu_three_sandbox_excludes_special_paths
+run_case 'spinner prints label once on a 60-column tty' test_spinner_does_not_repeat_label_on_narrow_tty
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'FAIL: %s test case(s)\n' "$FAILURES"
