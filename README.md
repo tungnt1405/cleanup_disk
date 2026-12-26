@@ -1,6 +1,6 @@
 # Dọn dẹp ổ đĩa đa nền tảng (Disk Cleanup)
 
-Công cụ CLI an toàn để giải phóng dung lượng trên Windows (`cleanup.bat`) và Linux/macOS (`cleanup.sh`), giao diện tiếng Việt UTF-8. Công cụ chỉ quét allowlist cố định, hiển thị dung lượng trước khi xóa và chỉ xóa sau khi người dùng xác nhận `y`.
+Công cụ CLI an toàn để giải phóng dung lượng trên Windows (`cleanup.bat`) và Linux/macOS (`cleanup.sh`), giao diện tiếng Việt UTF-8. Công cụ chỉ quét allowlist cố định, hiển thị dung lượng trước khi xóa và chỉ xóa sau khi người dùng xác nhận.
 
 ## Yêu cầu hệ thống
 
@@ -30,7 +30,7 @@ chmod +x cleanup.sh
 
 ### Chạy quyền root / Administrator (tự nguyện)
 
-Công cụ **không tự nâng quyền**. Chỉ khi người dùng chủ động chạy bằng quyền cao thì mới mở rộng phạm vi quét:
+Công cụ **không tự nâng quyền**. Chỉ khi người dùng chủ động chạy bằng quyền cao thì mới mở rộng phạm vi quét (một số mục như cache trình duyệt và dữ liệu lớn vẫn chỉ quét user hiện tại):
 
 - Linux/macOS: `sudo ./cleanup.sh` (chỉ dùng khi bạn hiểu rõ các mục hệ thống sẽ được quét).
 - Windows: mở Command Prompt với "Run as administrator" rồi chạy `cleanup.bat`.
@@ -41,82 +41,109 @@ Khi chạy quyền cao, chương trình hiển thị cảnh báo:
 [!] ĐANG CHẠY QUYỀN ROOT/ADMIN - quét sâu hệ thống và tất cả user local.
 ```
 
-Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa vẫn yêu cầu nhập `y`/`Y` (mặc định `N`).
+Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa vẫn yêu cầu xác nhận rõ ràng (mặc định không xóa).
 
 ## Menu
 
 | Phím | Chức năng |
 |---|---|
-| `0` | Kiểm tra (chỉ quét, **không xóa**): quét mục 2–6 (đánh số `1/5` đến `5/5`), hiển thị từng mục, tổng từng phần, tổng dung lượng có thể giải phóng, dung lượng còn trống hiện tại và dự kiến sau khi dọn. |
-| `1` | Quét tất cả mục 2–6 (đánh số `1/5` đến `5/5`), hiển thị danh sách và tổng, hỏi xác nhận `y/N`; chỉ `y`/`Y` mới xóa toàn bộ mục đã quét. |
-| `2` | Chỉ quét/xóa log hệ thống, file tạm, file mở gần nhất và cache an toàn (`1/1`). |
-| `3` | Chỉ quét/xóa cache/log/tmp của ứng dụng AI (Claude, Antigravity, Antigravity IDE, Copilot, OpenCode, Hermes, Codex) và session AI cũ hơn 30 ngày (`1/1`). |
-| `4` | Chỉ quét/xóa file 0 KB và thư mục rỗng cũ hơn 24 giờ trong các root an toàn (`1/1`). |
-| `5` | Chỉ quét/xóa package cache (npm, pnpm, Yarn, Bun, pip, uv, Poetry, Go, Rust/Cargo, Homebrew, Gradle, Composer, CocoaPods, NuGet, TypeScript, node-gyp, nvm, Deno, apt/dnf/yum khi phù hợp) (`1/1`). |
-| `6` | Chỉ quét/xóa thùng rác (user hiện tại; root/Administrator: tất cả user local) (`1/1`). |
-| `7` | Thoát ứng dụng ngay lập tức. |
-| `8` | Tìm dữ liệu lớn và chọn từng mục để xóa (`1/1`; không nằm trong mục `0` và `1`). |
-| `9` | Phân tích dung lượng thư mục (chỉ xem, không xóa). |
-| `q` / `Q` | Thoát nhanh từ menu chính. |
+| `1` | Xem trước những gì có thể dọn (chỉ xem, không xóa) |
+| `2` | Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa) |
+| `3` | Dọn tất cả các phần an toàn (gồm mục 4 đến 8) |
+| `4` | Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất |
+| `5` | Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày) |
+| `6` | Chỉ dọn dẹp thư mục và file thừa (0 KB) |
+| `7` | Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...) |
+| `8` | Chỉ dọn dẹp thùng rác |
+| `9` | Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng |
+| `10` | Tìm dữ liệu lớn và chọn từng mục để xóa |
+| `11` | Dọn bản cập nhật hệ điều hành - có cảnh báo riêng |
+| `12` | Thoát ứng dụng (Q - quit) |
 
-Cuối mỗi thao tác chương trình in `Nhấn Enter để quay lại menu chính...` và chờ Enter. Prompt chính là `Chọn [0-9]: `. Mục `0` và `1` chỉ bao gồm mục 2–6. Tiêu đề khi chạy được đánh số theo vị trí trong lần chạy hiện tại, bắt đầu từ 1 dạng `i/n`: mục `0` và `1` đánh số `1/5` đến `5/5` (theo thứ tự mục 2, 3, 4, 5, 6); khi chạy riêng mục 2–6 hoặc 8 sẽ đánh số `1/1`. Mục `7` thoát ngay lập tức. Lựa chọn menu không hợp lệ sẽ hiển thị `Lựa chọn không hợp lệ.` và mở lại menu.
+- Prompt chính là `Chọn [1-12]: `. Phím `0`, chuỗi rỗng hoặc lựa chọn không hợp lệ sẽ in `Lựa chọn không hợp lệ.` và hiển thị lại menu. `q`/`Q` hoặc `12` thoát ngay lập tức.
+- **Lưu ý đổi phím từ phiên bản cũ:** `0→1`, `9→2`, `1→3`, `2→4`, `3→5`, `4→6`, `5→7`, `6→8`, `8→10`, `7→12`. Đặc biệt, phím `1` trước đây thực hiện xóa nay chỉ **xem trước**; muốn dọn toàn bộ phần an toàn dùng phím `3`.
+- Mục `1` và `3` chỉ quét các mục `4`–`8` (đánh số tiêu đề `1/5` đến `5/5`). Sau phần tổng kết, chương trình luôn ghi rõ: `Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).`
 
 ## Phạm vi an toàn
 
 - **Quét nông theo allowlist cố định:** mỗi root chỉ duyệt tối đa 1 cấp con trực tiếp (trừ các mẫu profile trình duyệt/IDE/session AI cố định đã khai báo). Không quét toàn bộ ổ đĩa hay home, không đệ quy tìm file.
-- **Bỏ qua dự án:** thư mục có dấu hiệu dự án (`.git`, `.svn`, `.hg`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `composer.json`) bị bỏ qua hoàn toàn, kể cả log/file 0 KB/file AI bên trong.
-- **Bỏ qua symlink/junction/reparse point và mount point:** kiểm tra lại allowlist và symlink/reparse ngay trước khi xóa.
-- **Không xóa:** config, auth, credentials, database/index (`*.db`, `*.sqlite`, `*.sqlite3`), bookmark/password/history trình duyệt, tài liệu người dùng, `Downloads`, file dự án, log đang hoạt động, package đã cài, `~/.m2/repository`, `~/.nuget/packages`, `~/.gem`, `~/.cargo/bin`, `node_modules`, `C:\ProgramData\Package Cache`, `/var/cache/pacman/pkg`.
+- **Bỏ qua dự án:** thư mục có dấu hiệu dự án (`.git`, `.svn`, `.hg`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `composer.json`) bị bỏ qua khỏi dọn dẹp thông thường (kể cả trong thùng rác).
+- **Bỏ qua symlink/junction/reparse point và mount point:** kiểm tra lại allowlist, symlink/reparse và cùng filesystem ngay trước khi xóa.
+- **Không xóa:** config, auth, credentials, database/index (`*.db`, `*.sqlite`, `*.sqlite3`), bookmark/password/cookie/history trình duyệt, tài liệu người dùng, `Downloads`, file dự án, log đang hoạt động, package đã cài, `~/.m2/repository`, `~/.nuget/packages`, `~/.gem`, `~/.cargo/bin`, `node_modules`, `C:\ProgramData\Package Cache`, `/var/cache/pacman/pkg`.
 - **Ngưỡng tuổi:**
   - File tạm/log xoay vòng/log hệ thống: cũ hơn **7 ngày**.
   - File 0 KB / thư mục rỗng: cũ hơn **24 giờ**.
   - Session AI cũ: cũ hơn **30 ngày** (chỉ file thường đúng mẫu allowlist, không phải database/index).
   - Recent list, cache thumbnail/browser/IDE (trừ log IDE) và cache ứng dụng AI không áp ngưỡng tuổi; log IDE dùng ngưỡng 7 ngày.
-- **Chống trùng lặp:** mỗi đường dẫn chỉ ghi một lần vào manifest tạm (Unix dùng bản ghi NUL phân tách tab; Windows dùng TSV UTF-8), chỉ tính tổng và xóa một lần ngay cả khi xuất hiện ở nhiều nhóm.
+- **Chống trùng lặp:** mỗi đường dẫn chỉ ghi một lần vào manifest tạm (Unix dùng bản ghi NUL phân tách tab; Windows dùng TSV UTF-8), chỉ tính tổng và xóa một lần.
 - **Chống ký tự điều khiển:** đường dẫn chứa ký tự điều khiển bị từ chối; khi hiển thị được lọc để tránh lỗi terminal injection.
-- **Xác nhận:** mặc định `N`; chỉ `y`/`Y` mới xóa; danh sách và tổng dung lượng luôn hiển thị trước khi hỏi.
+- **Xác nhận:** mục `3`–`8` mặc định `N` (chỉ `y`/`Y` mới xóa). Các mục có cảnh báo riêng (`9`, `10`, `11`, và thư mục dự án trong thùng rác ở mục `8`) bắt buộc gõ chính xác `XOA`.
 - **Lỗi quyền/đang mở/thiếu thư mục:** in cảnh báo/bỏ qua mục đó và tiếp tục các mục khác, không làm sập chương trình.
 
 ## Các mục dọn dẹp và đường dẫn chính
 
-### Mục 2 — Log hệ thống, file tạm, file mở gần nhất và cache an toàn
+### Mục 2 — Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)
 
-- **Linux:** `${TMPDIR:-/tmp}`, `/var/tmp` (chỉ mục thuộc user hiện tại; cũ hơn 7 ngày), `~/.xsession-errors*`, `~/.local/share/xorg/*.log`, `~/.local/share/recently-used.xbel`, `~/.recently-used.xbel`, `~/.cache/thumbnails`, cache Chrome/Chromium/Brave/Microsoft Edge (`.cache/microsoft-edge`) với `Cache`, `Code Cache`, `GPUCache`, Firefox `cache2`, cache/log của Code/Cursor (`Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`, `DawnWebGPUCache`, `DawnGraphiteCache`, `logs`) và JetBrains (`caches`, `log`), file `~/.cache/*-updater/update.zip` cũ hơn 7 ngày (không bao giờ xóa `pending`).
-- **macOS:** `~/Library/Logs`, `~/Library/Application Support/com.apple.sharedfilelist`, `~/Library/Preferences/com.apple.recentitems.plist`, `~/Library/Caches/com.apple.QuickLook.thumbnailcache`, `~/Library/Caches/...` cache Chrome/Chromium/Brave/Microsoft Edge (`Library/Caches/Microsoft Edge`) với `Cache`, `Code Cache`, `GPUCache`, Firefox `cache2`, cache/log Code/Cursor (`Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`, `DawnWebGPUCache`, `DawnGraphiteCache`, `logs`) và JetBrains, file `~/Library/Caches/*-updater/update.zip` cũ hơn 7 ngày (không bao giờ xóa `pending`). Không đưa Antigravity vào mục 2 để tránh trùng với mục 3 trên filesystem không phân biệt hoa/thường.
-- **Windows:** `%TEMP%`, `%TMP%`, `%LOCALAPPDATA%\CrashDumps`, file `*.log`/`*.log.*`/`*.dmp` trong temp, `%APPDATA%\Microsoft\Windows\Recent` (shortcut `.lnk`/`*.automaticDestinations-ms`), `%LOCALAPPDATA%\Microsoft\Windows\Explorer\thumbcache_*.db`, cache Chrome/Edge/Brave/Chromium/Firefox, cache/log Code/Cursor (`Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`, `DawnWebGPUCache`, `DawnGraphiteCache`, `logs`) và JetBrains, file `%LOCALAPPDATA%\*-updater\installer.exe` và `update.zip` cũ hơn 7 ngày (không bao giờ xóa `pending`).
+Với mỗi thư mục gốc tồn tại, in tiêu đề và 10 thư mục con trực tiếp lớn nhất (lớn nhất trước, định dạng `  <size>  <path>`, đã lọc ký tự điều khiển). Không bao giờ theo symlink/reparse point hoặc vượt sang filesystem khác.
+
+- **macOS:** `~`, `~/Library`, `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`.
+- **Linux:** `~`, `~/.cache`, `~/.local/share`, `~/.config`, `~/.var/app`.
+- **Windows:** `%USERPROFILE%`, `%LOCALAPPDATA%`, `%APPDATA%`, `%ProgramData%`.
+
+Nếu có thư mục không đọc được do thiếu quyền, hiển thị cảnh báo `Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.` (macOS bổ sung: `Hãy cấp Full Disk Access cho Terminal để xem đầy đủ.`).
+
+### Mục 4 — Log hệ thống, file tạm, file mở gần nhất
+
+Không bao gồm cache trình duyệt (đã chuyển sang mục `9`). Code, Cursor và JetBrains vẫn nằm ở đây.
+
+- **Linux:** `${TMPDIR:-/tmp}`, `/var/tmp` (chỉ mục thuộc user hiện tại; cũ hơn 7 ngày), `~/.xsession-errors*`, `~/.local/share/xorg/*.log`, `~/.local/share/recently-used.xbel`, `~/.recently-used.xbel`, `~/.cache/thumbnails`, cache/log của Code/Cursor (`Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`, `GPUCache`, `DawnWebGPUCache`, `DawnGraphiteCache`, `logs`) và JetBrains (`caches`, `log`), file `~/.cache/*-updater/update.zip` cũ hơn 7 ngày (không bao giờ xóa `pending`).
+- **macOS:** `~/Library/Logs`, `~/Library/Application Support/com.apple.sharedfilelist`, `~/Library/Preferences/com.apple.recentitems.plist`, `~/Library/Caches/com.apple.QuickLook.thumbnailcache`, cache/log Code/Cursor và JetBrains, file `~/Library/Caches/*-updater/update.zip` cũ hơn 7 ngày (không bao giờ xóa `pending`). Không đưa Antigravity vào mục `4` để tránh trùng với mục `5` trên filesystem không phân biệt hoa/thường.
+- **Windows:** `%TEMP%`, `%TMP%`, `%LOCALAPPDATA%\CrashDumps`, file `*.log`/`*.log.*`/`*.dmp` trong temp, `%APPDATA%\Microsoft\Windows\Recent` (shortcut `.lnk`/`*.automaticDestinations-ms`), `%LOCALAPPDATA%\Microsoft\Windows\Explorer\thumbcache_*.db`, cache/log Code/Cursor và JetBrains, file `%LOCALAPPDATA%\*-updater\installer.exe` và `update.zip` cũ hơn 7 ngày (không bao giờ xóa `pending`).
 - **Root/Administrator mở rộng:**
   - Linux: log xoay vòng/nén cũ hơn 7 ngày cấp trực tiếp trong `/var/log` (`*.gz`, `*.xz`, `*.bz2`, `*.old`, `*.1`..`*.9`, `*.log.[0-9]*`), file cũ hơn 7 ngày trong `/var/tmp`, `/tmp`, `/var/crash` (loại trừ thư mục hệ thống/socket/pipe/device đã khai báo), và root an toàn của mọi user `/home/*`.
   - macOS: log xoay vòng/nén cũ hơn 7 ngày trong `/Library/Logs`, `/private/var/log`; file cũ hơn 7 ngày trong `/private/tmp`, `/private/var/tmp`; root an toàn của mọi user `/Users/*`.
   - Windows: `C:\Windows\Temp`, `C:\Windows\Logs\CBS\CbsPersist_*.log`, `C:\Windows\Minidump\*.dmp`, WER `ReportArchive`/`ReportQueue`, và root an toàn trong profile mọi user `C:\Users\*` (trừ Public/Default/Default User/All Users/Shared).
 
-### Mục 3 — Ứng dụng AI
+### Mục 5 — Ứng dụng AI
 
 - Root ứng dụng: `~/.claude`, `~/.antigravity`, `~/.antigravity-ide`, `~/.antigravity ide`, `~/.copilot`, `~/.opencode`, `~/.hermes`, `~/.codex` và các biến thể cache/data tương ứng theo nền tảng (`~/.cache`, `~/.local/share`; `~/Library/Caches`, `~/Library/Application Support`; `%LOCALAPPDATA%`, `%APPDATA%`). Không thêm `gemini` (không bao giờ xóa `~/.gemini/tmp`).
 - Chỉ dọn thư mục con tên `cache`, `caches`, `log`, `logs`, `tmp`, `temp`, `debug`, `code cache`, `gpucache`, `cacheddata`, `cachedextensionvsixs`, `dawnwebgpucache`, `dawngraphitecache` và file `*.log`, `*.log.*` cấp trực tiếp trong root ứng dụng. Riêng `codex` không bao giờ chọn `tmp`/`temp`.
 - Session AI cũ hơn 30 ngày: Claude `projects/*/*.jsonl`, `todos/*.json`; các ứng dụng khác trong `sessions`, `session-state`, `history`, `chats`, `conversations` (tối đa 1 cấp con, chỉ file thường không phải database/index).
 
-### Mục 4 — File và thư mục thừa (0 KB)
+### Mục 6 — File và thư mục thừa (0 KB)
 
-- Phạm vi: các root an toàn của mục 2 (temp/cache/log/thumbnail/IDE), cache/log/tmp ứng dụng AI, cache package mục 5.
+- Phạm vi: các root an toàn của mục `4` (không gồm thư mục trình duyệt), cache/log/tmp ứng dụng AI (mục `5`), cache package (mục `7`).
 - Chọn file thường 0 byte (không dùng kích thước khối đã cấp phát cho phép kiểm tra 0 byte) và thư mục rỗng có thời gian sửa đổi cũ hơn 24 giờ; xóa file trước, thư mục sau (thư mục chỉ xóa khi thực sự rỗng).
 
-### Mục 5 — Package cache
+### Mục 7 — Package cache
 
 - Các root như `~/.npm/_cacache`, `~/.cache/yarn`, `~/.cache/pip`, `~/.cache/uv`, `~/.cache/pypoetry`, Go build/mod cache, Cargo `registry/cache`, `registry/src`, `git/db`, `git/checkouts`, Gradle `caches`/`daemon`, Composer, CocoaPods, NuGet HTTP cache, pnpm store, `Library/Caches/pnpm`, `.cache/pnpm`, `Library/Caches/typescript`, `.cache/typescript`, `Library/Caches/node-gyp`, `.cache/node-gyp`, `.nvm/.cache`, `Library/Caches/deno`, `.cache/deno`, Bun cache, Homebrew, và apt `.deb` (Linux) / dnf, yum (root).
 - Windows: `%LOCALAPPDATA%\npm-cache\_cacache`, `%APPDATA%\npm-cache`, pnpm, `%LOCALAPPDATA%\pnpm-cache`, `%LOCALAPPDATA%\Microsoft\TypeScript`, `%LOCALAPPDATA%\node-gyp\Cache`, Yarn, Bun, pip, uv, Poetry, Go, Cargo, Gradle, Composer, NuGet; elevated áp dụng cho từng profile.
 - Không xóa `~/.npm/_npx` hay corepack caches.
 - Bỏ qua tên khóa (`lock`, `*.lock`, `*.lck`, `_locks`, `partial` của apt) và thư mục dự án.
 
-### Mục 6 — Thùng rác
+### Mục 8 — Thùng rác
 
-- Linux: `~/.local/share/Trash/files`, `~/.local/share/Trash/info`, `~/.Trash`.
-- macOS: `~/.Trash`.
-- Khi thư mục thùng rác tồn tại nhưng không thể liệt kê (ví dụ thiếu quyền / macOS TCC), Unix in cảnh báo ra stderr: `Cảnh báo: không đọc được thùng rác <path>; trên macOS hãy cấp Full Disk Access cho Terminal.` thay vì im lặng hiển thị `0`.
-- Windows: nội dung `%SystemDrive%\$Recycle.Bin\<SID>` của user hiện tại (trừ `desktop.ini`); elevated mở rộng cho các SID profile local qua `Win32_UserProfile`. Công cụ **không dùng** `Clear-RecycleBin` mà duyệt trực tiếp allowlist `$Recycle.Bin\<SID>` để đồng bộ với manifest và hiển thị/xác nhận trước khi xóa.
+- **Phạm vi root (user hiện tại; elevated mở rộng cho tất cả user local với cùng quy tắc):**
+  - **macOS:** `~/.Trash` và `<volume>/.Trashes/<uid>` cho mỗi ổ đĩa local được mount trực tiếp dưới `/Volumes` (bỏ qua symlink và filesystem mạng).
+  - **Linux:** `~/.local/share/Trash/files`, `~/.local/share/Trash/info`, `~/.Trash`, cùng `<mount>/.Trash/<uid>` và `<mount>/.Trash-<uid>` (kèm `files` và `info`) cho các mount local, ghi được, không phải pseudo/network filesystem (có giải mã `\040` trong `/proc/self/mounts`).
+  - **Windows:** `<drive>:\$Recycle.Bin\<SID>` trên mọi ổ đĩa Fixed hoặc Removable đang sẵn sàng (không quét ổ Network/CD). Không dùng `Clear-RecycleBin`.
+- **Kiểm tra cùng filesystem:** xóa trên ổ ngoài kiểm tra cùng filesystem với chính root thùng rác của ổ đó (không so với `HOME`).
+- **Thư mục dự án trong thùng rác:** không bao giờ bị xóa bởi mục `3` hay xác nhận thông thường của mục `8`, và dung lượng của chúng **không** tính vào tổng có thể giải phóng. Khi có, mục `1`, `3` và `8` in: `  Có <n> thư mục dự án trong thùng rác (<size>), chỉ xóa được ở mục 8 sau khi xác nhận riêng.` Trong mục `8`, sau xác nhận thông thường (dù trả lời gì), chương trình liệt kê các thư mục dự án kèm cảnh báo và yêu cầu gõ chính xác `XOA` (`Gõ XOA để xóa các thư mục dự án này: `).
+- **Bảo toàn metadata đi kèm:** khi bỏ qua thư mục dự án hoặc bất kỳ mục nào, file metadata đi kèm cũng được giữ lại để vẫn có thể khôi phục (Linux: `info/<name>.trashinfo` đi với `files/<name>`; Windows: `$I<rest>` đi với `$R<rest>`). Metadata chỉ bị xóa cùng mục chính, hoặc khi là file mồ côi.
+- **Thùng rác không đọc được:** thay vì hiển thị `0`, mục `1`, `3` và `8` in `Thùng rác: không đọc được`, giữ cảnh báo stderr (trên macOS bổ sung: `Hoặc mở Finder và chọn Dọn sạch Thùng rác.`). Thùng rác đọc được nhưng trống vẫn hiển thị `0`.
 
-### Mục 8 — Dữ liệu lớn (chọn từng mục để xóa)
+### Mục 9 — Cache trình duyệt (có cảnh báo riêng)
 
-Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator). Chỉ liệt kê mục có dung lượng đã cấp phát >= 100 MB (có thể chỉnh bằng `CLEANUP_LARGE_MIN_BYTES`, mặc định `104857600`). Không bao giờ bị xóa bởi menu `1`.
+Tách hoàn toàn khỏi mục `4` và không nằm trong mục `1`/`3` hay mục `6`. Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator).
+
+- **Phạm vi:** họ Chromium (Chrome, Chromium, Brave, Edge) chỉ quét `Cache`, `Code Cache`, `GPUCache` trong từng profile; Firefox chỉ quét `cache2`. Không bao giờ xóa mật khẩu, cookie, lịch sử, dấu trang, `Service Worker`, `IndexedDB`, `Local Storage` hay tiện ích mở rộng.
+- **Cảnh báo & bảo vệ tiến trình:** hiển thị cảnh báo rõ trước khi hỏi xác nhận `XOA`. Trình duyệt đang chạy sẽ bị gắn nhãn `[ĐANG CHẠY - sẽ bỏ qua]` và được kiểm tra lại ngay trước khi xóa từng đường dẫn (cơ chế fail-closed: nếu không xác định được trạng thái tiến trình thì coi như đang chạy).
+- **Chọn mục:** nhập số mục cách nhau bằng dấu cách (Enter để hủy); chỉ gõ chính xác `XOA` mới xóa.
+
+### Mục 10 — Dữ liệu lớn (chọn từng mục để xóa)
+
+Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator). Chỉ liệt kê mục có dung lượng đã cấp phát >= 100 MB (có thể chỉnh bằng `CLEANUP_LARGE_MIN_BYTES`, mặc định `104857600`). Không bao giờ bị xóa bởi mục `3`.
 
 | Mục | macOS (dưới `~`) | Linux (dưới `~`) | Windows | Kiểm tra app đang chạy | Ghi chú |
 |---|---|---|---|---|---|
@@ -128,22 +155,42 @@ Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator).
 | Model AI (thư mục) | `.cache/huggingface/hub`, `.ollama/models` | tương tự | `%USERPROFILE%\` tương tự | `ollama` (cho `.ollama`) | Model AI đã tải, phải tải lại; model tự tạo sẽ mất |
 | Xcode (thư mục) | `Library/Developer/Xcode/DerivedData`, `Library/Developer/Xcode/iOS DeviceSupport`, `Library/Developer/CoreSimulator/Caches` | — | — | Xcode | Dữ liệu build của Xcode, tự tạo lại khi build |
 
-**Quy tắc an toàn mục 8:**
+**Quy tắc an toàn mục 10:**
 - Sắp xếp lớn nhất trước, đánh số từ `1`, hiển thị `[ĐANG CHẠY - sẽ bỏ qua]` nếu ứng dụng sở hữu đang chạy.
-- Người dùng nhập số mục cách nhau bằng dấu cách (Enter để hủy). Bất kỳ token nào không phải số nguyên trong `1..n` sẽ từ chối toàn bộ lựa chọn và không xóa gì; số trùng chỉ tính một lần.
-- Xác nhận phải gõ chính xác `XOA` (nhập `y`, chuỗi khác hoặc EOF đều hủy). Cảnh báo rõ dữ liệu bị xóa vĩnh viễn, không vào thùng rác.
+- Nhập số mục cách nhau bằng dấu cách (Enter để hủy). Bất kỳ token nào không phải số nguyên trong `1..n` sẽ từ chối toàn bộ lựa chọn và không xóa gì; số trùng chỉ tính một lần.
+- Xác nhận phải gõ chính xác `XOA` (nhập `y`, chuỗi khác hoặc EOF đều hủy).
 - Kiểm tra lại allowlist và trạng thái app đang chạy ngay trước khi xóa từng mục.
 - Với ảnh đĩa sparse, dung lượng hiển thị là dung lượng block thực tế đã cấp phát (trên Windows nếu dùng fallback `Length` sẽ ghi chú `(kích thước tối đa)`).
 
-### Menu 9 — Phân tích dung lượng thư mục (chỉ xem, không xóa)
+### Mục 11 — Bản cập nhật hệ điều hành (có cảnh báo riêng)
 
-Với mỗi thư mục gốc tồn tại, in tiêu đề và 10 thư mục con trực tiếp lớn nhất (lớn nhất trước, định dạng `  <size>  <path>`, đã lọc ký tự điều khiển). Không bao giờ theo symlink/reparse point hoặc vượt sang filesystem khác.
+Hiển thị dung lượng và ghi chú cho từng mục cập nhật. Không nằm trong mục `1`/`3`.
 
-- **macOS:** `~`, `~/Library`, `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`.
-- **Linux:** `~`, `~/.cache`, `~/.local/share`, `~/.config`, `~/.var/app`.
-- **Windows:** `%USERPROFILE%`, `%LOCALAPPDATA%`, `%APPDATA%`, `%ProgramData%`.
+- **Yêu cầu quyền:** nếu không chạy quyền root/Administrator, công cụ vẫn liệt kê danh sách nhưng in `Cần chạy bằng quyền root/Administrator để dọn các mục này.` và không cho chọn xóa.
+- **Kiểm tra hệ điều hành đang bận cập nhật:** nếu phát hiện đang tải/cài đặt bản cập nhật hoặc chờ khởi động lại (hoặc kiểm tra bị lỗi — fail-closed), công cụ in `Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.` và không cho chọn xóa. Kiểm tra được chạy lại ngay trước từng thao tác.
+  - **macOS:** có mục `*MacSoftwareUpdate*` trong `/System/Library/AssetsV2/downloadDir`, tồn tại `/macOS Install Data`, hoặc có tiến trình `InstallAssistant`.
+  - **Linux:** tồn tại `/var/run/reboot-required`, hoặc có tiến trình `apt`, `apt-get`, `dpkg`, `dnf`, `yum`, `zypper`, `pacman`, `snap` đang chạy (không tính daemon nhàn rỗi `unattended-upgrade-shutdown` hay `snapd`).
+  - **Windows:** tồn tại registry `RebootPending` (`Component Based Servicing`) hoặc `RebootRequired` (`WindowsUpdate\Auto Update`), hoặc tiến trình `TiWorker`, `SetupHost`, `Dism`.
+- **Dung lượng giải phóng:** đo bằng khoảng trống ổ đĩa trước và sau khi chạy các lệnh hệ thống (không ước đoán). Dung lượng không rõ in `chưa rõ`; không đọc được in `không đọc được`.
 
-Nếu có thư mục không đọc được do thiếu quyền, hiển thị cảnh báo `Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.` (macOS bổ sung: `Hãy cấp Full Disk Access cho Terminal để xem đầy đủ.`).
+| Nền tảng | Mục có thể dọn | Cách thực hiện | Lưu ý |
+|---|---|---|---|
+| Linux (apt) | Gói mồ côi gồm kernel cũ | Xem trước từ `LC_ALL=C apt-get -s autoremove --purge`; chạy `apt-get -y autoremove --purge` | Kernel đang chạy được giữ lại |
+| Linux (systemd) | Journal lưu trữ | Đo từ `journalctl --disk-usage`; chạy `journalctl --vacuum-time=30d` | Xóa log hệ thống cũ hơn 30 ngày |
+| Linux (snap) | Revision đã tắt (`disabled`) | Từ `LC_ALL=C snap list --all`; chạy `snap remove <name> --revision=<rev>` (kiểm tra chặt chuỗi tên và revision) | Không quay lại bản trước được |
+| macOS | `/Applications/Install macOS*.app` (thư mục thật, con trực tiếp) | Xóa qua cơ chế an toàn với allowlist riêng | Bộ cài macOS, cần thì phải tải lại |
+| Windows | Nội dung `%SystemRoot%\SoftwareDistribution\Download` | Dừng `bits`/`wuauserv` nếu đang chạy, xóa con, luôn khởi động lại đúng dịch vụ đã dừng (kể cả khi lỗi) | Windows tự tải lại khi cần |
+| Windows | Delivery Optimization cache | `Delete-DeliveryOptimizationCache -Force` nếu cmdlet tồn tại | Tự tạo lại khi cần |
+| Windows | WinSxS | `Dism.exe /Online /Cleanup-Image /StartComponentCleanup` (không bao giờ dùng `/ResetBase`; dung lượng `chưa rõ`) | Có thể mất vài phút |
+| Windows | `%SystemDrive%\Windows.old` | Dùng `cleanmgr.exe /sagerun:N` với `StateFlagsNNNN` riêng trên `VolumeCaches\Previous Installations`, luôn xóa giá trị sau khi xong (không bao giờ dùng `takeown`/`rd`) | KHÔNG quay lại được bản Windows trước |
+
+### Các mục chỉ xem, không xóa (report-only)
+
+Trong mục `11`, các mục dưới đây **chỉ hiển thị thông tin/dung lượng, không bao giờ bị xóa** vì do hệ điều hành hoặc trình quản lý gói tự quản lý và việc xóa trực tiếp dễ gây hỏng trạng thái cập nhật:
+
+- **macOS:** `/System/Library/AssetsV2` (chỉ đo `downloadDir` và `*SoftwareUpdate*`) và `/Library/Updates` — lý do: macOS tự quản lý; nên dùng *Cài đặt hệ thống > Cập nhật phần mềm*.
+- **Linux:** gợi ý lệnh tham khảo khi có công cụ tương ứng: `dnf remove --oldinstallonly` (dnf), `paccache -r` (pacman), `flatpak uninstall --unused` (flatpak).
+- **Windows:** `$WINDOWS.~BT` và `$Windows.~WS` — lý do: Windows tự quản lý; nên dùng *Cài đặt > Hệ thống > Bộ nhớ*.
 
 ## Ghi chú kỹ thuật
 
@@ -155,11 +202,13 @@ Nếu có thư mục không đọc được do thiếu quyền, hiển thị c�
 Các lệnh kiểm tra:
 
 ```bash
+/bin/bash -n cleanup.sh sh/lib/*.sh
 /bin/bash tests/unix/test_core.sh
 /bin/bash tests/unix/test_allowlist.sh
+/bin/bash tests/unix/test_trash.sh
+/bin/bash tests/unix/test_browser_osupdate.sh
 python3 tests/windows/check_static.py
 ```
 
-- **Unix:** kiểm tra trong thư mục cách ly (`HOME`, `TMPDIR` trỏ vào sandbox `mktemp -d`), kiểm tra cú pháp `/bin/bash -n cleanup.sh sh/lib/*.sh`.
-- **Windows:** chỉ được kiểm tra tĩnh bằng `tests/windows/check_static.py` (chưa chạy trên Windows thật). Khuyến nghị chạy thử mục `0` (chỉ quét, không xóa) và mục `9` (chỉ xem) trên Windows thật trước khi dọn dẹp.
-- Không chạy thử xóa trên dữ liệu thật; không tự động commit thay đổi (`autoCommit=false`).
+- **Unix:** kiểm tra trong thư mục cách ly (`HOME`, `TMPDIR` trỏ vào sandbox `mktemp -d`), với lệnh hệ thống được giả lập (stub). Không chạy thử trên dữ liệu thật.
+- **Windows:** chỉ được kiểm tra tĩnh bằng `tests/windows/check_static.py` (**chưa chạy trên Windows thật**). Khuyến nghị chạy thử mục `1` (chỉ xem trước, không xóa) và mục `2` (chỉ xem dung lượng) trên Windows thật trước khi dọn dẹp.

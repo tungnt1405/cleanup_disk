@@ -286,13 +286,6 @@ _gs_scan_user_home() {
     _gs_add_item "$home/.local/share/recently-used.xbel" file 0
     _gs_add_item "$home/.recently-used.xbel" file 0
     _gs_scan_dir_children "$home/.cache/thumbnails" 0 ""
-    for leaf in "Cache" "Code Cache" "GPUCache"; do
-      _gs_scan_profile_leaf "$home/.cache/google-chrome" "$leaf"
-      _gs_scan_profile_leaf "$home/.cache/chromium" "$leaf"
-      _gs_scan_profile_leaf "$home/.cache/BraveSoftware/Brave-Browser" "$leaf"
-      _gs_scan_profile_leaf "$home/.cache/microsoft-edge" "$leaf"
-    done
-    _gs_scan_profile_leaf "$home/.cache/mozilla/firefox" "cache2"
     _gs_scan_updater_zip "$home/.cache"
     for app in Code Cursor; do
       if [ -d "$home/.config/$app" ] && [ ! -L "$home/.config/$app" ] && ! is_project_dir "$home/.config/$app"; then
@@ -310,13 +303,6 @@ _gs_scan_user_home() {
     _gs_scan_dir_children "$home/Library/Application Support/com.apple.sharedfilelist" 0 ""
     _gs_add_item "$home/Library/Preferences/com.apple.recentitems.plist" file 0
     _gs_scan_dir_children "$home/Library/Caches/com.apple.QuickLook.thumbnailcache" 0 ""
-    for leaf in "Cache" "Code Cache" "GPUCache"; do
-      _gs_scan_profile_leaf "$home/Library/Caches/Google/Chrome" "$leaf"
-      _gs_scan_profile_leaf "$home/Library/Caches/Chromium" "$leaf"
-      _gs_scan_profile_leaf "$home/Library/Caches/BraveSoftware/Brave-Browser" "$leaf"
-      _gs_scan_profile_leaf "$home/Library/Caches/Microsoft Edge" "$leaf"
-    done
-    _gs_scan_profile_leaf "$home/Library/Caches/Firefox/Profiles" "cache2"
     _gs_scan_updater_zip "$home/Library/Caches"
     for app in Code Cursor; do
       if [ -d "$home/Library/Application Support/$app" ] && [ ! -L "$home/Library/Application Support/$app" ] && ! is_project_dir "$home/Library/Application Support/$app"; then
@@ -567,13 +553,6 @@ _gs_allowed_in_home() {
         return 0
       fi
     fi
-    for leaf in "Cache" "Code Cache" "GPUCache"; do
-      _gs_match_profile_leaf "$p" "$home/.cache/google-chrome" "$leaf" && return 0
-      _gs_match_profile_leaf "$p" "$home/.cache/chromium" "$leaf" && return 0
-      _gs_match_profile_leaf "$p" "$home/.cache/BraveSoftware/Brave-Browser" "$leaf" && return 0
-      _gs_match_profile_leaf "$p" "$home/.cache/microsoft-edge" "$leaf" && return 0
-    done
-    _gs_match_profile_leaf "$p" "$home/.cache/mozilla/firefox" "cache2" && return 0
     if [ "$kind" = "file" ] && _gs_match_updater_zip "$p" "$home/.cache" && _gs_age_ok "$p" 7; then
       return 0
     fi
@@ -619,13 +598,6 @@ _gs_allowed_in_home() {
       return 0
     fi
   fi
-  for leaf in "Cache" "Code Cache" "GPUCache"; do
-    _gs_match_profile_leaf "$p" "$home/Library/Caches/Google/Chrome" "$leaf" && return 0
-    _gs_match_profile_leaf "$p" "$home/Library/Caches/Chromium" "$leaf" && return 0
-    _gs_match_profile_leaf "$p" "$home/Library/Caches/BraveSoftware/Brave-Browser" "$leaf" && return 0
-    _gs_match_profile_leaf "$p" "$home/Library/Caches/Microsoft Edge" "$leaf" && return 0
-  done
-  _gs_match_profile_leaf "$p" "$home/Library/Caches/Firefox/Profiles" "cache2" && return 0
   if [ "$kind" = "file" ] && _gs_match_updater_zip "$p" "$home/Library/Caches" && _gs_age_ok "$p" 7; then
     return 0
   fi
@@ -854,13 +826,6 @@ _gs_user_zero_roots() {
   if [ "$os" = "Linux" ]; then
     _gs_print_dir_root "$home/.cache/thumbnails"
     _gs_print_dir_root "$home/.local/share/xorg"
-    for leaf in "Cache" "Code Cache" "GPUCache"; do
-      _gs_print_profile_leaf "$home/.cache/google-chrome" "$leaf"
-      _gs_print_profile_leaf "$home/.cache/chromium" "$leaf"
-      _gs_print_profile_leaf "$home/.cache/BraveSoftware/Brave-Browser" "$leaf"
-      _gs_print_profile_leaf "$home/.cache/microsoft-edge" "$leaf"
-    done
-    _gs_print_profile_leaf "$home/.cache/mozilla/firefox" "cache2"
     for app in Code Cursor; do
       for leaf in "Cache" "CachedData" "CachedExtensionVSIXs" "Code Cache" "GPUCache" "DawnWebGPUCache" "DawnGraphiteCache" "logs"; do
         _gs_print_dir_root "$home/.config/$app/$leaf"
@@ -872,13 +837,6 @@ _gs_user_zero_roots() {
   else
     _gs_print_dir_root "$home/Library/Caches/com.apple.QuickLook.thumbnailcache"
     _gs_print_dir_root "$home/Library/Logs"
-    for leaf in "Cache" "Code Cache" "GPUCache"; do
-      _gs_print_profile_leaf "$home/Library/Caches/Google/Chrome" "$leaf"
-      _gs_print_profile_leaf "$home/Library/Caches/Chromium" "$leaf"
-      _gs_print_profile_leaf "$home/Library/Caches/BraveSoftware/Brave-Browser" "$leaf"
-      _gs_print_profile_leaf "$home/Library/Caches/Microsoft Edge" "$leaf"
-    done
-    _gs_print_profile_leaf "$home/Library/Caches/Firefox/Profiles" "cache2"
     for app in Code Cursor; do
       for leaf in "Cache" "CachedData" "CachedExtensionVSIXs" "Code Cache" "GPUCache" "DawnWebGPUCache" "DawnGraphiteCache" "logs"; do
         _gs_print_dir_root "$home/Library/Application Support/$app/$leaf"

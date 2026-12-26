@@ -21,9 +21,11 @@ if /i "%_CL%"==":manifest_add_env" (shift & goto :manifest_add_env)
 if /i "%_CL%"==":manifest_finalize" (shift & goto :manifest_finalize)
 if /i "%_CL%"==":manifest_print_group" (shift & goto :manifest_print_group)
 if /i "%_CL%"==":manifest_group_total" (shift & goto :manifest_group_total)
+if /i "%_CL%"==":manifest_group_count" (shift & goto :manifest_group_count)
 if /i "%_CL%"==":manifest_total" (shift & goto :manifest_total)
 if /i "%_CL%"==":manifest_count" (shift & goto :manifest_count)
 if /i "%_CL%"==":ask_confirm" (shift & goto :ask_confirm)
+if /i "%_CL%"==":parse_selection" (shift & goto :parse_selection)
 if /i "%_CL%"==":wait_enter" (shift & goto :wait_enter)
 if /i "%_CL%"==":clean_group" (shift & goto :clean_group)
 if /i "%_CL%"==":delete_record" (shift & goto :delete_record)
@@ -234,7 +236,7 @@ if not defined CLEANUP_MANIFEST exit /b 1
 if not defined CLEANUP_TOTALS exit /b 1
 set "_out=%TEMP%\cleanup_ps_out.tmp"
 if defined CLEANUP_DIR set "_out=%CLEANUP_DIR%\ps_out.tmp"
-powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $man=$env:CLEANUP_MANIFEST; $tot=$env:CLEANUP_TOTALS; $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); $groups=@{}; $lines=New-Object System.Collections.ArrayList; if(Test-Path -LiteralPath $man){ $text=[IO.File]::ReadAllText($man,[Text.Encoding]::UTF8); foreach($ln in ($text -split '\r?\n')){ if([string]::IsNullOrEmpty($ln)){continue}; $f=$ln -split '\t',4; if($f.Count -lt 4){continue}; [long]$sz=0; [void][long]::TryParse($f[0],[ref]$sz); $kind=$f[1]; $grp=$f[2]; $path=$f[3]; if(-not $seen.Add($path)){continue}; [void]$lines.Add($sz.ToString([Globalization.CultureInfo]::InvariantCulture)+[char]9+$kind+[char]9+$grp+[char]9+$path); if(-not $groups.ContainsKey($grp)){ $groups[$grp]=@([long]0,0) }; $g=$groups[$grp]; $groups[$grp]=@(([long]$g[0]+$sz),([int]$g[1]+1)) } }; $crlf=[string]([char]13)+[string]([char]10); $content=''; if($lines.Count -gt 0){ $content=($lines -join $crlf)+$crlf }; [IO.File]::WriteAllText($man,$content,$enc); $out=New-Object System.Collections.ArrayList; $totalBytes=[long]0; $totalCount=[int]0; foreach($grp in @('2','3','4','5','6')){ if($groups.ContainsKey($grp)){ $g=$groups[$grp]; [void]$out.Add($grp+[char]9+$g[0]+[char]9+$g[1]); $totalBytes=$totalBytes+[long]$g[0]; $totalCount=$totalCount+[int]$g[1] } else { [void]$out.Add($grp+[char]9+'0'+[char]9+'0') } }; foreach($grp in $groups.Keys){ if($grp -notmatch '^[23456]$'){ $g=$groups[$grp]; [void]$out.Add($grp+[char]9+$g[0]+[char]9+$g[1]); $totalBytes=$totalBytes+[long]$g[0]; $totalCount=$totalCount+[int]$g[1] } }; [void]$out.Add('0'+[char]9+$totalBytes.ToString([Globalization.CultureInfo]::InvariantCulture)+[char]9+$totalCount.ToString([Globalization.CultureInfo]::InvariantCulture)); [IO.File]::WriteAllText($tot,(($out -join $crlf)+$crlf),$enc); Write-Output $totalCount.ToString([Globalization.CultureInfo]::InvariantCulture)" > "%_out%" 2>nul
+powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $man=$env:CLEANUP_MANIFEST; $tot=$env:CLEANUP_TOTALS; $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); $groups=@{}; $lines=New-Object System.Collections.ArrayList; if(Test-Path -LiteralPath $man){ $text=[IO.File]::ReadAllText($man,[Text.Encoding]::UTF8); foreach($ln in ($text -split '\r?\n')){ if([string]::IsNullOrEmpty($ln)){continue}; $f=$ln -split '\t',4; if($f.Count -lt 4){continue}; [long]$sz=0; [void][long]::TryParse($f[0],[ref]$sz); $kind=$f[1]; $grp=$f[2]; $path=$f[3]; if(-not $seen.Add($path)){continue}; [void]$lines.Add($sz.ToString([Globalization.CultureInfo]::InvariantCulture)+[char]9+$kind+[char]9+$grp+[char]9+$path); if(-not $groups.ContainsKey($grp)){ $groups[$grp]=@([long]0,0) }; $g=$groups[$grp]; $groups[$grp]=@(([long]$g[0]+$sz),([int]$g[1]+1)) } }; $crlf=[string]([char]13)+[string]([char]10); $content=''; if($lines.Count -gt 0){ $content=($lines -join $crlf)+$crlf }; [IO.File]::WriteAllText($man,$content,$enc); $out=New-Object System.Collections.ArrayList; $totalBytes=[long]0; $totalCount=[int]0; foreach($grp in @('2','3','4','5','6')){ if($groups.ContainsKey($grp)){ $g=$groups[$grp]; [void]$out.Add($grp+[char]9+$g[0]+[char]9+$g[1]); $totalBytes=$totalBytes+[long]$g[0]; $totalCount=$totalCount+[int]$g[1] } else { [void]$out.Add($grp+[char]9+'0'+[char]9+'0') } }; foreach($grp in $groups.Keys){ if($grp -notmatch '^[23456]$'){ $g=$groups[$grp]; [void]$out.Add($grp+[char]9+$g[0]+[char]9+$g[1]); if($grp -notmatch '^(7|9|10)$'){ $totalBytes=$totalBytes+[long]$g[0]; $totalCount=$totalCount+[int]$g[1] } } }; [void]$out.Add('0'+[char]9+$totalBytes.ToString([Globalization.CultureInfo]::InvariantCulture)+[char]9+$totalCount.ToString([Globalization.CultureInfo]::InvariantCulture)); [IO.File]::WriteAllText($tot,(($out -join $crlf)+$crlf),$enc); Write-Output $totalCount.ToString([Globalization.CultureInfo]::InvariantCulture)" > "%_out%" 2>nul
 if errorlevel 1 goto :_no_ps
 set "CLEANUP_MANIFEST_COUNT=0"
 for /f "usebackq delims=" %%A in ("%_out%") do set "CLEANUP_MANIFEST_COUNT=%%A"
@@ -255,6 +257,15 @@ if not defined CLEANUP_TOTALS exit /b 0
 if not exist "%CLEANUP_TOTALS%" exit /b 0
 for /f "usebackq tokens=1,2" %%A in ("%CLEANUP_TOTALS%") do (
   if "%%A"=="%~1" set "CLEANUP_RESULT=%%B"
+)
+exit /b 0
+
+:manifest_group_count
+set "CLEANUP_COUNT=0"
+if not defined CLEANUP_TOTALS exit /b 0
+if not exist "%CLEANUP_TOTALS%" exit /b 0
+for /f "usebackq tokens=1,3" %%A in ("%CLEANUP_TOTALS%") do (
+  if "%%A"=="%~1" set "CLEANUP_COUNT=%%B"
 )
 exit /b 0
 
@@ -280,8 +291,21 @@ exit /b 0
 set "CLEANUP_CONFIRMED=0"
 set "CLEANUP_INPUT="
 set /p "CLEANUP_INPUT=%~1"
-if /i "%CLEANUP_INPUT%"=="y" set "CLEANUP_CONFIRMED=1"
+if not defined CLEANUP_INPUT exit /b 0
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+powershell -NoProfile -NonInteractive -Command "if($env:CLEANUP_INPUT -imatch '^y$'){ exit 0 }else{ exit 1 }" >nul 2>nul
+if not errorlevel 1 set "CLEANUP_CONFIRMED=1"
 exit /b 0
+
+:parse_selection
+if not defined CLEANUP_SEL_LIST exit /b 3
+if not defined CLEANUP_SEL_OUT exit /b 3
+where powershell >nul 2>nul
+if errorlevel 1 exit /b 3
+if exist "%CLEANUP_SEL_OUT%" del /f /q "%CLEANUP_SEL_OUT%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SEL_LIST; $selOut=$env:CLEANUP_SEL_OUT; $enc=New-Object System.Text.UTF8Encoding($false); $raw=$env:CLEANUP_SEL_RAW; if([string]::IsNullOrWhiteSpace($raw)){ exit 2 }; $lines=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }); $map=@{}; foreach($ln in $lines){ $fl=$ln -split '\t',5; if($fl.Count -ge 4){ $map[$fl[0]]=$fl } }; $max=$lines.Count; if($max -le 0){ exit 3 }; $tokens=$raw.Trim() -split '\s+'; $seen=New-Object 'System.Collections.Generic.HashSet[int]'; $picked=New-Object System.Collections.ArrayList; foreach($t in $tokens){ if($t -notmatch '^\d+$'){ exit 3 }; [int]$num=0; if(-not [int]::TryParse($t,[ref]$num)){ exit 3 }; if($num -lt 1 -or $num -gt $max){ exit 3 }; if($seen.Add($num)){ $key=$num.ToString(); if(-not $map.ContainsKey($key)){ exit 3 }; [void]$picked.Add($map[$key]) } }; function Fmt($b){ if($b -eq -1){ return 'chưa rõ' }; if($b -eq -2){ return 'không đọc được' }; $d=[double]$b; if($d -lt 0){ $d=0 }; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; [long]$tot=0; $hasUnk=$false; $crlf=[string]([char]13)+[string]([char]10); $tab=[string]([char]9); $sb=New-Object System.Text.StringBuilder; Write-Output 'Các mục đã chọn:'; foreach($fl in $picked){ [long]$sz=0; [void][long]::TryParse($fl[1],[ref]$sz); if($sz -ge 0){ $tot=$tot+$sz } else { $hasUnk=$true }; $label=$fl[3]; $safeL=$label -replace '[\x00-\x1F\x7F]','?'; Write-Output ('  ['+$fl[0]+'] '+(Fmt $sz)+'  '+$safeL); [void]$sb.Append(($fl -join $tab)+$crlf) }; $totStr=Fmt $tot; if($hasUnk -and $tot -eq 0){ $totStr='chưa rõ' } elseif($hasUnk){ $totStr=$totStr+'+' }; Write-Output ('Tổng cộng: '+$totStr); [IO.File]::WriteAllText($selOut,$sb.ToString(),$enc); exit 0"
+exit /b %errorlevel%
 
 :wait_enter
 set "CLEANUP_DUMMY="

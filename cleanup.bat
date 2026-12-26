@@ -6,6 +6,8 @@ set "SCRIPT_DIR=%~dp0"
 set "LIB=%SCRIPT_DIR%windows\lib"
 set "CLEANUP_COMMON=%LIB%\common.bat"
 set "EXIT_CODE=0"
+set "CLEANUP_TRASH_UNREADABLE=0"
+set "CLEANUP_EMPTY_COUNT=0"
 
 call "%LIB%\common.bat" :init
 if errorlevel 1 goto :exit_fail
@@ -22,42 +24,68 @@ call "%LIB%\disk_info.bat" :refresh
 call "%LIB%\disk_info.bat" :print
 echo ------------------------------------------------------------
 echo MENU CHÍNH
-echo   0. Kiểm tra danh sách có thể dọn dẹp
-echo   1. Kiểm tra và dọn dẹp dung lượng
-echo   2. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất
-echo   3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session ^> 30 ngày)
-echo   4. Chỉ dọn dẹp thư mục và file thừa (0 KB)
-echo   5. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)
-echo   6. Chỉ dọn dẹp thùng rác
-echo   8. Tìm dữ liệu lớn và chọn từng mục để xóa
-echo   9. Phân tích dung lượng thư mục (chỉ xem, không xóa)
-echo   7. Thoát ứng dụng (Q - quit)
+echo   1. Xem trước những gì có thể dọn (chỉ xem, không xóa)
+echo   2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)
+echo   3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)
+echo   4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất
+echo   5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session ^> 30 ngày)
+echo   6. Chỉ dọn dẹp thư mục và file thừa (0 KB)
+echo   7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)
+echo   8. Chỉ dọn dẹp thùng rác
+echo   9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng
+echo   10. Tìm dữ liệu lớn và chọn từng mục để xóa
+echo   11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng
+echo   12. Thoát ứng dụng (Q - quit)
 echo ------------------------------------------------------------
-set "CHOICE="
-set /p "CHOICE=Chọn [0-9]: "
-if not defined CHOICE goto :invalid
-if /i "%CHOICE%"=="q" goto :clean_exit
-if "%CHOICE%"=="0" goto :do_zero
-if "%CHOICE%"=="1" goto :do_all
-if "%CHOICE%"=="2" goto :do_two
-if "%CHOICE%"=="3" goto :do_three
-if "%CHOICE%"=="4" goto :do_four
-if "%CHOICE%"=="5" goto :do_five
-if "%CHOICE%"=="6" goto :do_six
-if "%CHOICE%"=="8" goto :do_eight
-if "%CHOICE%"=="9" goto :do_nine
-if "%CHOICE%"=="7" goto :clean_exit
+set "CLEANUP_CHOICE="
+set /p "CLEANUP_CHOICE=Chọn [1-12]: "
+if not defined CLEANUP_CHOICE goto :empty_choice
+set "CLEANUP_EMPTY_COUNT=0"
+where powershell >nul 2>nul
+if errorlevel 1 goto :invalid
+set "_ch_out=%CLEANUP_DIR%\choice.tmp"
+if exist "%_ch_out%" del /f /q "%_ch_out%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$c=$env:CLEANUP_CHOICE; if([string]::IsNullOrEmpty($c)){exit 1}; if($c -imatch '^q$'){Write-Output '12'; exit 0}; if($c -match '^(?:[1-9]|1[0-2])$'){Write-Output $c; exit 0}; exit 1" > "%_ch_out%" 2>nul
+if errorlevel 1 goto :invalid
+set "_ch="
+if exist "%_ch_out%" for /f "usebackq delims=" %%A in ("%_ch_out%") do set "_ch=%%A"
+if not defined _ch goto :invalid
+if "%_ch%"=="1" goto :do_preview
+if "%_ch%"=="2" goto :do_disk_usage
+if "%_ch%"=="3" goto :do_all
+if "%_ch%"=="4" goto :do_system
+if "%_ch%"=="5" goto :do_ai
+if "%_ch%"=="6" goto :do_zero
+if "%_ch%"=="7" goto :do_packages
+if "%_ch%"=="8" goto :do_trash
+if "%_ch%"=="9" goto :do_browser
+if "%_ch%"=="10" goto :do_large
+if "%_ch%"=="11" goto :do_os_update
+if "%_ch%"=="12" goto :clean_exit
 goto :invalid
 
-:invalid
+:empty_choice
+set /a "CLEANUP_EMPTY_COUNT+=1" >nul
+if %CLEANUP_EMPTY_COUNT% GEQ 5 goto :clean_exit
 echo Lựa chọn không hợp lệ.
 goto :menu
 
-:do_zero
+:invalid
+set "CLEANUP_EMPTY_COUNT=0"
+echo Lựa chọn không hợp lệ.
+goto :menu
+
+:do_preview
 call :_reset
 call :_scan_all
 call :_print_groups
 call :_print_summary
+call :_print_excluded
+call "%CLEANUP_COMMON%" :wait_enter
+goto :menu
+
+:do_disk_usage
+call "%LIB%\disk_usage.bat" report
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
@@ -66,38 +94,53 @@ call :_reset
 call :_scan_all
 call :_print_groups
 call :_print_summary
+call :_print_excluded
 call :_confirm_all
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
-:do_two
+:do_system
 set "_g=2"
 goto :do_one
 
-:do_three
+:do_ai
 set "_g=3"
 goto :do_one
 
-:do_four
+:do_zero
 set "_g=4"
 goto :do_one
 
-:do_five
+:do_packages
 set "_g=5"
 goto :do_one
 
-:do_six
+:do_trash
+call :_reset
 set "_g=6"
-goto :do_one
+call :_scan_one
+call :_print_group 6 1 1
+call :_print_summary
+call :_confirm_one 6
+call "%LIB%\group_trash.bat" projects_menu
+call "%CLEANUP_COMMON%" :wait_enter
+goto :menu
 
-:do_eight
+:do_browser
+call :_reset
+call "%LIB%\group_browser.bat" menu
+call "%CLEANUP_COMMON%" :wait_enter
+goto :menu
+
+:do_large
 call :_reset
 call "%LIB%\group_large.bat" menu
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
-:do_nine
-call "%LIB%\disk_usage.bat" report
+:do_os_update
+call :_reset
+call "%LIB%\group_os_update.bat" menu
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
@@ -127,6 +170,7 @@ if defined CLEANUP_PATHS type nul > "%CLEANUP_PATHS%" 2>nul
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
 if defined CLEANUP_TOTALS type nul > "%CLEANUP_TOTALS%" 2>nul
 set "CLEANUP_MANIFEST_COUNT=0"
+set "CLEANUP_TRASH_UNREADABLE=0"
 exit /b 0
 
 :_scan_group_ui
@@ -206,7 +250,21 @@ call "%CLEANUP_COMMON%" :format_bytes "%_gt%"
 set "_gtf=%CLEANUP_RESULT%"
 echo [%_pos%/%_tot%] %_pn%
 call "%CLEANUP_COMMON%" :manifest_print_group "%_pg%"
+if "%_pg%"=="6" goto :_pg_trash
 echo   Tổng phần %_pos%/%_tot%: %_gtf%
+exit /b 0
+:_pg_trash
+if "%CLEANUP_TRASH_UNREADABLE%"=="1" (
+  if "%_gt%"=="0" (
+    echo   Thùng rác: không đọc được
+  ) else (
+    echo   Tổng phần %_pos%/%_tot%: %_gtf%
+    echo   Thùng rác: không đọc được
+  )
+) else (
+  echo   Tổng phần %_pos%/%_tot%: %_gtf%
+)
+call "%LIB%\group_trash.bat" projects_notice
 exit /b 0
 
 :_print_groups
@@ -231,6 +289,10 @@ set "_expf=%CLEANUP_RESULT%"
 echo Tổng dung lượng có thể giải phóng: %_totalf%
 echo Dung lượng còn trống hiện tại: %_freef%
 echo Dung lượng còn trống dự kiến sau khi dọn: %_expf%
+exit /b 0
+
+:_print_excluded
+echo Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).
 exit /b 0
 
 :_add64
