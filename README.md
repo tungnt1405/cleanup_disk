@@ -6,7 +6,7 @@ Công cụ CLI an toàn để giải phóng dung lượng trên Windows (`cleanu
 
 - **Windows:** Windows 10/11 có sẵn `cmd.exe` và Windows PowerShell (`powershell`). Các file `.bat` dùng `chcp 65001` (UTF-8), xuống dòng CRLF.
 - **Linux/macOS:** `bash` 3.2 trở lên (macOS mặc định), các lệnh có sẵn `find`, `du`, `df`, `rm`, `stat`, `tr`, `awk`. Không cần cài thêm dependency.
-- Không cần mạng; công cụ không tự cập nhật và không gọi `sudo`/UAC.
+- Khi chạy bình thường không cần mạng; công cụ không tự cập nhật và không gọi `sudo`/UAC. (Chỉ cần mạng nếu bạn chọn cách tải mã nguồn bằng `curl` thay vì `git clone`.)
 
 ## Cách chạy
 
@@ -27,6 +27,28 @@ chmod +x cleanup.sh
   ```powershell
   .\cleanup.bat
   ```
+
+### Chạy không cần git clone (tải bằng curl)
+
+Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`), nên **`curl ... | bash` một file đơn lẻ sẽ không hoạt động**. Hãy tải toàn bộ bản lưu trữ (archive) về một thư mục rồi chạy:
+
+- **Linux / macOS:**
+  ```bash
+  mkdir -p cleanup-disk
+  curl -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C cleanup-disk
+  bash cleanup-disk/cleanup.sh
+  ```
+  Khuyến nghị đọc qua mã nguồn trong thư mục `cleanup-disk` trước khi chạy.
+
+- **Windows (`cmd.exe`, Windows 10 1803+ có sẵn `curl.exe` và `tar.exe`):**
+  ```bat
+  curl.exe -fsSL -o cleanup-disk.zip https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.zip
+  tar.exe -xf cleanup-disk.zip
+  cleanup_disk-main\cleanup.bat
+  ```
+
+- **Cập nhật:** tải lại archive mới đè lên hoặc vào thư mục mới.
+- **Gỡ bỏ:** xóa thư mục chứa công cụ (`cleanup-disk` hoặc `cleanup_disk-main`) và xóa thư mục báo cáo đã lưu (bằng phím `R` trong menu hoặc xóa thủ công theo bảng bên dưới).
 
 ### Chạy quyền root / Administrator (tự nguyện)
 
@@ -58,9 +80,10 @@ Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa v�
 | `9` | Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng |
 | `10` | Tìm dữ liệu lớn và chọn từng mục để xóa |
 | `11` | Dọn bản cập nhật hệ điều hành - có cảnh báo riêng |
+| `R` | Xóa các báo cáo đối soát đã lưu |
 | `12` | Thoát ứng dụng (Q - quit) |
 
-- Prompt chính là `Chọn [1-12]: `. Phím `0`, chuỗi rỗng hoặc lựa chọn không hợp lệ sẽ in `Lựa chọn không hợp lệ.` và hiển thị lại menu. `q`/`Q` hoặc `12` thoát ngay lập tức.
+- Prompt chính là `Chọn [1-12, R]: `. Phím `0`, chuỗi rỗng hoặc lựa chọn không hợp lệ sẽ in `Lựa chọn không hợp lệ.` và hiển thị lại menu. Phím `r`/`R` mở mục xóa báo cáo đối soát đã lưu. `q`/`Q` hoặc `12` thoát ngay lập tức.
 - **Lưu ý đổi phím từ phiên bản cũ:** `0→1`, `9→2`, `1→3`, `2→4`, `3→5`, `4→6`, `5→7`, `6→8`, `8→10`, `7→12`. Đặc biệt, phím `1` trước đây thực hiện xóa nay chỉ **xem trước**; muốn dọn toàn bộ phần an toàn dùng phím `3`.
 - Mục `1` và `3` chỉ quét các mục `4`–`8` (đánh số tiêu đề `1/5` đến `5/5`). Sau phần tổng kết, chương trình luôn ghi rõ: `Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).`
 
@@ -192,6 +215,41 @@ Trong mục `11`, các mục dưới đây **chỉ hiển thị thông tin/dung 
 - **Linux:** gợi ý lệnh tham khảo khi có công cụ tương ứng: `dnf remove --oldinstallonly` (dnf), `paccache -r` (pacman), `flatpak uninstall --unused` (flatpak).
 - **Windows:** `$WINDOWS.~BT` và `$Windows.~WS` — lý do: Windows tự quản lý; nên dùng *Cài đặt > Hệ thống > Bộ nhớ*.
 
+## File báo cáo đối soát
+
+Khi chạy quét các mục `1`, `3`, `4`, `5`, `6`, `7`, `8`, công cụ ghi danh sách chi tiết vào thư mục báo cáo riêng thay vì in dài ra màn hình. Trên màn hình chỉ hiển thị tiêu đề, tổng dung lượng, số mục, tên file chi tiết và đường dẫn thư mục báo cáo (trước bước xác nhận xóa `y/N`).
+
+### Vị trí lưu báo cáo
+
+Công cụ tự chọn thư mục gốc dựa trên cách cài đặt (không có biến môi trường ghi đè):
+
+| Chế độ | macOS | Linux | Windows |
+|---|---|---|---|
+| `git clone` (có `.git` cạnh script) | `<project>/tmp` | `<project>/tmp` | `<project>\tmp` |
+| Tải bằng `curl` (không có `.git`) | `$HOME/Library/Application Support/cleanup-disk` | `$HOME/.local/state/cleanup-disk` | `%LOCALAPPDATA%\cleanup-disk` |
+
+> **Lưu ý riêng tư:** file báo cáo chứa đường dẫn file trên máy của bạn. Hãy kiểm tra trước khi chia sẻ cho người khác.
+>
+> **Lưu ý khi dùng `sudo` trên Linux:** ở chế độ tải bằng `curl`, `HOME` thường là `/root` nên báo cáo sẽ được lưu dưới `/root/.local/state/cleanup-disk`.
+
+### Cấu trúc thư mục và file
+
+Mỗi lần quét tạo một thư mục mới theo dạng `<root>/yyyymmdd/hhmmss-N` (`N` bắt đầu từ `1` và tăng dần nếu trùng giây, không bao giờ tái sử dụng thư mục cũ):
+
+- `1-he-thong.txt` — log hệ thống, file tạm, file mở gần nhất và cache an toàn
+- `2-ung-dung-ai.txt` — cache và session AI cũ hơn 30 ngày
+- `3-file-0kb.txt` — file 0 KB và thư mục rỗng
+- `4-package-cache.txt` — package cache
+- `5-thung-rac.txt` — thùng rác
+- `tong-ket.txt` — số mục, dung lượng từng phần và tổng kết chung
+- `ket-qua-xoa.txt` — chỉ tạo khi bạn xác nhận xóa; lưu từng dòng `[ĐÃ XÓA]`/`[BỎ QUA]`/`[LỖI]` và dung lượng đã giải phóng
+
+Nếu không thể tạo thư mục hoặc ghi file báo cáo (hoặc phát hiện symlink/reparse point), công cụ sẽ in cảnh báo và tự động quay về hiển thị toàn bộ danh sách trực tiếp trên màn hình để bạn vẫn xem được trước khi xác nhận.
+
+### Xóa báo cáo cũ (phím `R`)
+
+Chọn `R` ở menu chính để xem số phiên báo cáo, tổng dung lượng và xác nhận xóa (`y/N`, mặc định không xóa). Công cụ chỉ xóa rất hẹp đúng các thư mục `<8 chữ số>/<6 chữ số>-<số>` và đúng các file báo cáo liệt kê ở trên (không dùng xóa đệ quy). Các file cá nhân của bạn trong `tmp/` hoặc file lạ nằm trong thư mục báo cáo đều được giữ lại và báo rõ.
+
 ## Ghi chú kỹ thuật
 
 - Unix dùng chung thư viện `sh/lib/common.sh` (manifest NUL, kiểm tra allowlist/symlink, định dạng byte 1024-based bằng `awk`), entry `cleanup.sh` chỉ menu/tổng hợp/điều phối.
@@ -207,6 +265,7 @@ Các lệnh kiểm tra:
 /bin/bash tests/unix/test_allowlist.sh
 /bin/bash tests/unix/test_trash.sh
 /bin/bash tests/unix/test_browser_osupdate.sh
+/bin/bash tests/unix/test_report.sh
 python3 tests/windows/check_static.py
 ```
 

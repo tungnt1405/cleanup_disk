@@ -48,10 +48,11 @@ EXPECTED_MENU_LINES = [
     "echo   9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng",
     "echo   10. Tìm dữ liệu lớn và chọn từng mục để xóa",
     "echo   11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng",
+    "echo   R. Xóa các báo cáo đối soát đã lưu",
     "echo   12. Thoát ứng dụng (Q - quit)",
 ]
 
-EXPECTED_PROMPT_SUBSTR = "Chọn [1-12]: "
+EXPECTED_PROMPT_SUBSTR = "Chọn [1-12, R]: "
 
 EXPECTED_KEY_TARGETS = {
     "1": "do_preview",
@@ -65,6 +66,7 @@ EXPECTED_KEY_TARGETS = {
     "9": "do_browser",
     "10": "do_large",
     "11": "do_os_update",
+    "R": "do_clean_reports",
     "12": "clean_exit",
 }
 
@@ -296,12 +298,43 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
     if path.name.lower() == "group_os_update.bat":
         errors.extend(_check_os_update_finally(text))
 
+    if path.name.lower() == "report.bat":
+        for lineno, line in enumerate(lines, start=1):
+            code = _strip_bat_comment(line)
+            if not code:
+                continue
+            if re.search(r"\b(?:rd|rmdir)\s+/s\b", code, re.IGNORECASE):
+                errors.append(f"line {lineno}: report.bat must never use recursive rd/rmdir /s")
+            if re.search(r"Remove-Item\b.*-Recurse\b", code, re.IGNORECASE):
+                errors.append(f"line {lineno}: report.bat must never use Remove-Item -Recurse")
+
     errors.extend(_check_set_p_errorlevel(text))
     errors.extend(_check_busy_running_callers(text))
+    errors.extend(_check_echo_paren_in_block(text))
     if path.name.lower() == "group_trash.bat":
         errors.extend(_check_no_empty_tab_field(text))
 
     return errors
+
+
+def _check_echo_paren_in_block(text: str) -> list[str]:
+    errs: list[str] = []
+    depth = 0
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        s = re.sub(r"\^.", "", re.sub(r'"[^"]*"', '""', line)).strip()
+        if not s or s.lower().startswith("rem") or s.startswith(":"):
+            continue
+        m = re.search(r"(?:^|[\s(&])echo\b(.*)$", s, re.IGNORECASE)
+        head, arg = (s[: m.start(1)], m.group(1)) if m else (s, "")
+        head = re.sub(r"echo\($", "echo", head, flags=re.IGNORECASE)
+        if arg.startswith("("):
+            arg = arg[1:]
+        depth += head.count("(") - head.count(")")
+        if depth > 0 and ")" in arg:
+            errs.append(f"line {lineno}: unescaped ')' in echo text inside parenthesized block (depth={depth})")
+        if depth < 0:
+            depth = 0
+    return errs
 
 
 def _check_set_p_errorlevel(text: str) -> list[str]:
@@ -390,7 +423,7 @@ def _check_cleanup_menu(text: str) -> list[str]:
     # Verify each key's goto target
     for key, target in EXPECTED_KEY_TARGETS.items():
         pat = re.compile(
-            rf'if\s+"(?:%_ch%|%CHOICE%)"=="{re.escape(key)}"\s+goto\s+:{re.escape(target)}\b',
+            rf'if\s+(?:/i\s+)?"(?:%_ch%|%CHOICE%)"=="{re.escape(key)}"\s+goto\s+:{re.escape(target)}\b',
             re.IGNORECASE,
         )
         if not any(pat.search(ln) for ln in code_lines):
@@ -493,6 +526,11 @@ def run_self_test() -> list[str]:
                 b'@echo off\r\npowershell -NoProfile -Command "$sp=@(\'|\',\'/\'); Write-Output $sp[$i % 4]"\r\n',
                 "unpaired '%'",
             ),
+            (
+                "echo_paren_in_block",
+                b'@echo off\r\nif "1"=="1" (\r\n  echo total (2 items)\r\n)\r\n',
+                "unescaped ')'",
+            ),
         ]
 
         for name, content, expected_substr in cases:
@@ -525,6 +563,11 @@ def run_self_test() -> list[str]:
                 "group_os_update.bat",
                 b"@echo off\r\npowershell -NoProfile -Command \"Stop-Service bits; Remove-Item x\"\r\n",
                 "finally",
+            ),
+            (
+                "report.bat",
+                b"@echo off\r\nrd /s /q C:\\tmp\\reports\r\n",
+                "recursive",
             ),
             (
                 "cleanup.bat",
@@ -565,6 +608,15 @@ def run_self_test() -> list[str]:
         if not any("do_preview" in e and "confirm" in e for e in errs_k1):
             failures.append(f"self-test 'key1_delete' expected do_preview confirm error, got {errs_k1}")
 
+        # Positive self-test: escaped ^) and quoted ")" inside a block must pass
+        pos_paren = tmp_path / "pos_echo_paren.bat"
+        pos_paren.write_bytes(
+            b'@echo off\r\nif "1"=="1" (\r\n  echo total ^(2 items^)\r\n  echo path: "C:\\a (b)"\r\n)\r\n'
+        )
+        pos_errs = check_file(pos_paren, common_dispatch)
+        if pos_errs:
+            failures.append(f"positive self-test 'pos_echo_paren' unexpectedly failed: {pos_errs}")
+
     return failures
 
 
@@ -586,6 +638,7 @@ def main() -> int:
     required_files = [
         repo_root / "windows" / "lib" / "group_browser.bat",
         repo_root / "windows" / "lib" / "group_os_update.bat",
+        repo_root / "windows" / "lib" / "report.bat",
     ]
     all_errors: list[str] = []
     for req in required_files:
@@ -602,7 +655,7 @@ def main() -> int:
             print(f"FAIL: {msg}")
         all_errors.extend(st_failures)
     else:
-        print("PASS: self-tests (23/23 negative cases caught)")
+        print("PASS: self-tests (25/25 negative + 1 positive case caught)")
 
     print(f"Checking {len(targets)} batch file(s)...")
     for target in targets:
