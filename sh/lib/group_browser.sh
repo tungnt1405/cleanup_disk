@@ -175,7 +175,7 @@ _gb_browser_id_for_path() {
 
 group_browser_confirm_allowed() {
   local p="${1:-}"
-  local home browser_id browser_name base prof leaf
+  local home browser_id browser_name base prof leaf id name
   [ -n "$p" ] || return 1
   is_bad_path "$p" && return 1
   path_no_symlink "$p" || return 1
@@ -210,6 +210,7 @@ EOF
 
 group_browser_menu() {
   local home count choice ids_file size kind group p index total=0 answer free name browser_id
+  local browser_name bsize bkind bgroup bp
   home=$(safe_root_dir "${HOME:-}" 2>/dev/null) || return 1
   : > "$MANIFEST"
   : > "$PATHS"

@@ -216,6 +216,7 @@ test_os_update_action_and_busy_confirm() {
 XOA
 EOF
 ) || return 1
+  contains "$out" 'Đã giải phóng:' || return 1
   [ "$(wc -l < "$OS_UPDATE_TEST_LOG" | tr -d ' ')" -eq "1" ] || return 1
 
   OS_UPDATE_TEST_BUSY=1
@@ -281,10 +282,11 @@ test_os_apt_journal_snap_parsing_and_exact_actions() {
 
 test_os_busy_exact_names() {
   local original_os="${CLEANUP_OS:-}"
+  local process_name
   CLEANUP_OS=Linux
-  for name in apt apt-get dpkg dnf yum zypper pacman snap; do
+  for process_name in apt apt-get dpkg dnf yum zypper pacman snap; do
     pgrep() {
-      [ "$1" = "-x" ] && [ "$2" = "$name" ] && return 0
+      [ "$1" = "-x" ] && [ "$2" = "$process_name" ] && return 0
       return 1
     }
     if ! group_os_update_busy; then unset -f pgrep; return 1; fi
@@ -300,19 +302,386 @@ test_os_busy_exact_names() {
   return 0
 }
 
+test_os_snap_notes_column() {
+  local original_os="${CLEANUP_OS:-}"
+  CLEANUP_OS=Linux
+  apt-get() { return 0; }
+  journalctl() { return 1; }
+  snap() {
+    [ "${1:-}" = "list" ] || return 0
+    printf '%s\n' \
+      'Name Version Rev Tracking Publisher Notes' \
+      'disabled 1 100 latest/stable vendor -' \
+      'single 1 101 latest/stable vendor disabled' \
+      'base-disabled 1 102 latest/stable vendor base,disabled' \
+      'disabled-classic 1 103 latest/stable vendor disabled,classic' \
+      'base-only 1 104 latest/stable vendor base' \
+      'classic-only 1 105 latest/stable vendor classic'
+  }
+  local actions
+  actions=$(_gou_linux_actions)
+  unset -f apt-get journalctl snap
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  contains "$actions" 'snap:single:101' || return 1
+  contains "$actions" 'snap:base-disabled:102' || return 1
+  contains "$actions" 'snap:disabled-classic:103' || return 1
+  case "$actions" in
+    *'snap:disabled:100'*|*'snap:base-only:104'*|*'snap:classic-only:105'*) return 1 ;;
+  esac
+  return 0
+}
+
+_test_write_asset() {
+  local path="$1" build="$2" os_version="$3"
+  mkdir -p "$path/AssetData" "$path/META-INF" || return 1
+  cat > "$path/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>MobileAssetProperties</key>
+  <dict>
+    <key>Build</key><string>$build</string>
+    <key>OSVersion</key><string>$os_version</string>
+    <key>PrerequisiteBuild</key><string>24G90</string>
+    <key>PrerequisiteOSVersion</key><string>15.6.1</string>
+  </dict>
+</dict>
+</plist>
+EOF
+}
+
+_test_macos_expect_busy() {
+  local expected="$1" actual=0 before after
+  before=$({ find "$TEST_FIXTURE_TREE" -exec ls -ld {} \; 2>/dev/null; find "$TEST_FIXTURE_TREE" -type f -perm -u+r -exec cksum {} \; 2>/dev/null; } | sort)
+  if group_os_update_busy; then actual=1; fi
+  after=$({ find "$TEST_FIXTURE_TREE" -exec ls -ld {} \; 2>/dev/null; find "$TEST_FIXTURE_TREE" -type f -perm -u+r -exec cksum {} \; 2>/dev/null; } | sort)
+  [ "$before" = "$after" ] && [ "$actual" = "$expected" ]
+}
+
+test_os_macos_pending_assets() {
+  if [ ! -x /usr/libexec/PlistBuddy ]; then
+    printf 'SKIP: macOS pending asset fixtures require /usr/libexec/PlistBuddy.\n'
+    return 0
+  fi
+  local original_os="${CLEANUP_OS:-}"
+  local tree="$SANDBOX/macos-assets-fixtures"
+  local root asset failed=0
+  CLEANUP_OS=Darwin
+  mkdir -p "$tree" || return 1
+  TEST_FIXTURE_TREE="$tree"
+  TEST_MA_ROOT="$tree/empty"
+  TEST_SW_PRODUCT=15.6.1
+  TEST_SW_BUILD=24G90
+  TEST_SW_FAIL=0
+  _gou_macos_pending_root() { printf '%s\n' "$TEST_MA_ROOT"; }
+  _gou_macos_assets_download_root() { printf '%s\n' "$SANDBOX/no-download-dir"; }
+  sw_vers() {
+    [ "$TEST_SW_FAIL" = 0 ] || return 1
+    case "${1:-}" in
+      -productVersion) printf '%s\n' "$TEST_SW_PRODUCT" ;;
+      -buildVersion) printf '%s\n' "$TEST_SW_BUILD" ;;
+      *) return 1 ;;
+    esac
+  }
+  pgrep() { return 1; }
+
+  mkdir -p "$TEST_MA_ROOT"
+  printf 'metadata, not a package\n' > "$TEST_MA_ROOT/update.xml"
+  _test_macos_expect_busy 0 || failed=1
+  TEST_MA_ROOT="$tree/absent"
+  _test_macos_expect_busy 0 || failed=1
+
+  root="$tree/real-package"
+  TEST_MA_ROOT="$root"
+  asset="$root/c4a9838885d0a788e6594eb5d9bea8a0d7d510d7.asset"
+  _test_write_asset "$asset" 26C91 27.3.1 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/same-build"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 24G90 27.3.1 || return 1
+  _test_macos_expect_busy 0 || failed=1
+
+  root="$tree/older-version"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 26C91 15.6 || return 1
+  _test_macos_expect_busy 0 || failed=1
+
+  root="$tree/same-version-different-build"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 26C91 15.6.1 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/numeric-newer"
+  TEST_MA_ROOT="$root"
+  TEST_SW_PRODUCT=15.9
+  _test_write_asset "$root/update.asset" 26C91 15.10 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/numeric-older"
+  TEST_MA_ROOT="$root"
+  TEST_SW_PRODUCT=15.10
+  _test_write_asset "$root/update.asset" 26C91 15.9 || return 1
+  _test_macos_expect_busy 0 || failed=1
+
+  root="$tree/numeric-equal"
+  TEST_MA_ROOT="$root"
+  TEST_SW_PRODUCT=15.6
+  _test_write_asset "$root/update.asset" 26C91 15.6.0 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/numeric-leading-zero"
+  TEST_MA_ROOT="$root"
+  TEST_SW_PRODUCT=15.8.1
+  _test_write_asset "$root/update.asset" 26C91 15.08.1 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/multiple-packages"
+  TEST_MA_ROOT="$root"
+  TEST_SW_PRODUCT=15.6.1
+  TEST_SW_BUILD=24G90
+  _test_write_asset "$root/a-stale.asset" 24G90 15.6.1 || return 1
+  _test_write_asset "$root/z-pending.asset" 26C91 27.3.1 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/after-update"
+  TEST_MA_ROOT="$root"
+  TEST_SW_PRODUCT=27.3.1
+  TEST_SW_BUILD=26C91
+  _test_write_asset "$root/update.asset" 26C91 27.3.1 || return 1
+  _test_macos_expect_busy 0 || failed=1
+
+  root="$tree/trailing-letter-same-build"
+  TEST_MA_ROOT="$root"
+  TEST_SW_PRODUCT=27.3
+  TEST_SW_BUILD=26C5031d
+  _test_write_asset "$root/update.asset" 26C5031d 27.3 || return 1
+  _test_macos_expect_busy 0 || failed=1
+
+  root="$tree/trailing-letter-different-build"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 26C91 27.3 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/missing-build"
+  TEST_MA_ROOT="$root"
+  mkdir -p "$root/missing.asset/AssetData" "$root/missing.asset/META-INF"
+  cat > "$root/missing.asset/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>MobileAssetProperties</key><dict>
+<key>OSVersion</key><string>27.3.1</string></dict></dict></plist>
+EOF
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/missing-version-same-build"
+  TEST_MA_ROOT="$root"
+  mkdir -p "$root/missing.asset/AssetData" "$root/missing.asset/META-INF"
+  cat > "$root/missing.asset/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>MobileAssetProperties</key><dict>
+<key>Build</key><string>24G90</string></dict></dict></plist>
+EOF
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/missing-info"
+  TEST_MA_ROOT="$root"
+  mkdir -p "$root/broken.asset/AssetData" "$root/broken.asset/META-INF"
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/corrupt-info"
+  TEST_MA_ROOT="$root"
+  mkdir -p "$root/broken.asset/AssetData" "$root/broken.asset/META-INF"
+  printf 'not a plist\n' > "$root/broken.asset/Info.plist"
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/dangling-package"
+  TEST_MA_ROOT="$root"
+  mkdir -p "$root"
+  ln -s "$root/missing-target" "$root/dangling.asset"
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/malformed-version"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 26C91 bad.version || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/malformed-build"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" bad 27.3.1 || return 1
+  _test_macos_expect_busy 1 || failed=1
+
+  root="$tree/sw-vers-failure"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 26C91 27.3.1 || return 1
+  TEST_SW_FAIL=1
+  _test_macos_expect_busy 1 || failed=1
+  TEST_SW_FAIL=0
+
+  root="$tree/sw-vers-malformed"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 26C91 27.3.1 || return 1
+  TEST_SW_PRODUCT=not-a-version
+  _test_macos_expect_busy 1 || failed=1
+  TEST_SW_PRODUCT=27.3.1
+
+  root="$tree/sw-vers-malformed-build"
+  TEST_MA_ROOT="$root"
+  _test_write_asset "$root/update.asset" 26C91 27.3.1 || return 1
+  TEST_SW_BUILD=bad
+  _test_macos_expect_busy 1 || failed=1
+  TEST_SW_BUILD=24G90
+
+  root="$tree/not-a-directory"
+  TEST_MA_ROOT="$root"
+  printf x > "$root"
+  _test_macos_expect_busy 1 || failed=1
+
+  if [ "$(id -u)" -ne 0 ]; then
+    root="$tree/unreadable-directory"
+    TEST_MA_ROOT="$root"
+    _test_write_asset "$root/update.asset" 26C91 27.3.1 || return 1
+    chmod 000 "$root"
+    _test_macos_expect_busy 1 || failed=1
+    chmod 755 "$root"
+
+    root="$tree/unreadable-package-directory"
+    TEST_MA_ROOT="$root"
+    _test_write_asset "$root/update.asset" 26C91 27.3.1 || return 1
+    chmod 000 "$root/update.asset"
+    _test_macos_expect_busy 1 || failed=1
+    chmod 755 "$root/update.asset"
+
+    root="$tree/unreadable-package"
+    TEST_MA_ROOT="$root"
+    _test_write_asset "$root/update.asset" 26C91 27.3.1 || return 1
+    chmod 000 "$root/update.asset/Info.plist"
+    _test_macos_expect_busy 1 || failed=1
+    chmod 644 "$root/update.asset/Info.plist"
+  else
+    printf 'SKIP: chmod-000 asset cases require a non-root test user.\n'
+  fi
+
+  unset -f _gou_macos_pending_root _gou_macos_assets_download_root sw_vers pgrep
+  . "$SCRIPT_DIR/sh/lib/group_os_update.sh"
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  [ "$failed" -eq 0 ]
+}
+
 test_macos_fixed_roots_and_installer_format() {
   local original_os="${CLEANUP_OS:-}"
   CLEANUP_OS=Darwin
   export CLEANUP_MACOS_APPLICATIONS_ROOT="$SANDBOX/moved-applications"
   export CLEANUP_MACOS_ASSETS_DOWNLOAD_ROOT="$SANDBOX/moved-download"
   export CLEANUP_MACOS_ASSETS_ROOT="$SANDBOX/moved-assets"
+  export CLEANUP_MACOS_PENDING_ROOT="$SANDBOX/moved-pending"
   export CLEANUP_MACOS_UPDATES_ROOT="$SANDBOX/moved-updates"
   [ "$(_gou_macos_applications_root)" = "/Applications" ] || return 1
   [ "$(_gou_macos_assets_download_root)" = "/System/Library/AssetsV2/downloadDir" ] || return 1
   [ "$(_gou_macos_assets_root)" = "/System/Library/AssetsV2" ] || return 1
+  if declare -f _gou_macos_pending_root >/dev/null 2>&1; then
+    [ "$(_gou_macos_pending_root)" = "/System/Library/AssetsV2/com_apple_MobileAsset_MacSoftwareUpdate" ] || return 1
+  else
+    return 1
+  fi
   [ "$(_gou_macos_updates_root)" = "/Library/Updates" ] || return 1
-  unset CLEANUP_MACOS_APPLICATIONS_ROOT CLEANUP_MACOS_ASSETS_DOWNLOAD_ROOT CLEANUP_MACOS_ASSETS_ROOT CLEANUP_MACOS_UPDATES_ROOT
+  unset CLEANUP_MACOS_APPLICATIONS_ROOT CLEANUP_MACOS_ASSETS_DOWNLOAD_ROOT CLEANUP_MACOS_ASSETS_ROOT CLEANUP_MACOS_PENDING_ROOT CLEANUP_MACOS_UPDATES_ROOT
   if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  return 0
+}
+
+test_variable_scopes_do_not_leak() {
+  local original_os="${CLEANUP_OS:-}"
+  local output="$SANDBOX/scope-check.log"
+  local input="$SANDBOX/scope-check.in"
+  local failed=0
+  local id=sentinel-id name=sentinel-name num=sentinel-num
+  local assets_size=sentinel-assets updates_size=sentinel-updates
+  local assets_display=sentinel-assets-display updates_root=sentinel-updates-root updates_display=sentinel-updates-display
+  local bsize=sentinel-bsize bkind=sentinel-bkind bgroup=sentinel-bgroup bp=sentinel-bp browser_name=sentinel-browser-name
+  local cache="$HOME/.cache/google-chrome/Default/Cache"
+  local fixture_root="$SANDBOX/scope-assets"
+  mkdir -p "$cache" "$fixture_root/assets" "$fixture_root/updates" || return 1
+  dd if=/dev/zero of="$cache/data" bs=4096 count=1 >/dev/null 2>&1 || return 1
+  CLEANUP_OS=Linux
+  group_browser_confirm_allowed "$cache" || failed=1
+  [ "$id" = sentinel-id ] && [ "$name" = sentinel-name ] || failed=1
+
+  journalctl() {
+    [ "${1:-}" = "--disk-usage" ] && printf 'Archived and active journals take up 1.2G in the file system.\n'
+  }
+  apt-get() { return 0; }
+  snap() { return 0; }
+  _gou_linux_actions > "$output" 2>&1 || { unset -f journalctl apt-get snap; return 1; }
+  unset -f journalctl apt-get snap
+  [ "$num" = sentinel-num ] || failed=1
+
+  CLEANUP_OS=Darwin
+  _gou_macos_assets_root() { printf '%s\n' "$fixture_root/assets"; }
+  _gou_macos_updates_root() { printf '%s\n' "$fixture_root/updates"; }
+  _gou_macos_assets_download_root() { printf '%s\n' "$fixture_root/no-download"; }
+  _gou_macos_assets_size() { printf '100\n'; }
+  _gou_macos_updates_size() { printf '200\n'; }
+  group_os_update_actions() { printf 'test\t1\tfixture action\tnote\n'; }
+  group_os_update_busy() { return 1; }
+  CLEANUP_ELEVATED=0
+  group_os_update_menu > "$output" 2>&1 || {
+    unset -f _gou_macos_assets_root _gou_macos_updates_root _gou_macos_assets_download_root _gou_macos_assets_size _gou_macos_updates_size group_os_update_actions group_os_update_busy
+    return 1
+  }
+  [ "$assets_size" = sentinel-assets ] && [ "$updates_size" = sentinel-updates ] &&
+    [ "$assets_display" = sentinel-assets-display ] && [ "$updates_root" = sentinel-updates-root ] &&
+    [ "$updates_display" = sentinel-updates-display ] || failed=1
+  unset -f _gou_macos_assets_root _gou_macos_updates_root _gou_macos_assets_download_root _gou_macos_assets_size _gou_macos_updates_size group_os_update_actions group_os_update_busy
+  . "$SCRIPT_DIR/sh/lib/group_os_update.sh"
+
+  CLEANUP_OS=Linux
+  group_browser_blocked() { return 1; }
+  printf '1\nkhong\n' > "$input" || { unset -f group_browser_blocked; return 1; }
+  group_browser_menu < "$input" > "$output" 2>&1 || { unset -f group_browser_blocked; return 1; }
+  unset -f group_browser_blocked
+  . "$SCRIPT_DIR/sh/lib/group_browser.sh"
+  grep -Fq 'Google Chrome' "$output" || failed=1
+  grep -Fq 'Gõ XOA' "$output" || failed=1
+  [ -e "$cache/data" ] || failed=1
+  reset_manifest
+  [ "$bsize" = sentinel-bsize ] && [ "$bkind" = sentinel-bkind ] &&
+    [ "$bgroup" = sentinel-bgroup ] && [ "$bp" = sentinel-bp ] &&
+    [ "$browser_name" = sentinel-browser-name ] || failed=1
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  [ "$failed" -eq 0 ]
+}
+
+test_os_update_cancel_and_busy_do_not_report_freed() {
+  local output="$SANDBOX/os-cancel-busy.log"
+  local calls
+  CLEANUP_OS=Linux
+  CLEANUP_ELEVATED=1
+  OS_UPDATE_TEST_LOG="$SANDBOX/os-cancel-busy-actions"
+  : > "$OS_UPDATE_TEST_LOG"
+  group_os_update_actions() { printf 'test\t1\tfixture action\tnote\n'; }
+  group_os_update_run_action() {
+    printf 'called:%s\n' "$1" >> "$OS_UPDATE_TEST_LOG"
+    return 0
+  }
+  calls=0
+  group_os_update_busy() { return 1; }
+  printf '1\nkhong\n' | group_os_update_menu > "$output" 2>&1 || return 1
+  grep -Fq 'Đã hủy xóa.' "$output" || return 1
+  if grep -Fq 'Đã giải phóng:' "$output"; then return 1; fi
+  [ ! -s "$OS_UPDATE_TEST_LOG" ] || return 1
+
+  calls=0
+  group_os_update_busy() {
+    calls=$((calls + 1))
+    [ "$calls" -ge 2 ]
+  }
+  printf '1\nXOA\n' | group_os_update_menu > "$output" 2>&1 || return 1
+  grep -Fq 'Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.' "$output" || return 1
+  if grep -Fq 'Đã giải phóng:' "$output"; then return 1; fi
+  [ ! -s "$OS_UPDATE_TEST_LOG" ] || return 1
+  unset -f group_os_update_actions group_os_update_run_action group_os_update_busy
+  . "$SCRIPT_DIR/sh/lib/group_os_update.sh"
   return 0
 }
 
@@ -335,7 +704,11 @@ run_case 'OS update runs chosen action once and rechecks busy state' test_os_upd
 run_case 'malformed snap names are rejected' test_os_malformed_snap_name_rejected
 run_case 'OS update parses apt journal snap and runs exact arguments' test_os_apt_journal_snap_parsing_and_exact_actions
 run_case 'OS update Linux busy check uses exact names and status' test_os_busy_exact_names
+run_case 'OS update snap detection checks exact Notes elements' test_os_snap_notes_column
+run_case 'macOS update assets detect pending packages and fail closed' test_os_macos_pending_assets
 run_case 'macOS fixed roots ignore environment variables' test_macos_fixed_roots_and_installer_format
+run_case 'browser and OS update helpers keep caller variables unchanged' test_variable_scopes_do_not_leak
+run_case 'OS update cancel and busy recheck omit freed-space output' test_os_update_cancel_and_busy_do_not_report_freed
 run_case 'unknown browser path fails closed as running' test_browser_unknown_path_is_running
 
 if [ "$FAILURES" -ne 0 ]; then
