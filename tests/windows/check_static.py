@@ -446,11 +446,33 @@ def _check_cleanup_menu(text: str) -> list[str]:
         if not any(pat.search(ln) for ln in code_lines):
             errs.append(f"menu key '{key}' missing expected dispatch to ':{target}'")
 
-    # Ensure keys 1 (do_preview) and 2 (do_disk_usage) never reach confirm or delete
+    # Ensure keys 1 (do_preview) and 2 (do_disk_usage) never reach confirm, clean, or menu labels
     for safe_lbl in ("do_preview", "do_disk_usage"):
         block = _extract_label_block(text, safe_lbl)
-        if re.search(r"(:_confirm_|delete_record|clean_group|\bclean\b|del\s+/|rd\s+/)", block, re.IGNORECASE):
-            errs.append(f"label ':{safe_lbl}' must not invoke confirm or delete actions")
+        if re.search(r"(:_confirm_|delete_record|clean_group|\bclean\b|\bcall\b[^\r\n]*\bmenu\b|del\s+/|rd\s+/)", block, re.IGNORECASE):
+            errs.append(f"label ':{safe_lbl}' must not invoke confirm, clean, or menu actions")
+
+    # Follow local `call :label` edges from :do_preview (excluding :menu goto)
+    visited: set[str] = set()
+    queue = ["do_preview"]
+    while queue:
+        cur = queue.pop(0)
+        if cur in visited:
+            continue
+        visited.add(cur)
+        block = _extract_label_block(text, cur)
+        for line in block.splitlines():
+            code = _strip_bat_comment(line)
+            if not code:
+                continue
+            if re.search(r'call\s+"[^"]*"\s+(?::)?(?:clean|menu)\b', code, re.IGNORECASE):
+                errs.append(f"menu 1 path (:{cur}) must not call external clean/menu action: {code.strip()}")
+            if re.search(r'call\s+:(?:_confirm_|_do_clean_)', code, re.IGNORECASE):
+                errs.append(f"menu 1 path (:{cur}) must not call confirm/clean label: {code.strip()}")
+            for m in re.finditer(r"\bcall\s+:([A-Za-z_][A-Za-z0-9_]*)\b", code, re.IGNORECASE):
+                nxt = m.group(1).lower()
+                if nxt not in visited:
+                    queue.append(nxt)
 
     return errs
 
@@ -629,6 +651,23 @@ def run_self_test() -> list[str]:
         errs_k1 = check_file(f_k1, common_dispatch)
         if not any("do_preview" in e and "confirm" in e for e in errs_k1):
             failures.append(f"self-test 'key1_delete' expected do_preview confirm error, got {errs_k1}")
+
+        # Menu 1 helper label calling external menu/clean should fail
+        sub_k1h = tmp_path / "sub_k1h"
+        sub_k1h.mkdir()
+        f_k1h = sub_k1h / "cleanup.bat"
+        f_k1h.write_bytes(
+            (
+                "@echo off\r\n"
+                + "\r\n".join(EXPECTED_MENU_LINES)
+                + f'\r\nset /p "CLEANUP_CHOICE={EXPECTED_PROMPT_SUBSTR}"\r\n'
+                + 'if "%_ch%"=="1" goto :do_preview\r\n'
+                + ":do_preview\r\ncall :_helper\r\n:_helper\r\ncall \"%LIB%\\group_browser.bat\" menu\r\n"
+            ).encode("utf-8")
+        )
+        errs_k1h = check_file(f_k1h, common_dispatch)
+        if not any("menu 1 path" in e and "_helper" in e for e in errs_k1h):
+            failures.append(f"self-test 'key1_helper_menu' expected menu 1 path error, got {errs_k1h}")
 
         # Positive self-test: escaped ^) and quoted ")" inside a block must pass
         pos_paren = tmp_path / "pos_echo_paren.bat"

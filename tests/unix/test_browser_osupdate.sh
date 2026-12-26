@@ -68,7 +68,13 @@ test_menu_contract() {
   contains "$output" '  1. Xem trước những gì có thể dọn' || return 1
   contains "$output" '  R. Xóa các báo cáo đối soát đã lưu' || return 1
   contains "$output" '  12. Thoát ứng dụng (Q - quit)' || return 1
+  if contains "$output" 'Không gồm:'; then return 1; fi
+  contains "$output" '[6/8] Cache trình duyệt' || return 1
+  contains "$output" '[7/8] Dữ liệu lớn' || return 1
+  contains "$output" '[8/8] Bản cập nhật hệ điều hành' || return 1
+  output=$(printf '3\nn\n\n12\n' | "$APP_COPY/cleanup.sh" 2>&1) || return 1
   contains "$output" 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).' || return 1
+  if contains "$output" '/8]'; then return 1; fi
   printf '1\n\n12\n' | "$APP_COPY/cleanup.sh" >/dev/null 2>&1
   printf '2\n\n12\n' | "$APP_COPY/cleanup.sh" >/dev/null 2>&1
   return 0

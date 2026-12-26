@@ -85,7 +85,8 @@ Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa v�
 
 - Prompt chính là `Chọn [1-12, R]: `. Phím `0`, chuỗi rỗng hoặc lựa chọn không hợp lệ sẽ in `Lựa chọn không hợp lệ.` và hiển thị lại menu. Phím `r`/`R` mở mục xóa báo cáo đối soát đã lưu. `q`/`Q` hoặc `12` thoát ngay lập tức.
 - **Lưu ý đổi phím từ phiên bản cũ:** `0→1`, `9→2`, `1→3`, `2→4`, `3→5`, `4→6`, `5→7`, `6→8`, `8→10`, `7→12`. Đặc biệt, phím `1` trước đây thực hiện xóa nay chỉ **xem trước**; muốn dọn toàn bộ phần an toàn dùng phím `3`.
-- Mục `1` và `3` chỉ quét các mục `4`–`8` (đánh số tiêu đề `1/5` đến `5/5`). Sau phần tổng kết, chương trình luôn ghi rõ: `Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).`
+- Mục `1` (chỉ xem trước, không xóa) quét cả 8 phần (đánh số tiêu đề `1/8` đến `8/8`): 5 phần an toàn (`4`–`8`), rồi cache trình duyệt (`9`), dữ liệu lớn (`10`) và bản cập nhật hệ điều hành (`11`). Sau phần tổng kết tách riêng phần an toàn và phần chọn riêng, chương trình ghi rõ: `Mục 3 chỉ dọn phần 1 đến 5; phần 6, 7, 8 dọn riêng ở mục 9, 10, 11.`
+- Mục `3` chỉ quét các mục `4`–`8` (đánh số tiêu đề `1/5` đến `5/5`). Sau phần tổng kết, chương trình luôn ghi rõ: `Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).`
 
 ## Phạm vi an toàn
 
@@ -158,7 +159,7 @@ Không bao gồm cache trình duyệt (đã chuyển sang mục `9`). Code, Curs
 
 ### Mục 9 — Cache trình duyệt (có cảnh báo riêng)
 
-Tách hoàn toàn khỏi mục `4` và không nằm trong mục `1`/`3` hay mục `6`. Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator).
+Tách hoàn toàn khỏi mục `4` và không nằm trong mục `3` hay mục `6` (vẫn được quét chỉ xem ở mục `1`). Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator).
 
 - **Phạm vi:** họ Chromium (Chrome, Chromium, Brave, Edge) chỉ quét `Cache`, `Code Cache`, `GPUCache` trong từng profile; Firefox chỉ quét `cache2`. Không bao giờ xóa mật khẩu, cookie, lịch sử, dấu trang, `Service Worker`, `IndexedDB`, `Local Storage` hay tiện ích mở rộng.
 - **Cảnh báo & bảo vệ tiến trình:** hiển thị cảnh báo rõ trước khi hỏi xác nhận `XOA`. Trình duyệt đang chạy sẽ bị gắn nhãn `[ĐANG CHẠY - sẽ bỏ qua]` và được kiểm tra lại ngay trước khi xóa từng đường dẫn (cơ chế fail-closed: nếu không xác định được trạng thái tiến trình thì coi như đang chạy).
@@ -187,7 +188,7 @@ Chỉ quét user hiện tại (kể cả khi chạy quyền root/Administrator).
 
 ### Mục 11 — Bản cập nhật hệ điều hành (có cảnh báo riêng)
 
-Hiển thị dung lượng và ghi chú cho từng mục cập nhật. Không nằm trong mục `1`/`3`.
+Hiển thị dung lượng và ghi chú cho từng mục cập nhật. Không nằm trong mục `3` (vẫn được quét chỉ xem ở mục `1`, không tính vào tổng dung lượng).
 
 - **Yêu cầu quyền:** nếu không chạy quyền root/Administrator, công cụ vẫn liệt kê danh sách nhưng in `Cần chạy bằng quyền root/Administrator để dọn các mục này.` và không cho chọn xóa.
 - **Kiểm tra hệ điều hành đang bận cập nhật:** nếu phát hiện đang tải/cài đặt bản cập nhật hoặc chờ khởi động lại (hoặc kiểm tra bị lỗi — fail-closed), công cụ in `Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.` và không cho chọn xóa. Kiểm tra được chạy lại ngay trước từng thao tác.
@@ -219,7 +220,8 @@ Trong mục `11`, các mục dưới đây **chỉ hiển thị thông tin/dung 
 
 Khi chạy quét các mục `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8` (kể cả bước thư mục dự án trong thùng rác), `9`, `10`, `11`, công cụ ghi danh sách chi tiết vào thư mục báo cáo riêng thay vì chỉ in trên màn hình.
 
-- Với các mục `1`, `3`, `4`, `5`, `6`, `7`, `8` (phần dọn thông thường): trên màn hình chỉ hiển thị tiêu đề, tổng dung lượng, số mục, tên file chi tiết và đường dẫn thư mục báo cáo (trước bước xác nhận xóa `y/N`).
+- Với mục `1` (chỉ xem): quét 8 phần `1/8`–`8/8`, trên màn hình chỉ hiển thị tiêu đề, tổng từng phần, tên file chi tiết (không in đường dẫn) và đường dẫn thư mục báo cáo.
+- Với các mục `3`, `4`, `5`, `6`, `7`, `8` (phần dọn thông thường): trên màn hình chỉ hiển thị tiêu đề, tổng dung lượng, số mục, tên file chi tiết và đường dẫn thư mục báo cáo (trước bước xác nhận xóa `y/N`).
 - Với mục `2`: màn hình chỉ hiển thị 3 thư mục con lớn nhất mỗi gốc và đường dẫn thư mục báo cáo (hoặc 10 mục mỗi gốc nếu không ghi được file).
 - Với các mục `9`, `10`, `11` và bước thư mục dự án trong thùng rác của mục `8`: danh sách **vẫn giữ trên màn hình** để bạn chọn mục, kèm đường dẫn thư mục báo cáo trước lời nhắc chọn (riêng bước dự án trong mục `8` chỉ in thêm `  Chi tiết: du-an-trong-thung-rac.txt` vì đường dẫn đã in trước đó). Nếu không tìm thấy mục nào, công cụ không tạo thư mục báo cáo.
 
@@ -247,10 +249,10 @@ Mỗi lần quét tạo một thư mục mới theo dạng `<root>/yyyymmdd/hhmm
 - `5-thung-rac.txt` — thùng rác
 - `du-an-trong-thung-rac.txt` — thư mục dự án trong thùng rác (mục `8`, lưu cùng thư mục phiên của mục `8`)
 - `xem-thu-muc-lon.txt` — toàn bộ thư mục con trực tiếp mỗi gốc và cảnh báo thiếu quyền (mục `2`)
-- `cache-trinh-duyet.txt` — danh sách trình duyệt kèm các thư mục cache và dung lượng (mục `9`)
-- `du-lieu-lon.txt` — danh sách dữ liệu lớn kèm ghi chú (mục `10`)
-- `cap-nhat-he-dieu-hanh.txt` — danh sách bản cập nhật hệ điều hành và các mục chỉ xem (mục `11`)
-- `tong-ket.txt` — số mục, dung lượng từng phần và tổng kết chung (mục `1`, `3`–`8`)
+- `cache-trinh-duyet.txt` — danh sách trình duyệt kèm các thư mục cache và dung lượng (mục `1` phần `6/8` và mục `9`)
+- `du-lieu-lon.txt` — danh sách dữ liệu lớn kèm ghi chú (mục `1` phần `7/8` và mục `10`)
+- `cap-nhat-he-dieu-hanh.txt` — danh sách bản cập nhật hệ điều hành và các mục chỉ xem (mục `1` phần `8/8` và mục `11`)
+- `tong-ket.txt` — số mục, dung lượng từng phần và tổng kết chung (mục `1` gồm cả 8 phần tách phần an toàn/chọn riêng; mục `3`–`8`)
 - `ket-qua-xoa.txt` — chỉ tạo khi bạn xác nhận xóa; lưu từng dòng `[ĐÃ XÓA]`/`[BỎ QUA]`/`[LỖI]` (kèm lý do như `[BỎ QUA - ĐANG CHẠY]` hoặc hệ điều hành đang bận cập nhật) và dung lượng đã giải phóng. Ở mục `8`, bước xóa thư mục dự án sẽ ghi nối (append) vào cuối file `ket-qua-xoa.txt` đã có, không ghi đè.
 
 Nếu không thể tạo thư mục hoặc ghi file báo cáo (hoặc phát hiện symlink/reparse point), công cụ sẽ in cảnh báo và tự động quay về hiển thị toàn bộ danh sách trực tiếp trên màn hình để bạn vẫn xem được trước khi xác nhận (mục `2` quay về hiển thị 10 thư mục con lớn nhất mỗi gốc). Kết quả lệnh hệ thống ở mục `11` (`apt-get`, `Dism.exe`...) vẫn hiển thị trực tiếp trên màn hình.

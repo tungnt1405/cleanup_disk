@@ -6,8 +6,10 @@ set "_A=%~1"
 if "%_A:~0,1%"==":" set "_A=%_A:~1%"
 if /i "%_A%"=="scan" goto :scan
 if /i "%_A%"=="is_busy" goto :is_busy
+if /i "%_A%"=="build_report" goto :build_report
+if /i "%_A%"=="preview" goto :preview
 if /i "%_A%"=="menu" goto :menu
-echo Cách dùng: call "%~f0" scan hoặc is_busy hoặc menu
+echo Cách dùng: call "%~f0" scan hoặc is_busy hoặc build_report hoặc preview hoặc menu
 exit /b 2
 
 :scan
@@ -35,20 +37,55 @@ if errorlevel 1 exit /b 1
 powershell -NoProfile -NonInteractive -Command "try { if(Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending' -ErrorAction Stop){ exit 0 }; if(Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired' -ErrorAction Stop){ exit 0 }; $procs=@(Get-Process -ErrorAction Stop | ForEach-Object { $_.ProcessName.ToLowerInvariant() }); foreach($n in @('tiworker','setuphost','dism')){ if($procs -contains $n){ exit 0 } }; exit 10 } catch { exit 1 }" >nul 2>nul
 exit /b %errorlevel%
 
+:build_report
+set "CLEANUP_OSU_COUNT=0"
+set "CLEANUP_OSU_REPORT_COUNT=0"
+set "CLEANUP_OSU_SHOW=%~1"
+if not defined CLEANUP_OSU_SHOW set "CLEANUP_OSU_SHOW=0"
+if not defined CLEANUP_DIR exit /b 0
+set "CLEANUP_OSU_REPORT_BODY=%CLEANUP_DIR%\osu_report_body.tmp"
+set "CLEANUP_OSU_META=%CLEANUP_DIR%\osu_meta.tmp"
+if exist "%CLEANUP_OSU_REPORT_BODY%" del /f /q "%CLEANUP_OSU_REPORT_BODY%" >nul 2>nul
+if exist "%CLEANUP_OSU_META%" del /f /q "%CLEANUP_OSU_META%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_OSU_LIST; $rf=$env:CLEANUP_OSU_REPORT; $show=($env:CLEANUP_OSU_SHOW -eq '1'); $enc=New-Object System.Text.UTF8Encoding($false); function Fmt($b){ if($b -eq -1){ return 'chưa rõ' }; if($b -eq -2){ return 'không đọc được' }; $d=[double]$b; if($d -lt 0){ $d=0 }; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; $al=@(); if((-not [string]::IsNullOrEmpty($f)) -and (Test-Path -LiteralPath $f)){ $al=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; $rl=@(); if((-not [string]::IsNullOrEmpty($rf)) -and (Test-Path -LiteralPath $rf)){ $rl=@([IO.File]::ReadAllLines($rf,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($al.Count -eq 0 -and $rl.Count -eq 0){ exit 3 }; $body=New-Object System.Collections.ArrayList; foreach($ln in $al){ $fl=$ln -split '\t',5; if($fl.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($fl[1],[ref]$sz); $l1='  ['+$fl[0]+'] '+(Fmt $sz)+'  '+$fl[3]; $l2='      '+$fl[4]; if($show){ Write-Output $l1; Write-Output $l2 }; [void]$body.Add($l1); [void]$body.Add($l2) }; if($rl.Count -gt 0){ if($show){ Write-Output 'Chỉ xem, không xóa:' }; [void]$body.Add('Chỉ xem, không xóa:'); foreach($ln in $rl){ $fl=$ln -split '\t',3; if($fl.Count -lt 3){continue}; [long]$sz=0; [void][long]::TryParse($fl[0],[ref]$sz); $r1='  '+(Fmt $sz)+'  '+$fl[1]; $r2='      '+$fl[2]; if($show){ Write-Output $r1; Write-Output $r2 }; [void]$body.Add($r1); [void]$body.Add($r2) } }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_OSU_REPORT_BODY,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_OSU_META,($al.Count.ToString()+'|'+$rl.Count.ToString()),$enc); exit 0"
+if errorlevel 3 exit /b 0
+if exist "%CLEANUP_OSU_META%" for /f "usebackq tokens=1,2 delims=|" %%A in ("%CLEANUP_OSU_META%") do (
+  set "CLEANUP_OSU_COUNT=%%A"
+  set "CLEANUP_OSU_REPORT_COUNT=%%B"
+)
+exit /b 0
+
+:preview
+call :build_report 0
+set "_op_wrote=0"
+if "%CLEANUP_OSU_COUNT%"=="0" if "%CLEANUP_OSU_REPORT_COUNT%"=="0" goto :_op_print_total
+if not "%CLEANUP_REPORT_ACTIVE%"=="1" goto :_op_fallback
+set "CLEANUP_PS_TITLE=BẢN CẬP NHẬT HỆ ĐIỀU HÀNH"
+set "CLEANUP_PS_COUNT=%CLEANUP_OSU_COUNT%"
+set "CLEANUP_PS_TOTAL="
+set "CLEANUP_PS_BODY_FILE=%CLEANUP_OSU_REPORT_BODY%"
+call "%~dp0report.bat" :write_file "cap-nhat-he-dieu-hanh.txt"
+if not errorlevel 1 set "_op_wrote=1"
+if "%_op_wrote%"=="1" goto :_op_print_total
+:_op_fallback
+if exist "%CLEANUP_OSU_REPORT_BODY%" powershell -NoProfile -NonInteractive -Command "foreach($ln in [IO.File]::ReadAllLines($env:CLEANUP_OSU_REPORT_BODY,[Text.Encoding]::UTF8)){ Write-Output $ln }"
+:_op_print_total
+echo   Tổng phần %CLEANUP_PREVIEW_POS%/%CLEANUP_PREVIEW_TOT%: %CLEANUP_OSU_COUNT% mục, chưa tính vào tổng dung lượng
+if "%_op_wrote%"=="1" echo   Chi tiết: cap-nhat-he-dieu-hanh.txt
+call :is_busy
+if not "%errorlevel%"=="10" echo Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.
+exit /b 0
+
 :menu
 call "%~dp0report.bat" :reset
 echo [1/1] Bản cập nhật hệ điều hành
 call :scan
 if not defined CLEANUP_OSU_LIST exit /b 0
-set "CLEANUP_OSU_REPORT_BODY=%CLEANUP_DIR%\osu_report_body.tmp"
-set "CLEANUP_OSU_META=%CLEANUP_DIR%\osu_meta.tmp"
-if exist "%CLEANUP_OSU_REPORT_BODY%" del /f /q "%CLEANUP_OSU_REPORT_BODY%" >nul 2>nul
-if exist "%CLEANUP_OSU_META%" del /f /q "%CLEANUP_OSU_META%" >nul 2>nul
-powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_OSU_LIST; $rf=$env:CLEANUP_OSU_REPORT; $enc=New-Object System.Text.UTF8Encoding($false); function Fmt($b){ if($b -eq -1){ return 'chưa rõ' }; if($b -eq -2){ return 'không đọc được' }; $d=[double]$b; if($d -lt 0){ $d=0 }; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; $al=@(); if(Test-Path -LiteralPath $f){ $al=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; $rl=@(); if(Test-Path -LiteralPath $rf){ $rl=@([IO.File]::ReadAllLines($rf,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($al.Count -eq 0 -and $rl.Count -eq 0){ exit 3 }; $body=New-Object System.Collections.ArrayList; foreach($ln in $al){ $fl=$ln -split '\t',5; if($fl.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($fl[1],[ref]$sz); $l1='  ['+$fl[0]+'] '+(Fmt $sz)+'  '+$fl[3]; $l2='      '+$fl[4]; Write-Output $l1; Write-Output $l2; [void]$body.Add($l1); [void]$body.Add($l2) }; if($rl.Count -gt 0){ Write-Output 'Chỉ xem, không xóa:'; [void]$body.Add('Chỉ xem, không xóa:'); foreach($ln in $rl){ $fl=$ln -split '\t',3; if($fl.Count -lt 3){continue}; [long]$sz=0; [void][long]::TryParse($fl[0],[ref]$sz); $r1='  '+(Fmt $sz)+'  '+$fl[1]; $r2='      '+$fl[2]; Write-Output $r1; Write-Output $r2; [void]$body.Add($r1); [void]$body.Add($r2) } }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_OSU_REPORT_BODY,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_OSU_META,$al.Count.ToString(),$enc); if($al.Count -eq 0){ exit 4 }"
-set "_om_rc=%errorlevel%"
-if "%_om_rc%"=="3" goto :om_empty
-set "_om_cnt=0"
-if exist "%CLEANUP_OSU_META%" for /f "usebackq delims=" %%A in ("%CLEANUP_OSU_META%") do set "_om_cnt=%%A"
+call :build_report 1
+set "_om_cnt=%CLEANUP_OSU_COUNT%"
+if "%CLEANUP_OSU_COUNT%"=="0" if "%CLEANUP_OSU_REPORT_COUNT%"=="0" goto :om_empty
+set "_om_rc=0"
+if "%CLEANUP_OSU_COUNT%"=="0" set "_om_rc=4"
 call "%~dp0report.bat" :begin
 if errorlevel 1 goto :om_after_report
 set "CLEANUP_PS_TITLE=BẢN CẬP NHẬT HỆ ĐIỀU HÀNH"
