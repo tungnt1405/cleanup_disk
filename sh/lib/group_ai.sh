@@ -136,7 +136,12 @@ group_ai_reset() {
     rm -f -- \
       "$CLEANUP_DIR/group_ai.skipped" \
       "$CLEANUP_DIR/group_ai.checked" \
-      "$CLEANUP_DIR/group_ai.has_chats" 2>/dev/null || true
+      "$CLEANUP_DIR/group_ai.has_chats" \
+      "$CLEANUP_DIR/group_ai.oc_info" \
+      "$CLEANUP_DIR/group_ai.oc_v2_roots" \
+      "$CLEANUP_DIR/group_ai.oc_v2_members" \
+      "$CLEANUP_DIR/group_ai.oc_leg_ids" \
+      "$CLEANUP_DIR/group_ai.oc_has_legacy" 2>/dev/null || true
   fi
   return 0
 }
@@ -895,6 +900,7 @@ group_ai_scan() {
       _gai_scan_home "$h" 0 "$os" "$days"
     done
   fi
+  _gai_oc_scan "$cur" "$os" "$days"
   return 0
 }
 
@@ -1304,46 +1310,48 @@ _gai_log_result() {
 
 group_ai_clean() {
   local del_file="" sz kind grp p main ok line
-  [ -f "$MANIFEST" ] || return 0
-  if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
-    del_file="$CLEANUP_DIR/group_ai.deleted_mains"
-    : > "$del_file" 2>/dev/null || del_file=""
-  fi
-  while IFS=$'\t' read -r -d '' sz kind grp p; do
-    [ "$grp" = "3" ] || continue
-    if group_ai_blocked "$p"; then
-      CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
-      _gai_log_result "  [BỎ QUA - ĐANG CHẠY] $(sanitize_display "$p")"
-      continue
+  if [ -f "$MANIFEST" ]; then
+    if [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ]; then
+      del_file="$CLEANUP_DIR/group_ai.deleted_mains"
+      : > "$del_file" 2>/dev/null || del_file=""
     fi
-    ok=0
-    if main=$(_gai_sidecar_main "$p"); then
-      if _gai_sidecar_allowed_with_deleted "$p" "$main" "$del_file"; then
+    while IFS=$'\t' read -r -d '' sz kind grp p; do
+      [ "$grp" = "3" ] || continue
+      if group_ai_blocked "$p"; then
+        CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+        _gai_log_result "  [BỎ QUA - ĐANG CHẠY] $(sanitize_display "$p")"
+        continue
+      fi
+      ok=0
+      if main=$(_gai_sidecar_main "$p"); then
+        if _gai_sidecar_allowed_with_deleted "$p" "$main" "$del_file"; then
+          ok=1
+        fi
+      elif group_ai_allowed "$p"; then
         ok=1
       fi
-    elif group_ai_allowed "$p"; then
-      ok=1
-    fi
-    if [ "$ok" -ne 1 ]; then
-      CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
-      _gai_log_result "  [BỎ QUA] $(sanitize_display "$p")"
-      continue
-    fi
-    if safe_delete "$p" "$kind" ""; then
-      if [ "$kind" = "file" ] && [ -n "$del_file" ]; then
-        printf '%s\n' "$p" >> "$del_file" 2>/dev/null || true
+      if [ "$ok" -ne 1 ]; then
+        CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+        _gai_log_result "  [BỎ QUA] $(sanitize_display "$p")"
+        continue
       fi
-      case "$sz" in
-        ''|*[!0-9]*) sz=0 ;;
-      esac
-      CLEAN_FREED=$(( ${CLEAN_FREED:-0} + sz ))
-      CLEAN_DEL_COUNT=$(( ${CLEAN_DEL_COUNT:-0} + 1 ))
-      _gai_log_result "  [ĐÃ XÓA] $(sanitize_display "$p")"
-    else
-      CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
-      _gai_log_result "  [LỖI] $(sanitize_display "$p")"
-    fi
-  done < "$MANIFEST"
+      if safe_delete "$p" "$kind" ""; then
+        if [ "$kind" = "file" ] && [ -n "$del_file" ]; then
+          printf '%s\n' "$p" >> "$del_file" 2>/dev/null || true
+        fi
+        case "$sz" in
+          ''|*[!0-9]*) sz=0 ;;
+        esac
+        CLEAN_FREED=$(( ${CLEAN_FREED:-0} + sz ))
+        CLEAN_DEL_COUNT=$(( ${CLEAN_DEL_COUNT:-0} + 1 ))
+        _gai_log_result "  [ĐÃ XÓA] $(sanitize_display "$p")"
+      else
+        CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
+        _gai_log_result "  [LỖI] $(sanitize_display "$p")"
+      fi
+    done < "$MANIFEST"
+  fi
+  _gai_oc_clean
   return 0
 }
 
@@ -1394,6 +1402,669 @@ group_ai_zero_roots() {
       [ -n "$h" ] || continue
       _gai_print_zero_roots_home "$h" 0 "$os"
     done
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# OpenCode opencode.db (session_v2 + legacy session)
+# ---------------------------------------------------------------------------
+_GAI_OC_COMPACT_MIN_BYTES=20971520
+_GAI_OC_CMD_TIMEOUT=60
+
+_gai_oc_uri_encode() {
+  local s="${1:-}" out="" ch
+  local i=0 len=${#s}
+  while [ "$i" -lt "$len" ]; do
+    ch="${s:$i:1}"
+    case "$ch" in
+      '%') out="${out}%25" ;;
+      '?') out="${out}%3f" ;;
+      '#') out="${out}%23" ;;
+      ' ') out="${out}%20" ;;
+      *) out="${out}${ch}" ;;
+    esac
+    i=$((i + 1))
+  done
+  printf '%s' "$out"
+}
+
+_gai_oc_valid_id() {
+  local id="${1:-}" rest
+  local LC_ALL=C
+  case "$id" in
+    ses_?*)
+      rest="${id#ses_}"
+      case "$rest" in
+        *[!A-Za-z0-9]*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+_gai_oc_sql_ro() {
+  local db="$1" sql="$2" uri
+  uri="file:$(_gai_oc_uri_encode "$db")?mode=ro"
+  {
+    printf '.timeout 5000\n'
+    printf '%s\n' "$sql"
+  } | sqlite3 -batch -noheader "$uri"
+}
+
+_gai_oc_sql_rw() {
+  local db="$1" sql="$2"
+  {
+    printf '.timeout 5000\n'
+    printf '%s\n' "$sql"
+  } | sqlite3 -batch -noheader "$db"
+}
+
+_gai_oc_file_bytes() {
+  local f="${1:-}" sz
+  [ -f "$f" ] || { printf '0\n'; return 0; }
+  sz=$(path_size_bytes "$f" 2>/dev/null) || sz=0
+  case "$sz" in
+    ''|*[!0-9]*) sz=0 ;;
+  esac
+  printf '%s\n' "$sz"
+}
+
+_gai_oc_total_bytes() {
+  local db="$1" b w
+  b=$(_gai_oc_file_bytes "$db")
+  w=$(_gai_oc_file_bytes "${db}-wal")
+  printf '%s\n' "$(( b + w ))"
+}
+
+_gai_oc_avail_bytes() {
+  local dir="$1" out avail
+  command -v df >/dev/null 2>&1 || { printf '0\n'; return 1; }
+  out=$(df -kP "$dir" 2>/dev/null) || { printf '0\n'; return 1; }
+  avail=$(printf '%s\n' "$out" | awk 'NR == 2 { print $4 }')
+  case "$avail" in
+    ''|*[!0-9]*) printf '0\n'; return 1 ;;
+  esac
+  printf '%s\n' "$(( avail * 1024 ))"
+}
+
+_gai_oc_run_with_timeout() {
+  local limit="${1:-60}"
+  shift
+  local pid rc=0 ticks=0 max_ticks
+  case "$limit" in
+    ''|*[!0-9]*) limit=60 ;;
+  esac
+  max_ticks=$(( limit * 5 ))
+  "$@" </dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$ticks" -ge "$max_ticks" ]; then
+      kill -TERM "$pid" 2>/dev/null || true
+      sleep 1
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      return 124
+    fi
+    sleep 0.2 2>/dev/null || sleep 1
+    ticks=$((ticks + 1))
+  done
+  wait "$pid" 2>/dev/null
+  rc=$?
+  return "$rc"
+}
+
+_gai_oc_db_path() {
+  local home="${1:-}" os="${2:-Linux}" p1 p2
+  [ -n "$home" ] || return 1
+  p1="$home/.local/share/opencode/opencode.db"
+  if [ -e "$p1" ] || [ -L "$p1" ]; then
+    printf '%s\n' "$p1"
+    return 0
+  fi
+  if [ "$os" = "Linux" ]; then
+    case "${XDG_DATA_HOME:-}" in
+      /*)
+        p2="${XDG_DATA_HOME%/}/opencode/opencode.db"
+        if [ -e "$p2" ] || [ -L "$p2" ]; then
+          printf '%s\n' "$p2"
+          return 0
+        fi
+        ;;
+    esac
+  fi
+  return 1
+}
+
+_gai_oc_has_cols() {
+  local db="$1" tbl="$2" info
+  info=$(_gai_oc_sql_ro "$db" "PRAGMA table_info(${tbl});" 2>/dev/null) || return 1
+  [ -n "$info" ] || return 1
+  printf '%s\n' "$info" | awk -F'|' '
+    $2 == "id" { h_id = 1 }
+    $2 == "parent_id" { h_p = 1 }
+    $2 == "time_updated" { h_t = 1 }
+    END { exit (h_id && h_p && h_t ? 0 : 1) }
+  '
+}
+
+_gai_oc_table_exists() {
+  local db="$1" tbl="$2" res
+  res=$(_gai_oc_sql_ro "$db" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='${tbl}' LIMIT 1;" 2>/dev/null) || return 1
+  [ "$res" = "1" ]
+}
+
+_gai_oc_write_info() {
+  local mode="$1" db="$2" count="$3" est="$4" free_b="$5" line="$6"
+  [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ] || return 0
+  {
+    printf 'mode=%s\n' "$mode"
+    printf 'db=%s\n' "$db"
+    printf 'count=%s\n' "$count"
+    printf 'est_bytes=%s\n' "$est"
+    printf 'free_bytes=%s\n' "$free_b"
+    printf 'line=%s\n' "$line"
+  } > "$CLEANUP_DIR/group_ai.oc_info" 2>/dev/null || true
+}
+
+_gai_oc_read_info_key() {
+  local key="$1" f="${CLEANUP_DIR:-}/group_ai.oc_info"
+  [ -n "$f" ] && [ -f "$f" ] || return 1
+  awk -v k="$key=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$f"
+}
+
+_gai_oc_preflight() {
+  local db="$1" uid owner total_b avail_b ic
+  _GAI_OC_SKIP_REASON=""
+  _GAI_OC_SKIP_RUNNING=0
+  if [ ! -e "$db" ] && [ ! -L "$db" ]; then
+    return 2
+  fi
+  uid=$(id -u 2>/dev/null || printf '0')
+  if [ "$uid" = "0" ] || [ "${CLEANUP_ELEVATED:-0}" = "1" ]; then
+    _GAI_OC_SKIP_REASON="đang chạy quyền root"
+    return 1
+  fi
+  if [ -L "$db" ] || ! path_no_symlink "$db"; then
+    _GAI_OC_SKIP_REASON="file cơ sở dữ liệu là symlink"
+    return 1
+  fi
+  if [ ! -f "$db" ]; then
+    _GAI_OC_SKIP_REASON="không phải file thường"
+    return 1
+  fi
+  owner=$(path_owner_uid "$db" 2>/dev/null) || owner=""
+  if [ -z "$owner" ] || [ "$owner" != "$uid" ]; then
+    _GAI_OC_SKIP_REASON="file không thuộc chủ sở hữu hiện tại"
+    return 1
+  fi
+  if _gai_agent_running_cached opencode; then
+    _GAI_OC_SKIP_RUNNING=1
+    _gai_mark_skipped opencode
+    return 1
+  fi
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    _GAI_OC_SKIP_REASON="thiếu lệnh sqlite3"
+    return 1
+  fi
+  if ! command -v opencode >/dev/null 2>&1; then
+    _GAI_OC_SKIP_REASON="thiếu lệnh opencode"
+    return 1
+  fi
+  total_b=$(_gai_oc_total_bytes "$db")
+  avail_b=$(_gai_oc_avail_bytes "$(dirname "$db")") || avail_b=0
+  if [ "$avail_b" -lt "$(( total_b * 2 ))" ]; then
+    _GAI_OC_SKIP_REASON="dung lượng trống nhỏ hơn 2 lần kích thước DB"
+    return 1
+  fi
+  ic=$(_gai_oc_sql_ro "$db" "PRAGMA integrity_check;" 2>/dev/null) || ic=""
+  if [ "$ic" != "ok" ]; then
+    _GAI_OC_SKIP_REASON="kiểm tra integrity_check không đạt"
+    return 1
+  fi
+  if ! _gai_oc_has_cols "$db" "session_v2"; then
+    _GAI_OC_SKIP_REASON="cấu trúc bảng không đúng mong đợi (session_v2)"
+    return 1
+  fi
+  if _gai_oc_table_exists "$db" "session"; then
+    if ! _gai_oc_has_cols "$db" "session"; then
+      _GAI_OC_SKIP_REASON="cấu trúc bảng không đúng mong đợi (session)"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+_gai_oc_sum_child_bytes() {
+  local db="$1" tbl="$2" ids_file="$3" sum=0 sqlf first id
+  [ -s "$ids_file" ] || { printf '0\n'; return 0; }
+  _gai_oc_table_exists "$db" "$tbl" || { printf '0\n'; return 0; }
+  sqlf=$(mktemp "${CLEANUP_DIR:-/tmp}/gai_oc_sum.XXXXXX") || { printf '0\n'; return 0; }
+  {
+    printf '.timeout 5000\n'
+    printf 'SELECT COALESCE(SUM(length(CAST(data AS BLOB))), 0) FROM %s WHERE session_id IN (' "$tbl"
+    first=1
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      _gai_oc_valid_id "$id" || continue
+      if [ "$first" -eq 1 ]; then
+        printf "'%s'" "$id"
+        first=0
+      else
+        printf ",'%s'" "$id"
+      fi
+    done < "$ids_file"
+    printf ');\n'
+  } > "$sqlf"
+  if [ "$first" -eq 1 ]; then
+    rm -f -- "$sqlf" 2>/dev/null || true
+    printf '0\n'
+    return 0
+  fi
+  sum=$(sqlite3 -batch -noheader "file:$(_gai_oc_uri_encode "$db")?mode=ro" < "$sqlf" 2>/dev/null) || sum=0
+  rm -f -- "$sqlf" 2>/dev/null || true
+  case "$sum" in
+    ''|*[!0-9]*) sum=0 ;;
+  esac
+  printf '%s\n' "$sum"
+}
+
+_gai_oc_compute_selection() {
+  local db="$1" days="$2"
+  local now_sec cutoff_ms pg_size fl_cnt free_bytes
+  local v2_raw v2_roots_f v2_mem_f v2_ids_f leg_raw leg_ids_f bad_roots_f
+  local r id row_b=0 b1=0 b2=0 b3=0 b4=0 has_leg=0
+  local v2_cnt=0 leg_only_cnt=0
+
+  v2_roots_f="$CLEANUP_DIR/group_ai.oc_v2_roots"
+  v2_mem_f="$CLEANUP_DIR/group_ai.oc_v2_members"
+  v2_ids_f="$CLEANUP_DIR/group_ai.oc_v2_ids"
+  leg_ids_f="$CLEANUP_DIR/group_ai.oc_leg_ids"
+  bad_roots_f="$CLEANUP_DIR/group_ai.oc_bad_roots"
+  : > "$v2_roots_f"
+  : > "$v2_mem_f"
+  : > "$v2_ids_f"
+  : > "$leg_ids_f"
+  : > "$bad_roots_f"
+  rm -f -- "$CLEANUP_DIR/group_ai.oc_has_legacy" 2>/dev/null || true
+
+  now_sec=$(date +%s) || return 1
+  cutoff_ms=$(( (now_sec - days * 86400) * 1000 ))
+
+  pg_size=$(_gai_oc_sql_ro "$db" "PRAGMA page_size;" 2>/dev/null) || return 1
+  fl_cnt=$(_gai_oc_sql_ro "$db" "PRAGMA freelist_count;" 2>/dev/null) || return 1
+  case "$pg_size" in ''|*[!0-9]*) pg_size=0 ;; esac
+  case "$fl_cnt" in ''|*[!0-9]*) fl_cnt=0 ;; esac
+  free_bytes=$(( pg_size * fl_cnt ))
+
+  v2_raw=$(_gai_oc_sql_ro "$db" "
+WITH RECURSIVE tree(root_id, id, time_updated) AS (
+  SELECT id, id, time_updated FROM session_v2
+  WHERE parent_id IS NULL OR parent_id = '' OR parent_id NOT IN (SELECT id FROM session_v2)
+  UNION
+  SELECT t.root_id, s.id, s.time_updated
+  FROM session_v2 s JOIN tree t ON s.parent_id = t.id
+),
+old_roots AS (
+  SELECT root_id FROM tree
+  GROUP BY root_id
+  HAVING COUNT(*) = SUM(CASE WHEN time_updated IS NOT NULL AND time_updated < ${cutoff_ms} THEN 1 ELSE 0 END)
+)
+SELECT
+  CASE WHEN substr(t.root_id,1,4)='ses_' AND length(t.root_id)>4 AND substr(t.root_id,5) NOT GLOB '*[^A-Za-z0-9]*' THEN t.root_id ELSE '__INVALID__' END
+  || char(9) ||
+  CASE WHEN substr(t.id,1,4)='ses_' AND length(t.id)>4 AND substr(t.id,5) NOT GLOB '*[^A-Za-z0-9]*' THEN t.id ELSE '__INVALID__' END
+FROM tree t JOIN old_roots o ON t.root_id = o.root_id
+ORDER BY t.root_id, t.id;" 2>/dev/null) || return 1
+
+  if [ -n "$v2_raw" ]; then
+    while IFS=$'\t' read -r r id; do
+      [ -n "$r" ] || continue
+      if [ "$r" = "__INVALID__" ] || [ "$id" = "__INVALID__" ]; then
+        if _gai_oc_valid_id "$r"; then
+          printf '%s\n' "$r" >> "$bad_roots_f"
+        fi
+        continue
+      fi
+      if ! _gai_oc_valid_id "$r" || ! _gai_oc_valid_id "$id"; then
+        if _gai_oc_valid_id "$r"; then
+          printf '%s\n' "$r" >> "$bad_roots_f"
+        fi
+        continue
+      fi
+    done <<EOF
+$v2_raw
+EOF
+    while IFS=$'\t' read -r r id; do
+      [ -n "$r" ] || continue
+      _gai_oc_valid_id "$r" && _gai_oc_valid_id "$id" || continue
+      if [ -s "$bad_roots_f" ] && grep -Fxq -e "$r" "$bad_roots_f" 2>/dev/null; then
+        continue
+      fi
+      printf '%s\t%s\n' "$r" "$id" >> "$v2_mem_f"
+      if ! grep -Fxq -e "$r" "$v2_roots_f" 2>/dev/null; then
+        printf '%s\n' "$r" >> "$v2_roots_f"
+        v2_cnt=$((v2_cnt + 1))
+      fi
+      if ! grep -Fxq -e "$id" "$v2_ids_f" 2>/dev/null; then
+        printf '%s\n' "$id" >> "$v2_ids_f"
+      fi
+    done <<EOF
+$v2_raw
+EOF
+  fi
+
+  if _gai_oc_table_exists "$db" "session"; then
+    has_leg=1
+    : > "$CLEANUP_DIR/group_ai.oc_has_legacy"
+    local leg_bad_f="$CLEANUP_DIR/group_ai.oc_leg_bad"
+    local leg_roots_f="$CLEANUP_DIR/group_ai.oc_leg_roots"
+    : > "$leg_bad_f"
+    : > "$leg_roots_f"
+    leg_raw=$(_gai_oc_sql_ro "$db" "
+WITH RECURSIVE v2_tree(root_id, id, time_updated) AS (
+  SELECT id, id, time_updated FROM session_v2
+  WHERE parent_id IS NULL OR parent_id = '' OR parent_id NOT IN (SELECT id FROM session_v2)
+  UNION
+  SELECT t.root_id, s.id, s.time_updated
+  FROM session_v2 s JOIN v2_tree t ON s.parent_id = t.id
+),
+v2_old_roots AS (
+  SELECT root_id FROM v2_tree
+  GROUP BY root_id
+  HAVING COUNT(*) = SUM(CASE WHEN time_updated IS NOT NULL AND time_updated < ${cutoff_ms} THEN 1 ELSE 0 END)
+),
+v2_kept AS (
+  SELECT id FROM v2_tree WHERE root_id NOT IN (SELECT root_id FROM v2_old_roots)
+),
+leg_tree(root_id, id, time_updated) AS (
+  SELECT id, id, time_updated FROM session
+  WHERE parent_id IS NULL OR parent_id = '' OR parent_id NOT IN (SELECT id FROM session)
+  UNION
+  SELECT t.root_id, s.id, s.time_updated
+  FROM session s JOIN leg_tree t ON s.parent_id = t.id
+),
+leg_old_roots AS (
+  SELECT root_id FROM leg_tree
+  GROUP BY root_id
+  HAVING COUNT(*) = SUM(CASE WHEN time_updated IS NOT NULL AND time_updated < ${cutoff_ms} THEN 1 ELSE 0 END)
+     AND SUM(CASE WHEN id IN (SELECT id FROM v2_kept) THEN 1 ELSE 0 END) = 0
+)
+SELECT
+  CASE WHEN substr(t.root_id,1,4)='ses_' AND length(t.root_id)>4 AND substr(t.root_id,5) NOT GLOB '*[^A-Za-z0-9]*' THEN t.root_id ELSE '__INVALID__' END
+  || char(9) ||
+  CASE WHEN substr(t.id,1,4)='ses_' AND length(t.id)>4 AND substr(t.id,5) NOT GLOB '*[^A-Za-z0-9]*' THEN t.id ELSE '__INVALID__' END
+FROM leg_tree t JOIN leg_old_roots o ON t.root_id = o.root_id
+ORDER BY t.root_id, t.id;" 2>/dev/null) || return 1
+
+    if [ -n "$leg_raw" ]; then
+      while IFS=$'\t' read -r r id; do
+        [ -n "$r" ] || continue
+        if ! _gai_oc_valid_id "$r" || ! _gai_oc_valid_id "$id"; then
+          if _gai_oc_valid_id "$r"; then
+            printf '%s\n' "$r" >> "$leg_bad_f"
+          fi
+        fi
+      done <<EOF
+$leg_raw
+EOF
+      while IFS=$'\t' read -r r id; do
+        [ -n "$r" ] || continue
+        _gai_oc_valid_id "$r" && _gai_oc_valid_id "$id" || continue
+        if [ -s "$leg_bad_f" ] && grep -Fxq -e "$r" "$leg_bad_f" 2>/dev/null; then
+          continue
+        fi
+        if ! grep -Fxq -e "$r" "$leg_roots_f" 2>/dev/null; then
+          printf '%s\n' "$r" >> "$leg_roots_f"
+          if ! grep -Fxq -e "$r" "$v2_roots_f" 2>/dev/null; then
+            leg_only_cnt=$((leg_only_cnt + 1))
+          fi
+        fi
+        if ! grep -Fxq -e "$id" "$leg_ids_f" 2>/dev/null; then
+          printf '%s\n' "$id" >> "$leg_ids_f"
+        fi
+      done <<EOF
+$leg_raw
+EOF
+    fi
+    rm -f -- "$leg_bad_f" "$leg_roots_f" 2>/dev/null || true
+  fi
+  rm -f -- "$bad_roots_f" 2>/dev/null || true
+
+  b1=$(_gai_oc_sum_child_bytes "$db" "session_message" "$v2_ids_f")
+  b2=$(_gai_oc_sum_child_bytes "$db" "session_part" "$v2_ids_f")
+  if [ "$has_leg" -eq 1 ]; then
+    b3=$(_gai_oc_sum_child_bytes "$db" "message" "$leg_ids_f")
+    b4=$(_gai_oc_sum_child_bytes "$db" "part" "$leg_ids_f")
+  fi
+  row_b=$(( b1 + b2 + b3 + b4 ))
+
+  _GAI_OC_SEL_COUNT=$(( v2_cnt + leg_only_cnt ))
+  _GAI_OC_SEL_FREE="$free_bytes"
+  _GAI_OC_SEL_EST=$(( free_bytes + row_b ))
+  rm -f -- "$v2_ids_f" 2>/dev/null || true
+  return 0
+}
+
+_gai_oc_scan() {
+  local home="${1:-}" os="${2:-Linux}" days="${3:-7}" db rc est_pretty free_pretty
+  [ -n "$home" ] || return 0
+  [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ] || return 0
+  db=$(_gai_oc_db_path "$home" "$os") || return 0
+  _gai_oc_preflight "$db"
+  rc=$?
+  if [ "$rc" -eq 2 ]; then
+    return 0
+  elif [ "$rc" -ne 0 ]; then
+    if [ "${_GAI_OC_SKIP_RUNNING:-0}" -eq 1 ]; then
+      _gai_oc_write_info "skip_running" "$db" 0 0 0 ""
+    else
+      _gai_oc_write_info "skip" "$db" 0 0 0 "  OpenCode: bỏ qua (${_GAI_OC_SKIP_REASON})"
+    fi
+    return 0
+  fi
+  if ! _gai_oc_compute_selection "$db" "$days"; then
+    _gai_oc_write_info "skip" "$db" 0 0 0 "  OpenCode: bỏ qua (không đọc được cơ sở dữ liệu)"
+    return 0
+  fi
+  if [ "${_GAI_OC_SEL_COUNT:-0}" -gt 0 ]; then
+    est_pretty=$(format_bytes "$_GAI_OC_SEL_EST")
+    _gai_mark_has_chats
+    _gai_oc_write_info "clean" "$db" "$_GAI_OC_SEL_COUNT" "$_GAI_OC_SEL_EST" "$_GAI_OC_SEL_FREE" \
+      "  OpenCode: ${_GAI_OC_SEL_COUNT} đoạn chat cũ hơn ${days} ngày, ước tính giải phóng ${est_pretty}"
+  elif [ "${_GAI_OC_SEL_FREE:-0}" -ge "$_GAI_OC_COMPACT_MIN_BYTES" ]; then
+    free_pretty=$(format_bytes "$_GAI_OC_SEL_FREE")
+    _gai_oc_write_info "compact" "$db" 0 "$_GAI_OC_SEL_FREE" "$_GAI_OC_SEL_FREE" \
+      "  OpenCode: không có đoạn chat cũ hơn ${days} ngày, nhưng còn ${free_pretty} trang trống có thể nén (VACUUM)"
+  else
+    _gai_oc_write_info "none" "$db" 0 0 "$_GAI_OC_SEL_FREE" ""
+  fi
+  return 0
+}
+
+group_ai_opencode_lines() {
+  local line
+  line=$(_gai_oc_read_info_key "line" 2>/dev/null) || return 0
+  if [ -n "$line" ]; then
+    printf '%s\n' "$line"
+  fi
+  return 0
+}
+
+group_ai_opencode_has_work() {
+  local mode
+  mode=$(_gai_oc_read_info_key "mode" 2>/dev/null) || return 1
+  [ "$mode" = "clean" ] || [ "$mode" = "compact" ]
+}
+
+group_ai_opencode_prompt_info() {
+  local mode est
+  mode=$(_gai_oc_read_info_key "mode" 2>/dev/null) || return 1
+  case "$mode" in
+    clean|compact)
+      est=$(_gai_oc_read_info_key "est_bytes" 2>/dev/null) || est=0
+      printf '%s\t%s\n' "$mode" "$(format_bytes "$est")"
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+_gai_oc_log() {
+  local line="${1:-}"
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+    report_result_append "$line" || true
+  fi
+  printf '%s\n' "$line"
+  return 0
+}
+
+_gai_oc_clean() {
+  local mode db days rc help_out timeout_s before_b after_b freed_b
+  local v2_roots_f v2_mem_f leg_ids_f failed_ids_f id del_ok=0 del_fail=0
+  local r m sqlf first skip_id
+  mode=$(_gai_oc_read_info_key "mode" 2>/dev/null) || return 0
+  [ "$mode" = "clean" ] || [ "$mode" = "compact" ] || return 0
+  db=$(_gai_oc_read_info_key "db" 2>/dev/null) || return 0
+  days=$(_gai_days)
+  timeout_s="${_GAI_OC_CMD_TIMEOUT:-60}"
+
+  _gai_oc_preflight "$db"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+    if [ "${_GAI_OC_SKIP_RUNNING:-0}" -eq 1 ]; then
+      _gai_oc_log "  [BỎ QUA - ĐANG CHẠY] OpenCode: opencode.db"
+    else
+      _gai_oc_log "  [BỎ QUA] OpenCode: ${_GAI_OC_SKIP_REASON}"
+    fi
+    return 0
+  fi
+
+  # Kiểm tra --standalone chỉ ở bước dọn (không gọi opencode lúc quét/xem trước)
+  help_out=$(_gai_oc_run_with_timeout "$timeout_s" opencode --standalone session delete --help 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ] || ! printf '%s\n' "$help_out" | grep -q -- '--standalone'; then
+    CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+    _gai_oc_log "  [BỎ QUA] OpenCode: 'session delete --help' không hỗ trợ --standalone"
+    return 0
+  fi
+
+  if ! _gai_oc_compute_selection "$db" "$days"; then
+    CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
+    _gai_oc_log "  [LỖI] OpenCode: không đọc lại được cơ sở dữ liệu"
+    return 0
+  fi
+
+  if [ "${_GAI_OC_SEL_COUNT:-0}" -eq 0 ] && [ "${_GAI_OC_SEL_FREE:-0}" -lt "$_GAI_OC_COMPACT_MIN_BYTES" ]; then
+    return 0
+  fi
+
+  before_b=$(_gai_oc_total_bytes "$db")
+  v2_roots_f="$CLEANUP_DIR/group_ai.oc_v2_roots"
+  v2_mem_f="$CLEANUP_DIR/group_ai.oc_v2_members"
+  leg_ids_f="$CLEANUP_DIR/group_ai.oc_leg_ids"
+  failed_ids_f="$CLEANUP_DIR/group_ai.oc_failed_ids"
+  : > "$failed_ids_f"
+
+  # 1) Xóa các root session_v2 bằng lệnh chính thức (giới hạn thời gian, không bao giờ fallback SQL)
+  if [ -s "$v2_roots_f" ]; then
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      if ! _gai_oc_valid_id "$id"; then
+        CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+        _gai_oc_log "  [BỎ QUA] OpenCode: id không hợp lệ"
+        continue
+      fi
+      if _gai_oc_run_with_timeout "$timeout_s" opencode --standalone session delete "$id" >/dev/null 2>&1; then
+        del_ok=$((del_ok + 1))
+      else
+        del_fail=$((del_fail + 1))
+        CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
+        _gai_oc_log "  [LỖI] OpenCode: không xóa được $id"
+        if [ -s "$v2_mem_f" ]; then
+          while IFS=$'\t' read -r r m; do
+            [ "$r" = "$id" ] && printf '%s\n' "$m" >> "$failed_ids_f"
+          done < "$v2_mem_f"
+        else
+          printf '%s\n' "$id" >> "$failed_ids_f"
+        fi
+      fi
+    done < "$v2_roots_f"
+  fi
+
+  # 2) Kiểm tra lại OpenCode đang chạy trước bước SQL legacy
+  if _gai_agent_is_running opencode; then
+    CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+    _gai_oc_log "  [BỎ QUA - ĐANG CHẠY] OpenCode bắt đầu chạy trước bước xóa SQL legacy"
+    rm -f -- "$failed_ids_f" 2>/dev/null || true
+    return 0
+  fi
+
+  if [ -f "$CLEANUP_DIR/group_ai.oc_has_legacy" ] && [ -s "$leg_ids_f" ]; then
+    sqlf=$(mktemp "${CLEANUP_DIR:-/tmp}/gai_oc_leg.XXXXXX") || sqlf=""
+    if [ -n "$sqlf" ]; then
+      {
+        printf 'PRAGMA foreign_keys=ON;\n'
+        printf 'BEGIN IMMEDIATE;\n'
+        printf 'DELETE FROM session WHERE id IN ('
+        first=1
+        while IFS= read -r id; do
+          [ -n "$id" ] || continue
+          _gai_oc_valid_id "$id" || continue
+          skip_id=0
+          if [ -s "$failed_ids_f" ] && grep -Fxq -e "$id" "$failed_ids_f" 2>/dev/null; then
+            skip_id=1
+          fi
+          [ "$skip_id" -eq 0 ] || continue
+          if [ "$first" -eq 1 ]; then
+            printf "'%s'" "$id"
+            first=0
+          else
+            printf ",'%s'" "$id"
+          fi
+        done < "$leg_ids_f"
+        printf ');\nCOMMIT;\n'
+      } > "$sqlf"
+      if [ "$first" -eq 0 ]; then
+        if ! _gai_oc_sql_rw "$db" "$(cat "$sqlf")" >/dev/null 2>&1; then
+          CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
+          _gai_oc_log "  [LỖI] OpenCode: lỗi hoặc bị khóa khi xóa dòng legacy"
+          rm -f -- "$sqlf" "$failed_ids_f" 2>/dev/null || true
+          return 0
+        fi
+      fi
+      rm -f -- "$sqlf" 2>/dev/null || true
+    fi
+  fi
+  rm -f -- "$failed_ids_f" 2>/dev/null || true
+
+  # 3) Kiểm tra lại OpenCode đang chạy trước bước checkpoint + VACUUM
+  if _gai_agent_is_running opencode; then
+    CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
+    _gai_oc_log "  [BỎ QUA - ĐANG CHẠY] OpenCode bắt đầu chạy trước bước VACUUM"
+    return 0
+  fi
+
+  if ! _gai_oc_sql_rw "$db" "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;" >/dev/null 2>&1; then
+    CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
+    _gai_oc_log "  [LỖI] OpenCode: lỗi hoặc bị khóa khi nén (VACUUM)"
+    return 0
+  fi
+
+  after_b=$(_gai_oc_total_bytes "$db")
+  freed_b=0
+  if [ "$before_b" -gt "$after_b" ]; then
+    freed_b=$(( before_b - after_b ))
+  fi
+  CLEAN_FREED=$(( ${CLEAN_FREED:-0} + freed_b ))
+  if [ "${_GAI_OC_SEL_COUNT:-0}" -gt 0 ]; then
+    CLEAN_DEL_COUNT=$(( ${CLEAN_DEL_COUNT:-0} + del_ok ))
+    _gai_oc_log "  [ĐÃ DỌN] OpenCode: đã xóa ${del_ok} đoạn chat (lỗi ${del_fail}), giải phóng thực tế $(format_bytes "$freed_b")"
+  else
+    CLEAN_DEL_COUNT=$(( ${CLEAN_DEL_COUNT:-0} + 1 ))
+    _gai_oc_log "  [ĐÃ NÉN] OpenCode: giải phóng thực tế $(format_bytes "$freed_b")"
   fi
   return 0
 }
