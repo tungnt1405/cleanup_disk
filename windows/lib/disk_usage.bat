@@ -1,5 +1,5 @@
 @echo off
-rem disk_usage.bat - menu 9: phân tích dung lượng thư mục (chỉ xem, không xóa)
+rem disk_usage.bat - menu 2: phân tích dung lượng thư mục (chỉ xem, không xóa)
 
 set "_A=%~1"
 if "%_A:~0,1%"==":" set "_A=%_A:~1%"

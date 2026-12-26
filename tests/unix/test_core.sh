@@ -304,14 +304,14 @@ test_running_app_patterns_are_specific() {
 
 test_menu_one_excludes_large_data() {
   local output="$SANDBOX/menu-one.out"
-  printf '1\nn\n\n7\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  printf '1\nn\n\n12\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
   ! grep -Fq "$HOME/.cache/puppeteer" "$output"
 }
 
 test_group_headings_numbered_by_position() {
   local output="$SANDBOX/menu-zero.out"
   local position
-  printf '0\n\n7\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  printf '1\n\n12\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
   for position in 1 2 3 4 5; do
     grep -Fq "[$position/5]" "$output" || return 1
   done
@@ -320,7 +320,7 @@ test_group_headings_numbered_by_position() {
   fi
 
   output="$SANDBOX/menu-five.out"
-  printf '5\nn\n\n7\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
+  printf '7\nn\n\n12\n' | "$ROOT/cleanup.sh" > "$output" 2>&1 || return 1
   grep -Fq '[1/1]' "$output" || return 1
   if grep -Eq '([Nn]hóm|NHÓM|nhóm)[[:space:]]+[0-9]' "$output"; then
     return 1
@@ -348,10 +348,53 @@ test_analysis_does_not_delete() {
   grep -Fq "$unreadable" "$SANDBOX/disk-usage.out" || return 1
   grep -Fq 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.' "$SANDBOX/disk-usage.out" || return 1
   [ -f "$marker" ] || return 1
-  printf '9\n\n7\n' | "$ROOT/cleanup.sh" > "$SANDBOX/menu-nine.out" 2>&1 || return 1
+  printf '2\n\n12\n' | "$ROOT/cleanup.sh" > "$SANDBOX/menu-nine.out" 2>&1 || return 1
   grep -Fq 'Đang phân tích dung lượng, có thể mất vài phút...' "$SANDBOX/menu-nine.out" || return 1
   grep -Fq "$HOME/.cache" "$SANDBOX/menu-nine.out" || return 1
   [ -f "$marker" ]
+}
+
+test_menu_three_sandbox_excludes_special_paths() {
+  local copy="$SANDBOX/menu3-copy"
+  mkdir -p "$copy/sh"
+  cp "$ROOT/cleanup.sh" "$copy/cleanup.sh"
+  cp -R "$ROOT/sh/"* "$copy/sh/"
+  chmod +x "$copy/cleanup.sh"
+  local temp="$TMPDIR/old-temp-file"
+  local browser="$HOME/.cache/google-chrome/Default/Cache"
+  local large="$HOME/.cache/puppeteer"
+  local project="$HOME/.Trash/project-package"
+  printf x > "$temp"
+  set_mtime_hours_ago "$temp" 169 || return 1
+  mkdir -p "$browser" "$large" "$project/.git"
+  printf x > "$browser/cookie-cache"
+  printf x > "$large/large.bin"
+  printf x > "$project/.git/HEAD"
+  awk -v temp="$temp" '
+    /^while :; do$/ {
+      print "_gs_scan_temp_current() {"
+      print "  manifest_add 2 file \"" temp "\""
+      print "}"
+      print "_gt_volume_roots() {"
+      print "  return 0"
+      print "}"
+    }
+    { print }
+  ' "$copy/cleanup.sh" > "$copy/cleanup.sh.new"
+  mv "$copy/cleanup.sh.new" "$copy/cleanup.sh"
+  chmod +x "$copy/cleanup.sh"
+  local output="$SANDBOX/menu-three.out"
+  printf '3\ny\n\n12\n' | "$copy/cleanup.sh" > "$output" 2>&1 || return 1
+  if [ -e "$temp" ]; then
+    cat "$output" >&2
+    return 1
+  fi
+  [ -d "$browser" ] || return 1
+  [ -d "$large" ] || return 1
+  [ -d "$project" ] || return 1
+  grep -Fq 'Xóa ' "$output" || return 1
+  grep -Fq 'thư mục dự án' "$output" && grep -Fq 'chỉ xóa được ở mục 8' "$output" || return 1
+  return 0
 }
 
 common_init || exit 1
@@ -369,6 +412,7 @@ run_case 'running-app guards match only the owning applications' test_running_ap
 run_case 'menu 1 never lists group 8 data' test_menu_one_excludes_large_data
 run_case 'menu 0 and 5 headings use positional numbering' test_group_headings_numbered_by_position
 run_case 'menu 9 reports usage without deleting data' test_analysis_does_not_delete
+run_case 'menu 3 sandbox deletes only safe temp and excludes special paths' test_menu_three_sandbox_excludes_special_paths
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'FAIL: %s test case(s)\n' "$FAILURES"

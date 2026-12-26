@@ -20,6 +20,10 @@ umask 077
 . "$SCRIPT_DIR/sh/lib/group_trash.sh"
 # shellcheck source=sh/lib/group_large.sh
 . "$SCRIPT_DIR/sh/lib/group_large.sh"
+# shellcheck source=sh/lib/group_browser.sh
+. "$SCRIPT_DIR/sh/lib/group_browser.sh"
+# shellcheck source=sh/lib/group_os_update.sh
+. "$SCRIPT_DIR/sh/lib/group_os_update.sh"
 # shellcheck source=sh/lib/disk_usage.sh
 . "$SCRIPT_DIR/sh/lib/disk_usage.sh"
 
@@ -70,16 +74,18 @@ _print_header() {
   disk_info_print
   printf '%s\n' '------------------------------------------------------------'
   printf 'MENU CHÍNH\n'
-  printf '  0. Kiểm tra danh sách có thể dọn dẹp\n'
-  printf '  1. Kiểm tra và dọn dẹp dung lượng\n'
-  printf '  2. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất\n'
-  printf '  3. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày)\n'
-  printf '  4. Chỉ dọn dẹp thư mục và file thừa (0 KB)\n'
-  printf '  5. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)\n'
-  printf '  6. Chỉ dọn dẹp thùng rác\n'
-  printf '  8. Tìm dữ liệu lớn và chọn từng mục để xóa\n'
-  printf '  9. Phân tích dung lượng thư mục (chỉ xem, không xóa)\n'
-  printf '  7. Thoát ứng dụng (Q - quit)\n'
+  printf '  1. Xem trước những gì có thể dọn (chỉ xem, không xóa)\n'
+  printf '  2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)\n'
+  printf '  3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)\n'
+  printf '  4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất\n'
+  printf '  5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày)\n'
+  printf '  6. Chỉ dọn dẹp thư mục và file thừa (0 KB)\n'
+  printf '  7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)\n'
+  printf '  8. Chỉ dọn dẹp thùng rác\n'
+  printf '  9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng\n'
+  printf '  10. Tìm dữ liệu lớn và chọn từng mục để xóa\n'
+  printf '  11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng\n'
+  printf '  12. Thoát ứng dụng (Q - quit)\n'
   printf '%s\n' '------------------------------------------------------------'
 }
 
@@ -97,6 +103,7 @@ _group_name() {
     4) printf 'File và thư mục thừa (0 KB)' ;;
     5) printf 'Package cache (npm, Python, Go, Rust, ...)' ;;
     6) printf 'Thùng rác' ;;
+    9) printf 'Cache trình duyệt' ;;
     *) printf 'Không xác định' ;;
   esac
 }
@@ -172,7 +179,17 @@ _print_group() {
   pretty=$(format_bytes "$gt")
   printf '[%s/%s] %s\n' "$position" "$total" "$(_group_name "$g")"
   manifest_print_group "$g"
-  printf '  Tổng phần %s/%s: %s\n' "$position" "$total" "$pretty"
+  if [ "$g" = "6" ] && group_trash_unreadable && [ "$gt" -eq 0 ]; then
+    printf '  Thùng rác: không đọc được\n'
+  else
+    printf '  Tổng phần %s/%s: %s\n' "$position" "$total" "$pretty"
+    if [ "$g" = "6" ] && group_trash_unreadable; then
+      printf '  Thùng rác: không đọc được\n'
+    fi
+  fi
+  if [ "$g" = "6" ]; then
+    group_trash_projects_notice
+  fi
 }
 
 _print_groups() {
@@ -225,46 +242,71 @@ _confirm_and_clean() {
 
 while :; do
   _print_header
-  printf 'Chọn [0-9]: '
+  printf 'Chọn [1-12]: '
   if ! IFS= read -r choice; then
     printf '\n'
     exit 0
   fi
   choice="${choice%$'\r'}"
   case "$choice" in
-    q|Q|7)
+    q|Q|12)
       exit 0
-      ;;
-    0)
-      _reset_manifest
-      _scan_groups_ui 2 3 4 5 6
-      _print_groups 2 3 4 5 6
-      _print_summary
-      wait_enter
       ;;
     1)
       _reset_manifest
       _scan_groups_ui 2 3 4 5 6
       _print_groups 2 3 4 5 6
       _print_summary
+      printf 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).\n'
+      wait_enter
+      ;;
+    2)
+      printf 'Đang phân tích dung lượng, có thể mất vài phút...\n'
+      disk_usage_report
+      wait_enter
+      ;;
+    3)
+      _reset_manifest
+      _scan_groups_ui 2 3 4 5 6
+      _print_groups 2 3 4 5 6
+      _print_summary
+      printf 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).\n'
       _confirm_and_clean 2 3 4 5 6
       wait_enter
       ;;
-    2|3|4|5|6)
+    4|5|6|7)
       _reset_manifest
-      _scan_group_ui "$choice" 1 1
-      _print_group "$choice" 1 1
+      case "$choice" in
+        4) group_id=2 ;;
+        5) group_id=3 ;;
+        6) group_id=4 ;;
+        7) group_id=5 ;;
+      esac
+      _scan_group_ui "$group_id" 1 1
+      _print_group "$group_id" 1 1
       _print_summary
-      _confirm_and_clean "$choice"
+      _confirm_and_clean "$group_id"
       wait_enter
       ;;
     8)
-      group_large_menu
+      _reset_manifest
+      _scan_group_ui 6 1 1
+      _print_group 6 1 1
+      _print_summary
+      _confirm_and_clean 6
+      group_trash_projects_menu
       wait_enter
       ;;
     9)
-      printf 'Đang phân tích dung lượng, có thể mất vài phút...\n'
-      disk_usage_report
+      group_browser_menu
+      wait_enter
+      ;;
+    10)
+      group_large_menu
+      wait_enter
+      ;;
+    11)
+      group_os_update_menu
       wait_enter
       ;;
     *)

@@ -260,41 +260,7 @@ _group_large_validate_selection() {
   local input="$1"
   local count="$2"
   local ids_file="$3"
-  local rest="$input"
-  local token normalized index added=0
-  : > "$ids_file" || return 1
-  while [ -n "$rest" ]; do
-    while [ "${rest# }" != "$rest" ]; do
-      rest="${rest# }"
-    done
-    [ -n "$rest" ] || break
-    case "$rest" in
-      *' '*)
-        token="${rest%% *}"
-        rest="${rest#* }"
-        ;;
-      *)
-        token="$rest"
-        rest=""
-        ;;
-    esac
-    case "$token" in
-      ''|*[!0-9]*) return 1 ;;
-    esac
-    normalized="$token"
-    while [ "${normalized#0}" != "$normalized" ]; do
-      normalized="${normalized#0}"
-    done
-    [ -n "$normalized" ] || normalized=0
-    [ "${#normalized}" -le "${#count}" ] || return 1
-    index=$((10#$normalized))
-    [ "$index" -ge 1 ] && [ "$index" -le "$count" ] || return 1
-    if ! grep -Fxq "$index" "$ids_file"; then
-      printf '%s\n' "$index" >> "$ids_file" || return 1
-      added=$((added + 1))
-    fi
-  done
-  [ "$added" -gt 0 ]
+  group_selection_validate "$input" "$count" "$ids_file"
 }
 
 _group_large_confirm_allowed() {

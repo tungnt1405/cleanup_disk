@@ -178,7 +178,7 @@ for b in \
   ".cache/BraveSoftware/Brave-Browser" \
   ".cache/microsoft-edge"; do
   for leaf in "Cache" "Code Cache" "GPUCache"; do
-    assert_listed_and_allowed "g2 linux $b/Default/$leaf" group_system_allowed "$HOME/$b/Default/$leaf"
+    assert_neither "g2 linux excludes browser $b/Default/$leaf" group_system_allowed "$HOME/$b/Default/$leaf"
   done
 done
 
@@ -235,7 +235,7 @@ for b in \
   "Library/Caches/BraveSoftware/Brave-Browser" \
   "Library/Caches/Microsoft Edge"; do
   for leaf in "Cache" "Code Cache" "GPUCache"; do
-    assert_listed_and_allowed "g2 darwin $b/Default/$leaf" group_system_allowed "$HOME/$b/Default/$leaf"
+    assert_neither "g2 darwin excludes browser $b/Default/$leaf" group_system_allowed "$HOME/$b/Default/$leaf"
   done
 done
 

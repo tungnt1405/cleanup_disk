@@ -1,5 +1,5 @@
 @echo off
-rem group_trash.bat - nhóm 6: thùng rác (Windows)
+rem group_trash.bat - nhóm 6/7: thùng rác và thư mục dự án trong thùng rác (Windows)
 
 if not defined CLEANUP_COMMON set "CLEANUP_COMMON=%~dp0common.bat"
 set "_A=%~1"
@@ -7,23 +7,30 @@ if "%_A:~0,1%"==":" set "_A=%_A:~1%"
 if /i "%_A%"=="scan" goto :scan
 if /i "%_A%"=="clean" goto :clean
 if /i "%_A%"=="is_allowed" goto :is_allowed
-echo Cách dùng: call "%~f0" scan hoặc clean hoặc is_allowed
+if /i "%_A%"=="is_allowed_project" goto :is_allowed_project
+if /i "%_A%"=="projects_notice" goto :projects_notice
+if /i "%_A%"=="projects_menu" goto :projects_menu
+echo Cách dùng: call "%~f0" scan hoặc clean hoặc is_allowed hoặc projects_notice hoặc projects_menu
 exit /b 2
 
 :scan
 if not defined CLEANUP_MANIFEST goto :scan_noinit
 if not defined CLEANUP_DIR goto :scan_noinit
+set "CLEANUP_TRASH_UNREADABLE=0"
 where powershell >nul 2>nul
 if errorlevel 1 goto :scan_nops
 set "_out=%CLEANUP_DIR%\scan_g6.txt"
-if exist "%_out%" del /f /q "%_out%"
-powershell -NoProfile -NonInteractive -Command "$now=Get-Date; function IsProj($p){ if(-not (Test-Path -LiteralPath $p -PathType Container)){return $false}; foreach($m in @('.git','.svn','.hg','package.json','pyproject.toml','Cargo.toml','go.mod','pom.xml','build.gradle','build.gradle.kts','composer.json')){ if(Test-Path -LiteralPath (Join-Path $p $m)){return $true} }; return $false }; function NoRep($x){ $full=[IO.Path]::GetFullPath($x); $cur=[IO.Path]::GetPathRoot($full); if($cur -ieq $full){return $true}; $rel=$full.Substring($cur.Length); while($rel.StartsWith([char]92)){$rel=$rel.Substring(1)}; $c=$cur; foreach($seg in ($rel -split '\\')){ if($seg -eq ''){continue}; $c=Join-Path $c $seg; $it=Get-Item -Force -LiteralPath $c -ErrorAction SilentlyContinue; if($null -eq $it){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false} }; return $true }; function Good($it){ if($null -eq $it){return $false}; if(-not (NoRep $it.FullName)){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false}; if($it.FullName -match '[\x00-\x1F\x7F]'){return $false}; if($it.PSIsContainer -and (IsProj $it.FullName)){return $false}; return $true }; $sids=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); $cur=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if($cur -and ($cur -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($cur) }; if($env:CLEANUP_ELEVATED -eq '1'){ $up=Join-Path ([IO.Path]::GetPathRoot($env:USERPROFILE)) 'Users'; $pat=$up+'\*'; try { foreach($pf in (Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue)){ if($pf.LocalPath -like $pat){ $s=$pf.SID; if($s -and ($s -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($s) } } } } catch { } }; foreach($sid in $sids){ $root=$env:SystemDrive+'\$Recycle.Bin\'+$sid; $ri=Get-Item -Force -LiteralPath $root -ErrorAction SilentlyContinue; if($null -eq $ri){continue}; if(-not $ri.PSIsContainer){continue}; if(($ri.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; foreach($c in (Get-ChildItem -Force -LiteralPath $root -ErrorAction SilentlyContinue)){ if(-not (Good $c)){continue}; if($c.Name -ieq 'desktop.ini'){continue}; $k='file'; if($c.PSIsContainer){$k='dir'}; Write-Output ($k+[char]9+$c.FullName) } }" > "%_out%" 2>nul
+set "_unr=%CLEANUP_DIR%\trash_unreadable.flag"
+if exist "%_out%" del /f /q "%_out%" >nul 2>nul
+if exist "%_unr%" del /f /q "%_unr%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$unrFlag=$env:CLEANUP_DIR+'\trash_unreadable.flag'; function IsProj($p){ if(-not (Test-Path -LiteralPath $p -PathType Container)){return $false}; foreach($m in @('.git','.svn','.hg','package.json','pyproject.toml','Cargo.toml','go.mod','pom.xml','build.gradle','build.gradle.kts','composer.json')){ if(Test-Path -LiteralPath (Join-Path $p $m)){return $true} }; return $false }; function NoRep($x){ $full=[IO.Path]::GetFullPath($x); $cur=[IO.Path]::GetPathRoot($full); if($cur -ieq $full){return $true}; $rel=$full.Substring($cur.Length); while($rel.StartsWith([char]92)){$rel=$rel.Substring(1)}; $c=$cur; foreach($seg in ($rel -split '\\')){ if($seg -eq ''){continue}; $c=Join-Path $c $seg; $it=Get-Item -Force -LiteralPath $c -ErrorAction SilentlyContinue; if($null -eq $it){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false} }; return $true }; function Good($it){ if($null -eq $it){return $false}; if(-not (NoRep $it.FullName)){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false}; if($it.FullName -match '[\x00-\x1F\x7F]'){return $false}; return $true }; $sids=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); $cur=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if($cur -and ($cur -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($cur) }; if($env:CLEANUP_ELEVATED -eq '1'){ $up=Join-Path ([IO.Path]::GetPathRoot($env:USERPROFILE)) 'Users'; $pat=$up+'\*'; try { foreach($pf in (Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue)){ if($pf.LocalPath -like $pat){ $s=$pf.SID; if($s -and ($s -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($s) } } } } catch { } }; $drives=@(); try { $drives=@([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and ($_.DriveType -eq [IO.DriveType]::Fixed -or $_.DriveType -eq [IO.DriveType]::Removable) }) } catch { }; $unr=$false; foreach($drv in $drives){ $dr=$drv.RootDirectory.FullName.TrimEnd([char]92); foreach($sid in $sids){ $root=$dr+'\$Recycle.Bin\'+$sid; if(-not (Test-Path -LiteralPath $root)){continue}; $ri=Get-Item -Force -LiteralPath $root -ErrorAction SilentlyContinue; if($null -eq $ri){ $unr=$true; [Console]::Error.WriteLine('[CẢNH BÁO] Không đọc được thùng rác: '+$root); continue }; if(-not $ri.PSIsContainer){continue}; if(($ri.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; try { $kids=@(Get-ChildItem -Force -LiteralPath $root -ErrorAction Stop) } catch { $unr=$true; [Console]::Error.WriteLine('[CẢNH BÁO] Không đọc được thùng rác: '+$root); continue }; $rMap=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($c in $kids){ if($c.Name.Length -ge 2 -and $c.Name.StartsWith('$R',[StringComparison]::OrdinalIgnoreCase)){ [void]$rMap.Add($c.Name.Substring(2)) } }; foreach($c in $kids){ if(-not (Good $c)){continue}; if($c.Name -ieq 'desktop.ini'){continue}; if($c.Name.Length -ge 2 -and $c.Name.StartsWith('$I',[StringComparison]::OrdinalIgnoreCase)){ $rest=$c.Name.Substring(2); if($rMap.Contains($rest)){ continue } }; $grp='6'; $k='file'; if($c.PSIsContainer){ $k='dir'; if(IsProj $c.FullName){ $grp='7' } }; Write-Output ($grp+[char]9+$k+[char]9+$c.FullName) } } }; if($unr){ [IO.File]::WriteAllText($unrFlag,'1') }" > "%_out%"
 if errorlevel 1 goto :scan_nops
+if exist "%_unr%" set "CLEANUP_TRASH_UNREADABLE=1"
 if not exist "%_out%" exit /b 0
-for /f "usebackq tokens=1,* delims=	" %%A in ("%_out%") do (
-  set "CLEANUP_ADD_GROUP=6"
-  set "CLEANUP_ADD_KIND=%%A"
-  set "CLEANUP_ADD_PATH=%%B"
+for /f "usebackq tokens=1,2,* delims=	" %%A in ("%_out%") do (
+  set "CLEANUP_ADD_GROUP=%%A"
+  set "CLEANUP_ADD_KIND=%%B"
+  set "CLEANUP_ADD_PATH=%%C"
   call "%CLEANUP_COMMON%" :manifest_add_env
 )
 exit /b 0
@@ -36,17 +43,98 @@ exit /b 0
 
 :clean
 if not defined CLEANUP_COMMON set "CLEANUP_COMMON=%~dp0common.bat"
-call "%CLEANUP_COMMON%" :clean_group 6 "%~f0"
-exit /b %errorlevel%
+if not defined CLEANUP_MANIFEST exit /b 1
+if not defined CLEANUP_FREED_FILE exit /b 1
+if not exist "%CLEANUP_MANIFEST%" exit /b 0
+set "CLEANUP_PS_GROUP=6"
+for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
+  if "%%C"=="6" (
+    set "CLEANUP_CANDIDATE=%%D"
+    set "CLEANUP_TRASH_SIZE=%%A"
+    set "CLEANUP_DELETE_KIND=%%B"
+    call :_clean_one_trash_item
+  )
+)
+exit /b 0
+
+:_clean_one_trash_item
+if "%CLEANUP_PS_GROUP%"=="7" (
+  call :is_allowed_project
+) else (
+  call :is_allowed
+)
+if errorlevel 1 (
+  set "CLEANUP_MSG_PREFIX=  [BỎ QUA] "
+  set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
+  call :_print_msg
+  exit /b 0
+)
+call "%CLEANUP_COMMON%" :delete_record
+if errorlevel 1 (
+  set "CLEANUP_MSG_PREFIX=  [LỖI] "
+  set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
+  call :_print_msg
+  exit /b 0
+)
+>>"%CLEANUP_FREED_FILE%" echo(%CLEANUP_TRASH_SIZE%
+set "CLEANUP_MSG_PREFIX=  [ĐÃ XÓA] "
+set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
+call :_print_msg
+call :_delete_companion_i
+exit /b 0
+
+:_delete_companion_i
+if not defined CLEANUP_CANDIDATE exit /b 0
+if not defined CLEANUP_DIR exit /b 0
+where powershell >nul 2>nul
+if errorlevel 1 exit /b 0
+set "_cout=%CLEANUP_DIR%\trash_comp.txt"
+if exist "%_cout%" del /f /q "%_cout%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$p=$env:CLEANUP_CANDIDATE; if([string]::IsNullOrEmpty($p)){exit 1}; $name=[IO.Path]::GetFileName($p); if($name.Length -lt 2 -or (-not $name.StartsWith('$R',[StringComparison]::OrdinalIgnoreCase))){exit 1}; $dir=[IO.Path]::GetDirectoryName($p); $comp=Join-Path $dir ('$I'+$name.Substring(2)); $ci=Get-Item -Force -LiteralPath $comp -ErrorAction SilentlyContinue; if($null -eq $ci){exit 1}; if($ci.PSIsContainer){exit 1}; if(($ci.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}; Write-Output ($dir+[char]9+$comp)" > "%_cout%" 2>nul
+if errorlevel 1 exit /b 0
+set "_croot="
+set "_cpath="
+if exist "%_cout%" for /f "usebackq tokens=1,* delims=	" %%X in ("%_cout%") do (
+  set "_croot=%%X"
+  set "_cpath=%%Y"
+)
+if not defined _cpath exit /b 0
+set "CLEANUP_PS_ROOT=%_croot%"
+set "CLEANUP_PS_PATH=%_cpath%"
+call "%CLEANUP_COMMON%" :path_safe_env
+if errorlevel 1 exit /b 0
+set "CLEANUP_CANDIDATE=%_cpath%"
+set "CLEANUP_DELETE_KIND=file"
+call "%CLEANUP_COMMON%" :delete_record
+exit /b 0
+
+:_print_msg
+set "CLEANUP_PS_PREFIX=%CLEANUP_MSG_PREFIX%"
+set "CLEANUP_PS_PATH=%CLEANUP_MSG_PATH%"
+where powershell >nul 2>nul
+if errorlevel 1 (
+  echo %CLEANUP_MSG_PREFIX%
+  exit /b 0
+)
+powershell -NoProfile -NonInteractive -Command "Write-Output ($env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'))" 2>nul
+exit /b 0
 
 :is_allowed
+set "CLEANUP_TRASH_ALLOW_PROJ=0"
+goto :_is_allowed_core
+
+:is_allowed_project
+set "CLEANUP_TRASH_ALLOW_PROJ=1"
+goto :_is_allowed_core
+
+:_is_allowed_core
 if not defined CLEANUP_CANDIDATE exit /b 1
 if not defined CLEANUP_DIR exit /b 1
 where powershell >nul 2>nul
 if errorlevel 1 goto :allow_nops
 set "_out=%CLEANUP_DIR%\allow_g6.txt"
-if exist "%_out%" del /f /q "%_out%"
-powershell -NoProfile -NonInteractive -Command "$p=$env:CLEANUP_CANDIDATE; if([string]::IsNullOrEmpty($p)){exit 1}; if($p -match '[\x00-\x1F\x7F]'){exit 1}; if($p -match '(^|[\\/])\.\.([\\/]|$)'){exit 1}; $p=$p -replace '\\+$',''; if(-not [IO.Path]::IsPathRooted($p)){exit 1}; $it=Get-Item -Force -LiteralPath $p -ErrorAction SilentlyContinue; if($null -eq $it){exit 1}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}; function IsProj($x){ if(-not (Test-Path -LiteralPath $x -PathType Container)){return $false}; foreach($m in @('.git','.svn','.hg','package.json','pyproject.toml','Cargo.toml','go.mod','pom.xml','build.gradle','build.gradle.kts','composer.json')){ if(Test-Path -LiteralPath (Join-Path $x $m)){return $true} }; return $false }; if($it.PSIsContainer -and (IsProj $p)){exit 1}; $name=[IO.Path]::GetFileName($p); if($name -ieq 'desktop.ini'){exit 1}; $sids=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); $cur=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if($cur -and ($cur -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($cur) }; if($env:CLEANUP_ELEVATED -eq '1'){ $up=Join-Path ([IO.Path]::GetPathRoot($env:USERPROFILE)) 'Users'; $pat=$up+'\*'; try { foreach($pf in (Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue)){ if($pf.LocalPath -like $pat){ $s=$pf.SID; if($s -and ($s -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($s) } } } } catch { } }; $parent=[IO.Path]::GetDirectoryName($p); foreach($sid in $sids){ $root=$env:SystemDrive+'\$Recycle.Bin\'+$sid; $ri=Get-Item -Force -LiteralPath $root -ErrorAction SilentlyContinue; if($null -eq $ri){continue}; if(-not $ri.PSIsContainer){continue}; if(($ri.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; $full=$ri.FullName.TrimEnd([char]92); if($parent -ieq $full){ Write-Output $full; exit 0 } }; exit 1" > "%_out%" 2>nul
+if exist "%_out%" del /f /q "%_out%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$p=$env:CLEANUP_CANDIDATE; $allowProj=($env:CLEANUP_TRASH_ALLOW_PROJ -eq '1'); if([string]::IsNullOrEmpty($p)){exit 1}; if($p -match '[\x00-\x1F\x7F]'){exit 1}; if($p -match '(^|[\\/])\.\.([\\/]|$)'){exit 1}; $p=$p -replace '\\+$',''; if(-not [IO.Path]::IsPathRooted($p)){exit 1}; $it=Get-Item -Force -LiteralPath $p -ErrorAction SilentlyContinue; if($null -eq $it){exit 1}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}; function IsProj($x){ if(-not (Test-Path -LiteralPath $x -PathType Container)){return $false}; foreach($m in @('.git','.svn','.hg','package.json','pyproject.toml','Cargo.toml','go.mod','pom.xml','build.gradle','build.gradle.kts','composer.json')){ if(Test-Path -LiteralPath (Join-Path $x $m)){return $true} }; return $false }; $isProjDir=($it.PSIsContainer -and (IsProj $p)); if($isProjDir -and (-not $allowProj)){exit 1}; if($allowProj -and (-not $isProjDir)){exit 1}; $name=[IO.Path]::GetFileName($p); if($name -ieq 'desktop.ini'){exit 1}; $sids=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); $cur=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if($cur -and ($cur -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($cur) }; if($env:CLEANUP_ELEVATED -eq '1'){ $up=Join-Path ([IO.Path]::GetPathRoot($env:USERPROFILE)) 'Users'; $pat=$up+'\*'; try { foreach($pf in (Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue)){ if($pf.LocalPath -like $pat){ $s=$pf.SID; if($s -and ($s -match '^S-\d+(-\d+)+$')){ [void]$sids.Add($s) } } } } catch { } }; $drives=@(); try { $drives=@([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and ($_.DriveType -eq [IO.DriveType]::Fixed -or $_.DriveType -eq [IO.DriveType]::Removable) }) } catch { }; $parent=[IO.Path]::GetDirectoryName($p); foreach($drv in $drives){ $dr=$drv.RootDirectory.FullName.TrimEnd([char]92); foreach($sid in $sids){ $root=$dr+'\$Recycle.Bin\'+$sid; $ri=Get-Item -Force -LiteralPath $root -ErrorAction SilentlyContinue; if($null -eq $ri){continue}; if(-not $ri.PSIsContainer){continue}; if(($ri.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; $full=$ri.FullName.TrimEnd([char]92); if($parent -ieq $full){ Write-Output $full; exit 0 } } }; exit 1" > "%_out%" 2>nul
 if errorlevel 1 exit /b 1
 set "_root="
 if exist "%_out%" for /f "usebackq delims=" %%A in ("%_out%") do set "_root=%%A"
@@ -58,3 +146,56 @@ exit /b %errorlevel%
 :allow_nops
 echo [CẢNH BÁO] Không tìm thấy PowerShell - từ chối kiểm tra allowlist.
 exit /b 1
+
+:projects_notice
+call "%CLEANUP_COMMON%" :manifest_group_count 7
+set "_pcnt=%CLEANUP_COUNT%"
+if not defined _pcnt exit /b 0
+if "%_pcnt%"=="0" exit /b 0
+call "%CLEANUP_COMMON%" :manifest_group_total 7
+set "_psz=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :format_bytes "%_psz%"
+set "_pszf=%CLEANUP_RESULT%"
+echo   Có %_pcnt% thư mục dự án trong thùng rác (%_pszf%), chỉ xóa được ở mục 8 sau khi xác nhận riêng.
+exit /b 0
+
+:projects_menu
+call "%CLEANUP_COMMON%" :manifest_group_count 7
+set "_pcnt=%CLEANUP_COUNT%"
+if not defined _pcnt exit /b 0
+if "%_pcnt%"=="0" exit /b 0
+echo.
+call :projects_notice
+call "%CLEANUP_COMMON%" :manifest_print_group 7
+echo CẢNH BÁO: đây là thư mục dự án (mã nguồn), xóa là mất vĩnh viễn.
+set "CLEANUP_TRASH_CONFIRM="
+set /p "CLEANUP_TRASH_CONFIRM=Gõ XOA để xóa các thư mục dự án này: "
+if not defined CLEANUP_TRASH_CONFIRM (
+  echo Đã hủy xóa thư mục dự án.
+  exit /b 0
+)
+powershell -NoProfile -NonInteractive -Command "if($env:CLEANUP_TRASH_CONFIRM -ceq 'XOA'){ exit 0 }else{ exit 1 }" >nul 2>nul
+if errorlevel 1 (
+  echo Đã hủy xóa thư mục dự án.
+  exit /b 0
+)
+if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
+set "CLEANUP_PS_GROUP=7"
+for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
+  if "%%C"=="7" (
+    set "CLEANUP_CANDIDATE=%%D"
+    set "CLEANUP_TRASH_SIZE=%%A"
+    set "CLEANUP_DELETE_KIND=%%B"
+    call :_clean_one_trash_item
+  )
+)
+call "%CLEANUP_COMMON%" :sum_freed
+set "_freed=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :format_bytes "%_freed%"
+set "_freedf=%CLEANUP_RESULT%"
+echo Đã giải phóng (dự án trong thùng rác): %_freedf%
+call "%~dp0disk_info.bat" :refresh
+call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
+set "_freef=%CLEANUP_RESULT%"
+echo Còn trống hiện tại: %_freef%
+exit /b 0

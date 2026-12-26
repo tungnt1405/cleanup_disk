@@ -437,6 +437,7 @@ manifest_add() {
   local group="${1:-}"
   local kind="${2:-}"
   local p="${3:-}"
+  local mode="${4:-}"
   [ -n "$group" ] || return 1
   [ "$kind" = "file" ] || [ "$kind" = "dir" ] || return 1
   [ -n "$p" ] || return 1
@@ -450,7 +451,9 @@ manifest_add() {
     [ -f "$p" ] || return 1
   else
     [ -d "$p" ] || return 1
-    is_project_dir "$p" && return 1
+    if [ "$mode" != "allow-project" ] && is_project_dir "$p"; then
+      return 1
+    fi
   fi
   [ -f "$MANIFEST" ] || return 1
   [ -f "$PATHS" ] || return 1
@@ -475,6 +478,7 @@ manifest_total() {
   local sz kind grp p total=0
   if [ -f "$MANIFEST" ]; then
     while IFS=$'\t' read -r -d '' sz kind grp p; do
+      [ "$grp" = "7" ] && continue
       case "$sz" in
         ''|*[!0-9]*) continue ;;
       esac
@@ -488,6 +492,7 @@ manifest_count() {
   local sz kind grp p count=0
   if [ -f "$MANIFEST" ]; then
     while IFS=$'\t' read -r -d '' sz kind grp p; do
+      [ "$grp" = "7" ] && continue
       count=$(( count + 1 ))
     done < "$MANIFEST"
   fi
@@ -560,7 +565,9 @@ safe_delete() {
   else
     [ -d "$p" ] || return 1
     _tree_has_mount_point "$p" && return 1
-    is_project_dir "$p" && return 1
+    if [ "$mode" != "allow-project" ] && is_project_dir "$p"; then
+      return 1
+    fi
     if [ "$mode" = "nonrecursive" ]; then
       _dir_is_empty_safe "$p" || return 1
       rmdir "$p" 2>/dev/null || return 1
@@ -572,6 +579,43 @@ safe_delete() {
     fi
   fi
   return 0
+}
+
+group_selection_validate() {
+  local input="${1:-}"
+  local count="${2:-0}"
+  local ids_file="${3:-}"
+  local rest="$input"
+  local token normalized index added=0
+  case "$count" in ''|*[!0-9]*) return 1 ;; esac
+  [ -n "$ids_file" ] || return 1
+  : > "$ids_file" || return 1
+  while [ -n "$rest" ]; do
+    while [ "${rest# }" != "$rest" ]; do rest="${rest# }"; done
+    [ -n "$rest" ] || break
+    case "$rest" in
+      *' '*)
+        token="${rest%% *}"
+        rest="${rest#* }"
+        ;;
+      *)
+        token="$rest"
+        rest=""
+        ;;
+    esac
+    case "$token" in ''|*[!0-9]*) return 1 ;; esac
+    normalized="$token"
+    while [ "${normalized#0}" != "$normalized" ]; do normalized="${normalized#0}"; done
+    [ -n "$normalized" ] || normalized=0
+    [ "${#normalized}" -le "${#count}" ] || return 1
+    index=$((10#$normalized))
+    [ "$index" -ge 1 ] && [ "$index" -le "$count" ] || return 1
+    if ! grep -Fxq "$index" "$ids_file"; then
+      printf '%s\n' "$index" >> "$ids_file" || return 1
+      added=$((added + 1))
+    fi
+  done
+  [ "$added" -gt 0 ]
 }
 
 _clean_group_kind() {
