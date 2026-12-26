@@ -48,6 +48,78 @@ common_init || {
   exit 1
 }
 
+# Không cho phép biến môi trường đặt sẵn ngưỡng ngày giữ lại chat/log AI.
+_GAI_DAYS=7
+_usage_ai_days() {
+  printf 'Cách dùng: %s [--ai-days N]\n' "$0" >&2
+  printf '  --ai-days N   Số ngày giữ lại chat và log AI (số nguyên 1..3650, mặc định: 7)\n' >&2
+}
+_parse_ai_days() {
+  local val="${1:-}"
+  if [ -z "$val" ]; then
+    printf 'Lỗi: --ai-days thiếu giá trị.\n' >&2
+    _usage_ai_days
+    exit 2
+  fi
+  case "$val" in
+    *[!0-9]*)
+      printf 'Lỗi: giá trị --ai-days không hợp lệ: %s (phải là số nguyên thập phân 1..3650).\n' "$val" >&2
+      _usage_ai_days
+      exit 2
+      ;;
+  esac
+  local stripped="$val"
+  while [ "${stripped#0}" != "$stripped" ]; do
+    stripped="${stripped#0}"
+  done
+  [ -n "$stripped" ] || stripped=0
+  if [ "${#stripped}" -gt 4 ]; then
+    printf 'Lỗi: giá trị --ai-days ngoài phạm vi 1..3650: %s.\n' "$val" >&2
+    _usage_ai_days
+    exit 2
+  fi
+  local num=$(( 10#$stripped ))
+  if [ "$num" -lt 1 ] || [ "$num" -gt 3650 ]; then
+    printf 'Lỗi: giá trị --ai-days ngoài phạm vi 1..3650: %s.\n' "$val" >&2
+    _usage_ai_days
+    exit 2
+  fi
+  _GAI_DAYS="$num"
+}
+_seen_ai_days=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --ai-days)
+      if [ "$_seen_ai_days" -eq 1 ]; then
+        printf 'Lỗi: cờ --ai-days bị lặp lại.\n' >&2
+        _usage_ai_days
+        exit 2
+      fi
+      if [ "$#" -lt 2 ]; then
+        printf 'Lỗi: --ai-days thiếu giá trị.\n' >&2
+        _usage_ai_days
+        exit 2
+      fi
+      _parse_ai_days "$2"
+      _seen_ai_days=1
+      shift 2
+      ;;
+    --ai-days=*)
+      if [ "$_seen_ai_days" -eq 1 ]; then
+        printf 'Lỗi: cờ --ai-days bị lặp lại.\n' >&2
+        _usage_ai_days
+        exit 2
+      fi
+      _parse_ai_days "${1#--ai-days=}"
+      _seen_ai_days=1
+      shift
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
 CLEANUP_ELEVATED=0
 if [ "$(id -u)" -eq 0 ]; then
   CLEANUP_ELEVATED=1
@@ -80,7 +152,7 @@ _print_header() {
   printf '  2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)\n'
   printf '  3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)\n'
   printf '  4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất\n'
-  printf '  5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày)\n'
+  printf '  5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log > %s ngày)\n' "${_GAI_DAYS:-7}"
   printf '  6. Chỉ dọn dẹp thư mục và file thừa (0 KB)\n'
   printf '  7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)\n'
   printf '  8. Chỉ dọn dẹp thùng rác\n'
@@ -98,6 +170,7 @@ _reset_manifest() {
   MANIFEST_COUNT=0
   CLEAN_FREED=0
   GROUP_TRASH_UNREADABLE=0
+  group_ai_reset
   group_large_unreadable_reset
   report_reset
 }
@@ -105,7 +178,7 @@ _reset_manifest() {
 _group_name() {
   case "$1" in
     2) printf 'Log hệ thống, file tạm, file mở gần nhất và cache an toàn' ;;
-    3) printf 'Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session > 30 ngày)' ;;
+    3) printf 'Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log > %s ngày)' "${_GAI_DAYS:-7}" ;;
     4) printf 'File và thư mục thừa (0 KB)' ;;
     5) printf 'Package cache (npm, Python, Go, Rust, ...)' ;;
     6) printf 'Thùng rác' ;;
@@ -304,6 +377,12 @@ _print_group() {
     printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
     if [ "$g" = "6" ] && group_trash_unreadable; then
       printf '  Thùng rác: không đọc được\n'
+    fi
+  fi
+  if [ "$g" = "3" ]; then
+    group_ai_skipped_agents
+    if group_ai_has_chats; then
+      printf '  Lưu ý: gồm đoạn chat AI cũ hơn %s ngày, xóa là không khôi phục được.\n' "${_GAI_DAYS:-7}"
     fi
   fi
   if [ "$wrote_report" = "1" ]; then

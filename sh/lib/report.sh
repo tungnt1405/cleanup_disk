@@ -273,6 +273,10 @@ report_write_group() {
     trash_unr=1
     os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
   fi
+  local ai_skipped=""
+  if [ "$g" = "3" ] && command -v group_ai_skipped_agents >/dev/null 2>&1; then
+    ai_skipped=$(group_ai_skipped_agents)
+  fi
   {
     printf '%s\n' "$gname" &&
     printf 'Thời gian: %s\n' "${REPORT_TIMESTAMP:-}" &&
@@ -286,8 +290,13 @@ report_write_group() {
       printf 'Số mục: %s\n' "$cnt" &&
       printf 'Tổng dung lượng: %s\n' "$pretty" &&
       printf '\n' &&
+      if [ -n "$ai_skipped" ]; then
+        printf '%s\n' "$ai_skipped"
+      fi &&
       if [ "$cnt" -eq 0 ]; then
-        printf 'Không có mục nào.\n'
+        if [ -z "$ai_skipped" ]; then
+          printf 'Không có mục nào.\n'
+        fi
       else
         if [ "$trash_unr" -eq 1 ]; then
           printf 'Có thùng rác không đọc được; danh sách có thể thiếu.\n'

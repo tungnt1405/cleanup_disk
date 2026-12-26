@@ -41,7 +41,7 @@ EXPECTED_MENU_LINES = [
     "echo   2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)",
     "echo   3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)",
     "echo   4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất",
-    "echo   5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa session ^> 30 ngày)",
+    "echo   5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log ^> %CLEANUP_AI_DAYS% ngày)",
     "echo   6. Chỉ dọn dẹp thư mục và file thừa (0 KB)",
     "echo   7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)",
     "echo   8. Chỉ dọn dẹp thùng rác",
@@ -166,6 +166,36 @@ def _check_ps_body(body: str) -> list[str]:
         errs.append(f"unbalanced braces in PowerShell command (delta={brace})")
     if bracket != 0:
         errs.append(f"unbalanced brackets in PowerShell command (delta={bracket})")
+    errs.extend(_check_ps_undefined_funcs(body))
+    return errs
+
+
+def _check_ps_undefined_funcs(body: str) -> list[str]:
+    """Check that short ALL-CAPS user-style helper functions called in a PS -Command are defined in it."""
+    # Strip single-quoted strings so regex/text literals are never treated as function calls.
+    no_str = re.sub(r"'(?:''|[^'])*'", "''", body)
+    defined = set(re.findall(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|\{)", no_str))
+    # Known PowerShell keywords / operators / casts / built-ins are excluded.
+    skip = {"IF", "FOR", "FOREACH", "WHILE", "SWITCH", "TRY", "CATCH", "FINALLY", "RETURN", "EXIT", "AND", "OR", "NOT"}
+    errs: list[str] = []
+    seen: set[str] = set()
+    # Match user-style uppercase helper names (1-4 uppercase letters) used as commands (not prefixed by $, ., :, -, or [).
+    for m in re.finditer(r"(?<![A-Za-z0-9_$:.\[-])([A-Z]{1,4})(?=\s+(?:\$|'|@|\(|-?\d))", no_str):
+        name = m.group(1)
+        if name in skip or name in defined or name in seen:
+            continue
+        # Must not be immediately preceded by a command-name hyphen or followed by `=` (assignment) or `-` (switch).
+        start = m.start(1)
+        if start > 0 and no_str[start - 1] == "-":
+            continue
+        after = no_str[m.end(1) :].lstrip()
+        if after.startswith("=") or after.startswith(")"):
+            continue
+        # Only flag if at command position (start of string, or after `;`, `{`, `}`, `(`, `|`).
+        before = no_str[:start].rstrip()
+        if before == "" or before[-1] in ";{}|(":
+            seen.add(name)
+            errs.append(f"undefined PowerShell helper function '{name}' called in -Command")
     return errs
 
 
@@ -191,7 +221,7 @@ def _find_ps_commands(line: str) -> tuple[list[str], list[str]]:
                 # Look ahead: closing quote should be followed by whitespace, redirection
                 # (including handle redirection like 2>nul), pipe/amp, or end of line.
                 rest = line[end + 1 :].lstrip()
-                if rest == "" or rest[0] in ">|&)" or re.match(r"^[0-9]+>", rest):
+                if rest == "" or rest[0] in ">|&)`" or re.match(r"^[0-9]+\^?>", rest):
                     found_close = True
                     break
                 else:
@@ -523,6 +553,11 @@ def run_self_test() -> list[str]:
                 "ps_unbalanced_brace",
                 b'@echo off\r\npowershell -NoProfile -Command "if($true){ Write-Output 1"\r\n',
                 "unbalanced braces",
+            ),
+            (
+                "ps_undefined_helper",
+                b'@echo off\r\npowershell -NoProfile -Command "if($true){ ADO $f $cut }"\r\n',
+                "undefined PowerShell helper function 'ADO'",
             ),
             (
                 "ps_inner_quote",
