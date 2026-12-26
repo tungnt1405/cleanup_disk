@@ -8,8 +8,10 @@ if /i "%_A%"=="scan" goto :scan
 if /i "%_A%"=="clean" goto :clean
 if /i "%_A%"=="is_allowed" goto :is_allowed
 if /i "%_A%"=="is_blocked" goto :is_blocked
+if /i "%_A%"=="build_report" goto :build_report
+if /i "%_A%"=="preview" goto :preview
 if /i "%_A%"=="menu" goto :menu
-echo Cách dùng: call "%~f0" scan hoặc clean hoặc is_allowed hoặc is_blocked hoặc menu
+echo Cách dùng: call "%~f0" scan hoặc clean hoặc is_allowed hoặc is_blocked hoặc build_report hoặc preview hoặc menu
 exit /b 2
 
 :scan
@@ -124,24 +126,57 @@ echo Cảnh báo: không ghi được file kết quả xóa "%CLEANUP_RESULT_FIL
 powershell -NoProfile -NonInteractive -Command "Write-Output ($env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'))" 2>nul
 exit /b 0
 
+:build_report
+set "CLEANUP_LARGE_COUNT=0"
+set "CLEANUP_LARGE_BYTES=0"
+set "CLEANUP_LARGE_SHOW=%~1"
+if not defined CLEANUP_LARGE_SHOW set "CLEANUP_LARGE_SHOW=0"
+if not defined CLEANUP_DIR exit /b 0
+if not defined CLEANUP_LARGE_LIST exit /b 0
+if not exist "%CLEANUP_LARGE_LIST%" exit /b 0
+set "CLEANUP_LARGE_REPORT=%CLEANUP_DIR%\large_report.tmp"
+set "CLEANUP_LARGE_META=%CLEANUP_DIR%\large_meta.tmp"
+if exist "%CLEANUP_LARGE_REPORT%" del /f /q "%CLEANUP_LARGE_REPORT%" >nul 2>nul
+if exist "%CLEANUP_LARGE_META%" del /f /q "%CLEANUP_LARGE_META%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_LARGE_LIST; $show=($env:CLEANUP_LARGE_SHOW -eq '1'); $enc=New-Object System.Text.UTF8Encoding($false); $lines=@(); if(Test-Path -LiteralPath $f){ $lines=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($lines.Count -eq 0){ exit 3 }; function Fmt($b){ $d=[double]$b; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; function HasProc($names){ foreach($n in $names){ if(Get-Process -Name $n -ErrorAction SilentlyContinue){ return $true } }; return $false }; function NoteFor($p,$fb){ $lp=$p.ToLowerInvariant(); $note=''; $blk=$false; if($lp -match '\\docker\\wsl\\(disk\\docker_data|data\\ext4)\.vhdx$'){ $note='Mất VĨNH VIỄN mọi image, container và volume (kể cả database) của Docker Desktop'; $blk=HasProc @('com.docker.backend','Docker Desktop','com.docker.proxy') } elseif($lp -match '\\\.gemini\\antigravity(-ide)?\\browser_recordings\\'){ $note='Bản ghi trình duyệt của Antigravity, xóa là không xem lại được'; $blk=HasProc @('Antigravity','antigravity-ide','Antigravity IDE') } elseif($lp -match '\\(ms-playwright|ms-playwright-go|cypress\\cache|puppeteer)$'){ $note='Trình duyệt kiểm thử, phải cài lại trước khi chạy test' } elseif($lp -match '\\google\\chrome\\user data\\optguideondevicemodel$'){ $note='Model AI trong Chrome, Chrome có thể tự tải lại'; $blk=HasProc @('chrome') } elseif($lp -match '\\\.cache\\huggingface\\hub$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất' } elseif($lp -match '\\\.ollama\\models$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất'; $blk=HasProc @('ollama','ollama app') }; if($fb -eq '1'){ $note=$note+' (kích thước tối đa)' }; if($blk){ $note=$note+' [ĐANG CHẠY - sẽ bỏ qua]' }; return $note }; $body=New-Object System.Collections.ArrayList; [long]$tot=0; foreach($ln in $lines){ $flds=$ln -split '\t',5; if($flds.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($flds[1],[ref]$sz); $tot=$tot+$sz; $safeP=$flds[4] -replace '[\x00-\x1F\x7F]','?'; $l1='  ['+$flds[0]+'] '+(Fmt $sz)+'  '+$safeP; $l2='      '+(NoteFor $flds[4] $flds[3]); if($show){ Write-Output $l1; Write-Output $l2 }; [void]$body.Add($l1); [void]$body.Add($l2) }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_LARGE_REPORT,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_LARGE_META,($lines.Count.ToString()+'|'+$tot.ToString([Globalization.CultureInfo]::InvariantCulture)),$enc); exit 0"
+if errorlevel 3 exit /b 0
+if exist "%CLEANUP_LARGE_META%" for /f "usebackq tokens=1,2 delims=|" %%A in ("%CLEANUP_LARGE_META%") do (
+  set "CLEANUP_LARGE_COUNT=%%A"
+  set "CLEANUP_LARGE_BYTES=%%B"
+)
+exit /b 0
+
+:preview
+call :build_report 0
+call "%CLEANUP_COMMON%" :format_bytes "%CLEANUP_LARGE_BYTES%"
+set "_lp_fmt=%CLEANUP_RESULT%"
+set "_lp_wrote=0"
+if "%CLEANUP_LARGE_COUNT%"=="0" goto :_lp_print_total
+if not "%CLEANUP_REPORT_ACTIVE%"=="1" goto :_lp_fallback
+set "CLEANUP_PS_TITLE=DỮ LIỆU LỚN"
+set "CLEANUP_PS_COUNT=%CLEANUP_LARGE_COUNT%"
+set "CLEANUP_PS_TOTAL=%_lp_fmt%"
+set "CLEANUP_PS_BODY_FILE=%CLEANUP_LARGE_REPORT%"
+call "%~dp0report.bat" :write_file "du-lieu-lon.txt"
+if not errorlevel 1 set "_lp_wrote=1"
+if "%_lp_wrote%"=="1" goto :_lp_print_total
+:_lp_fallback
+if exist "%CLEANUP_LARGE_REPORT%" powershell -NoProfile -NonInteractive -Command "foreach($ln in [IO.File]::ReadAllLines($env:CLEANUP_LARGE_REPORT,[Text.Encoding]::UTF8)){ Write-Output $ln }"
+:_lp_print_total
+echo   Tổng phần %CLEANUP_PREVIEW_POS%/%CLEANUP_PREVIEW_TOT%: %_lp_fmt% (%CLEANUP_LARGE_COUNT% mục)
+if "%_lp_wrote%"=="1" echo   Chi tiết: du-lieu-lon.txt
+exit /b 0
+
 :menu
 call "%~dp0report.bat" :reset
 echo [1/1] Dữ liệu lớn (chọn từng mục để xóa)
 call :scan
 if not defined CLEANUP_LARGE_LIST exit /b 0
 if not exist "%CLEANUP_LARGE_LIST%" goto :lm_empty
-set "CLEANUP_LARGE_REPORT=%CLEANUP_DIR%\large_report.tmp"
-set "CLEANUP_LARGE_META=%CLEANUP_DIR%\large_meta.tmp"
-if exist "%CLEANUP_LARGE_REPORT%" del /f /q "%CLEANUP_LARGE_REPORT%" >nul 2>nul
-if exist "%CLEANUP_LARGE_META%" del /f /q "%CLEANUP_LARGE_META%" >nul 2>nul
-powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_LARGE_LIST; $enc=New-Object System.Text.UTF8Encoding($false); $lines=@(); if(Test-Path -LiteralPath $f){ $lines=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($lines.Count -eq 0){ exit 3 }; function Fmt($b){ $d=[double]$b; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; function HasProc($names){ foreach($n in $names){ if(Get-Process -Name $n -ErrorAction SilentlyContinue){ return $true } }; return $false }; function NoteFor($p,$fb){ $lp=$p.ToLowerInvariant(); $note=''; $blk=$false; if($lp -match '\\docker\\wsl\\(disk\\docker_data|data\\ext4)\.vhdx$'){ $note='Mất VĨNH VIỄN mọi image, container và volume (kể cả database) của Docker Desktop'; $blk=HasProc @('com.docker.backend','Docker Desktop','com.docker.proxy') } elseif($lp -match '\\\.gemini\\antigravity(-ide)?\\browser_recordings\\'){ $note='Bản ghi trình duyệt của Antigravity, xóa là không xem lại được'; $blk=HasProc @('Antigravity','antigravity-ide','Antigravity IDE') } elseif($lp -match '\\(ms-playwright|ms-playwright-go|cypress\\cache|puppeteer)$'){ $note='Trình duyệt kiểm thử, phải cài lại trước khi chạy test' } elseif($lp -match '\\google\\chrome\\user data\\optguideondevicemodel$'){ $note='Model AI trong Chrome, Chrome có thể tự tải lại'; $blk=HasProc @('chrome') } elseif($lp -match '\\\.cache\\huggingface\\hub$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất' } elseif($lp -match '\\\.ollama\\models$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất'; $blk=HasProc @('ollama','ollama app') }; if($fb -eq '1'){ $note=$note+' (kích thước tối đa)' }; if($blk){ $note=$note+' [ĐANG CHẠY - sẽ bỏ qua]' }; return $note }; $body=New-Object System.Collections.ArrayList; [long]$tot=0; foreach($ln in $lines){ $flds=$ln -split '\t',5; if($flds.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($flds[1],[ref]$sz); $tot=$tot+$sz; $safeP=$flds[4] -replace '[\x00-\x1F\x7F]','?'; $l1='  ['+$flds[0]+'] '+(Fmt $sz)+'  '+$safeP; $l2='      '+(NoteFor $flds[4] $flds[3]); Write-Output $l1; Write-Output $l2; [void]$body.Add($l1); [void]$body.Add($l2) }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_LARGE_REPORT,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_LARGE_META,($lines.Count.ToString()+'|'+$tot.ToString([Globalization.CultureInfo]::InvariantCulture)),$enc); exit 0"
-if errorlevel 3 goto :lm_empty
-set "_lm_cnt=0"
-set "_lm_bytes=0"
-if exist "%CLEANUP_LARGE_META%" for /f "usebackq tokens=1,2 delims=|" %%A in ("%CLEANUP_LARGE_META%") do (
-  set "_lm_cnt=%%A"
-  set "_lm_bytes=%%B"
-)
+call :build_report 1
+if "%CLEANUP_LARGE_COUNT%"=="0" goto :lm_empty
+set "_lm_cnt=%CLEANUP_LARGE_COUNT%"
+set "_lm_bytes=%CLEANUP_LARGE_BYTES%"
 call "%~dp0report.bat" :begin
 if errorlevel 1 goto :lm_after_report
 call "%CLEANUP_COMMON%" :format_bytes "%_lm_bytes%"

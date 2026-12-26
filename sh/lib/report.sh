@@ -45,6 +45,9 @@ report_group_filename() {
     4) printf '3-file-0kb.txt' ;;
     5) printf '4-package-cache.txt' ;;
     6) printf '5-thung-rac.txt' ;;
+    8) printf 'du-lieu-lon.txt' ;;
+    9) printf 'cache-trinh-duyet.txt' ;;
+    10) printf 'cap-nhat-he-dieu-hanh.txt' ;;
     *) return 1 ;;
   esac
 }
@@ -166,6 +169,12 @@ report_reset() {
   REPORT_TIMESTAMP=""
   REPORT_CHOWN_ENABLED=0
   REPORT_CHOWN_DECIDED=0
+  PREVIEW_EXTENDED=0
+  _PREVIEW_G9_COUNT=""
+  _PREVIEW_G10_COUNT=""
+  _PREVIEW_SAFE_TOTAL=0
+  _PREVIEW_OPT_TOTAL=0
+  _PREVIEW_TOTAL=0
 }
 
 report_begin() {
@@ -307,13 +316,26 @@ report_write_summary() {
     for g in "$@"; do
       index=$((index + 1))
       gname=$(_group_name "$g")
-      cnt=$(manifest_group_count "$g")
-      gt=$(manifest_group_total "$g")
-      pretty=$(format_bytes "$gt")
-      printf '[%s/%s] %s: %s (%s mục)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
+      if [ "$g" = "10" ]; then
+        cnt="${_PREVIEW_G10_COUNT:-0}"
+        printf '[%s/%s] %s: %s mục, chưa tính vào tổng dung lượng\n' "$index" "$total_groups" "$gname" "$cnt" || { ok=0; break; }
+      else
+        if [ "$g" = "9" ] && [ -n "${_PREVIEW_G9_COUNT:-}" ]; then
+          cnt="$_PREVIEW_G9_COUNT"
+        else
+          cnt=$(manifest_group_count "$g")
+        fi
+        gt=$(manifest_group_total "$g")
+        pretty=$(format_bytes "$gt")
+        printf '[%s/%s] %s: %s (%s mục)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
+      fi
     done &&
     [ "$ok" -eq 1 ] &&
     printf '\n' &&
+    if [ "${PREVIEW_EXTENDED:-0}" = "1" ]; then
+      printf 'Phần an toàn (mục 3 dọn được): %s\n' "$(format_bytes "${_PREVIEW_SAFE_TOTAL:-0}")" &&
+      printf 'Phần chọn riêng (mục 9, 10): %s\n' "$(format_bytes "${_PREVIEW_OPT_TOTAL:-0}")"
+    fi &&
     printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")" &&
     printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")" &&
     printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"

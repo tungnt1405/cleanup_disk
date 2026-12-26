@@ -79,13 +79,15 @@ goto :menu
 
 :do_preview
 call :_reset
-call :_scan_all
+call :_scan_preview
 call "%LIB%\report.bat" :begin
-call :_print_groups
-call :_print_summary
-call "%LIB%\report.bat" :write_summary "2 3 4 5 6"
+call :_print_preview_groups
+call :_print_preview_summary
+set "CLEANUP_PREVIEW_EXTENDED=1"
+call "%LIB%\report.bat" :write_summary "2 3 4 5 6 9 8 10"
+set "CLEANUP_PREVIEW_EXTENDED=0"
 call :_print_report_saved
-call :_print_excluded
+echo Mục 3 chỉ dọn phần 1 đến 5; phần 6, 7, 8 dọn riêng ở mục 9, 10, 11.
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
@@ -191,6 +193,21 @@ if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
 if defined CLEANUP_TOTALS type nul > "%CLEANUP_TOTALS%" 2>nul
 set "CLEANUP_MANIFEST_COUNT=0"
 set "CLEANUP_TRASH_UNREADABLE=0"
+set "CLEANUP_PREVIEW_EXTENDED=0"
+set "CLEANUP_PREVIEW_SAFE_BYTES=0"
+set "CLEANUP_PREVIEW_OPT_BYTES=0"
+set "CLEANUP_PREVIEW_TOTAL_BYTES=0"
+set "CLEANUP_PREVIEW_G9_COUNT=0"
+set "CLEANUP_PREVIEW_G9_BYTES=0"
+set "CLEANUP_PREVIEW_G8_COUNT=0"
+set "CLEANUP_PREVIEW_G8_BYTES=0"
+set "CLEANUP_PREVIEW_G10_COUNT=0"
+set "CLEANUP_BROWSER_COUNT=0"
+set "CLEANUP_BROWSER_BYTES=0"
+set "CLEANUP_LARGE_COUNT=0"
+set "CLEANUP_LARGE_BYTES=0"
+set "CLEANUP_OSU_COUNT=0"
+set "CLEANUP_OSU_REPORT_COUNT=0"
 call "%LIB%\report.bat" :reset
 exit /b 0
 
@@ -226,6 +243,9 @@ if "%_sg%"=="3" call "%LIB%\group_ai.bat" scan
 if "%_sg%"=="4" call "%LIB%\group_zero.bat" scan
 if "%_sg%"=="5" call "%LIB%\group_packages.bat" scan
 if "%_sg%"=="6" call "%LIB%\group_trash.bat" scan
+if "%_sg%"=="8" call "%LIB%\group_large.bat" scan
+if "%_sg%"=="9" call "%LIB%\group_browser.bat" scan
+if "%_sg%"=="10" call "%LIB%\group_os_update.bat" scan
 if "%_has_ps%"=="1" (
   type nul > "%CLEANUP_SPIN_DONE%" 2>nul
   powershell -NoProfile -NonInteractive -Command "$pf=$env:CLEANUP_SPIN_PID; $n=0; while(-not (Test-Path -LiteralPath $pf) -and $n -lt 20){ Start-Sleep -Milliseconds 100; $n++ }; if(Test-Path -LiteralPath $pf){ $spid=[int](Get-Content -LiteralPath $pf | Select-Object -First 1); try{ Wait-Process -Id $spid -Timeout 3 -ErrorAction Stop }catch{}; if(Get-Process -Id $spid -ErrorAction SilentlyContinue){ try{ Stop-Process -Id $spid -Force -ErrorAction Stop }catch{} } }; $done='  [✓] Đã quét ' + $env:CLEANUP_SPIN_POS + '/' + $env:CLEANUP_SPIN_TOT + ': ' + $env:CLEANUP_SPIN_NM; $pad=[Math]::Max(0, $env:CLEANUP_SPIN_LABEL.Length + 12 - $done.Length); if(-not [Console]::IsOutputRedirected){ try{ $w=[Console]::WindowWidth - 1; if($w -gt 0){ $pad=[Math]::Min($pad, [Math]::Max(0, $w - $done.Length)) } }catch{} }; [Console]::Write([string][char]13 + $done + (' ' * $pad) + [Environment]::NewLine)" 2>nul
@@ -243,6 +263,18 @@ call :_scan_group_ui 6 5 5
 call "%CLEANUP_COMMON%" :manifest_finalize
 exit /b 0
 
+:_scan_preview
+call :_scan_group_ui 2 1 8
+call :_scan_group_ui 3 2 8
+call :_scan_group_ui 4 3 8
+call :_scan_group_ui 5 4 8
+call :_scan_group_ui 6 5 8
+call :_scan_group_ui 9 6 8
+call :_scan_group_ui 8 7 8
+call :_scan_group_ui 10 8 8
+call "%CLEANUP_COMMON%" :manifest_finalize
+exit /b 0
+
 :_scan_one
 call :_scan_group_ui "%_g%" 1 1
 call "%CLEANUP_COMMON%" :manifest_finalize
@@ -254,6 +286,9 @@ if "%_g%"=="3" set "_nm=Ứng dụng AI: Claude, Antigravity, Copilot, OpenCode,
 if "%_g%"=="4" set "_nm=File và thư mục thừa 0 KB"
 if "%_g%"=="5" set "_nm=Package cache: npm, Python, Go, Rust, ..."
 if "%_g%"=="6" set "_nm=Thùng rác"
+if "%_g%"=="8" set "_nm=Dữ liệu lớn"
+if "%_g%"=="9" set "_nm=Cache trình duyệt"
+if "%_g%"=="10" set "_nm=Bản cập nhật hệ điều hành"
 exit /b 0
 
 :_print_group
@@ -317,6 +352,60 @@ call :_print_group 3 2 5
 call :_print_group 4 3 5
 call :_print_group 5 4 5
 call :_print_group 6 5 5
+exit /b 0
+
+:_print_preview_groups
+call :_print_group 2 1 8
+call :_print_group 3 2 8
+call :_print_group 4 3 8
+call :_print_group 5 4 8
+call :_print_group 6 5 8
+set "CLEANUP_PREVIEW_POS=6"
+set "CLEANUP_PREVIEW_TOT=8"
+echo [6/8] Cache trình duyệt
+call "%LIB%\group_browser.bat" preview
+set "CLEANUP_PREVIEW_G9_COUNT=%CLEANUP_BROWSER_COUNT%"
+set "CLEANUP_PREVIEW_G9_BYTES=%CLEANUP_BROWSER_BYTES%"
+set "CLEANUP_PREVIEW_POS=7"
+set "CLEANUP_PREVIEW_TOT=8"
+echo [7/8] Dữ liệu lớn
+call "%LIB%\group_large.bat" preview
+set "CLEANUP_PREVIEW_G8_COUNT=%CLEANUP_LARGE_COUNT%"
+set "CLEANUP_PREVIEW_G8_BYTES=%CLEANUP_LARGE_BYTES%"
+set "CLEANUP_PREVIEW_POS=8"
+set "CLEANUP_PREVIEW_TOT=8"
+echo [8/8] Bản cập nhật hệ điều hành
+call "%LIB%\group_os_update.bat" preview
+set "CLEANUP_PREVIEW_G10_COUNT=%CLEANUP_OSU_COUNT%"
+exit /b 0
+
+:_print_preview_summary
+call "%CLEANUP_COMMON%" :manifest_total
+set "_safe=%CLEANUP_RESULT%"
+call :_add64 "%CLEANUP_PREVIEW_G9_BYTES%" "%CLEANUP_PREVIEW_G8_BYTES%"
+set "_opt=%CLEANUP_RESULT%"
+call :_add64 "%_safe%" "%_opt%"
+set "_total=%CLEANUP_RESULT%"
+set "CLEANUP_PREVIEW_SAFE_BYTES=%_safe%"
+set "CLEANUP_PREVIEW_OPT_BYTES=%_opt%"
+set "CLEANUP_PREVIEW_TOTAL_BYTES=%_total%"
+call "%CLEANUP_COMMON%" :format_bytes "%_safe%"
+set "_safef=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :format_bytes "%_opt%"
+set "_optf=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :format_bytes "%_total%"
+set "_totalf=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
+set "_freef=%CLEANUP_RESULT%"
+call :_add64 "%DISK_FREE_BYTES%" "%_total%"
+set "_expected=%CLEANUP_RESULT%"
+call "%CLEANUP_COMMON%" :format_bytes "%_expected%"
+set "_expf=%CLEANUP_RESULT%"
+echo Phần an toàn ^(mục 3 dọn được^): %_safef%
+echo Phần chọn riêng ^(mục 9, 10^): %_optf%
+echo Tổng dung lượng có thể giải phóng: %_totalf%
+echo Dung lượng còn trống hiện tại: %_freef%
+echo Dung lượng còn trống dự kiến sau khi dọn: %_expf%
 exit /b 0
 
 :_print_summary

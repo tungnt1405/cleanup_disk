@@ -291,27 +291,31 @@ group_os_update_run_action() {
   esac
 }
 
-group_os_update_menu() {
-  local count=0 report_count=0 choice ids_file index id size name note answer free before after
-  local assets_size updates_size assets_display updates_root updates_display
-  local body_file wrote_report=0
-  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
-  report_reset
-  printf '[1/1] Bản cập nhật hệ điều hành\n'
-  local actions="$CLEANUP_DIR/group_os_update.actions"
-  body_file="$CLEANUP_DIR/group_os_update.report"
+_gou_scan_actions() {
+  local actions="${1:-$CLEANUP_DIR/group_os_update.actions}"
   : > "$actions"
-  : > "$body_file"
   group_os_update_actions > "$actions"
-  index=0
-  while IFS=$'\t' read -r id size name note; do
-    [ -n "$id" ] || continue
-    index=$((index + 1))
-    count=$((count + 1))
-    case "$size" in unknown) size='chưa rõ' ;; unreadable) size='không đọc được' ;; esac
-    printf '  [%s] %s  %s\n' "$index" "$size" "$name" >> "$body_file"
-    [ -n "$note" ] && printf '      %s\n' "$note" >> "$body_file"
-  done < "$actions"
+}
+
+_gou_build_report() {
+  local actions="${1:-}"
+  local body_file="${2:-}"
+  local index=0 count=0 report_count=0 id size name note
+  local assets_size updates_size assets_display updates_root updates_display
+  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  _GOU_COUNT=0
+  _GOU_REPORT_COUNT=0
+  : > "$body_file"
+  if [ -f "$actions" ]; then
+    while IFS=$'\t' read -r id size name note; do
+      [ -n "$id" ] || continue
+      index=$((index + 1))
+      count=$((count + 1))
+      case "$size" in unknown) size='chưa rõ' ;; unreadable) size='không đọc được' ;; esac
+      printf '  [%s] %s  %s\n' "$index" "$size" "$name" >> "$body_file"
+      [ -n "$note" ] && printf '      %s\n' "$note" >> "$body_file"
+    done < "$actions"
+  fi
   report_count=0
   case "$os" in
     Darwin)
@@ -350,6 +354,22 @@ group_os_update_menu() {
       fi
       ;;
   esac
+  _GOU_COUNT=$count
+  _GOU_REPORT_COUNT=$report_count
+  return 0
+}
+
+group_os_update_menu() {
+  local count=0 report_count=0 choice ids_file index id size name note answer free before after
+  local body_file wrote_report=0
+  report_reset
+  printf '[1/1] Bản cập nhật hệ điều hành\n'
+  local actions="$CLEANUP_DIR/group_os_update.actions"
+  body_file="$CLEANUP_DIR/group_os_update.report"
+  _gou_scan_actions "$actions"
+  _gou_build_report "$actions" "$body_file"
+  count=$_GOU_COUNT
+  report_count=$_GOU_REPORT_COUNT
   if [ "$count" -eq 0 ] && [ "$report_count" -eq 0 ]; then
     rm -f -- "$body_file"
     printf 'Không tìm thấy bản cập nhật hệ điều hành nào để dọn.\n'

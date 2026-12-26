@@ -320,18 +320,18 @@ test_running_app_patterns_are_specific() {
   [ "$result" -eq 0 ]
 }
 
-test_menu_one_excludes_large_data() {
-  local output="$SANDBOX/menu-one.out"
-  printf '1\nn\n\n12\n' | "$APP_COPY/cleanup.sh" > "$output" 2>&1 || return 1
-  ! grep -Fq "$HOME/.cache/puppeteer" "$output"
+test_menu_three_never_lists_large_data() {
+  local output="$SANDBOX/menu-three-large.out"
+  printf '3\nn\n\n12\n' | "$APP_COPY/cleanup.sh" > "$output" 2>&1 || return 1
+  ! grep -Fq "$HOME/.cache/puppeteer" "$output" && ! grep -Fq 'Dữ liệu lớn' "$output"
 }
 
 test_group_headings_numbered_by_position() {
   local output="$SANDBOX/menu-zero.out"
   local position
   printf '1\n\n12\n' | "$APP_COPY/cleanup.sh" > "$output" 2>&1 || return 1
-  for position in 1 2 3 4 5; do
-    grep -Fq "[$position/5]" "$output" || return 1
+  for position in 1 2 3 4 5 6 7 8; do
+    grep -Fq "[$position/8]" "$output" || return 1
   done
   if grep -Eq '([Nn]hóm|NHÓM|nhóm)[[:space:]]+[0-9]' "$output"; then
     return 1
@@ -511,7 +511,7 @@ run_case 'group 8 rejects malformed, out-of-range, and glob input' test_large_re
 run_case 'group 8 cancels on y and deletes only the selected item on XOA' test_large_cancel_and_delete_selected
 run_case 'group 8 rechecks the running-app guard before deletion' test_large_rechecks_running_guard
 run_case 'running-app guards match only the owning applications' test_running_app_patterns_are_specific
-run_case 'menu 1 never lists group 8 data' test_menu_one_excludes_large_data
+run_case 'menu 3 never lists group 8 data' test_menu_three_never_lists_large_data
 run_case 'menu 0 and 5 headings use positional numbering' test_group_headings_numbered_by_position
 run_case 'menu 9 reports usage without deleting data' test_analysis_does_not_delete
 run_case 'menu 3 sandbox deletes only safe temp and excludes special paths' test_menu_three_sandbox_excludes_special_paths

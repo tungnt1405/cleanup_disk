@@ -945,7 +945,7 @@ EOF
 inject_before_loop "$APP_ISO" "$SANDBOX/iso_snip.sh"
 OUT_ISO=$(printf '1\n\n10\n1\nXOA\n\n12\n' | "$APP_ISO/cleanup.sh" 2>&1)
 RUN_ISO=$(find "$APP_ISO/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
-if [ -n "$RUN_ISO" ] && [ ! -e "$RUN_ISO/du-lieu-lon.txt" ] && [ ! -e "$RUN_ISO/ket-qua-xoa.txt" ] && contains "$OUT_ISO" "[ĐÃ XÓA]"; then
+if [ -n "$RUN_ISO" ] && [ -f "$RUN_ISO/du-lieu-lon.txt" ] && [ ! -e "$RUN_ISO/ket-qua-xoa.txt" ] && contains "$OUT_ISO" "[ĐÃ XÓA]"; then
   pass "state isolation: menu 10 with refused root after menu 1 does not write to old folder"
 else
   fail "state isolation: menu 10 leaked into previous run folder '$RUN_ISO'"
@@ -964,6 +964,81 @@ else
   fail "menu 10 empty: unexpectedly created report files"
 fi
 HOME="$M10_OLD_HOME"
+export HOME
+
+# =========================================================================
+# 11b. Menu 1 quét chung mục 9, 10, 11: chỉ xem, không hỏi, không xóa
+# =========================================================================
+P1_HOME="$SANDBOX/p1_home"
+P1_CACHE="$P1_HOME/.cache/google-chrome/Default/Cache"
+mkdir -p "$P1_CACHE" "$P1_HOME/.cache/ms-playwright"
+dd if=/dev/zero of="$P1_CACHE/c.bin" bs=1024 count=2048 >/dev/null 2>&1
+dd if=/dev/zero of="$P1_HOME/.cache/ms-playwright/pw.bin" bs=1024 count=3072 >/dev/null 2>&1
+cat > "$SANDBOX/p1_snip.sh" <<EOF
+CLEANUP_OS=Linux
+export CLEANUP_OS
+CLEANUP_LARGE_MIN_BYTES=1048576
+PATH="$M10_BIN:\$PATH"
+export PATH
+group_system_scan() { manifest_add 2 file "$FIX1"; }
+group_ai_scan() { return 0; }
+group_zero_scan() { return 0; }
+group_packages_scan() { return 0; }
+group_trash_scan() { return 0; }
+group_os_update_busy() { return 0; }
+group_os_update_actions() {
+  printf 'journal\t50.00 MB\tLog hệ thống đã lưu\tXóa log cũ\n'
+}
+group_os_update_run_action() { printf 'RAN_ACTION\n'; }
+safe_delete() { printf 'RAN_DELETE\n'; return 1; }
+EOF
+APP_P1="$SANDBOX/p1 app"
+make_app_copy "$APP_P1" "clone"
+inject_before_loop "$APP_P1" "$SANDBOX/p1_snip.sh"
+P1_OLD_HOME="$HOME"
+HOME="$P1_HOME"
+export HOME
+OUT_P1=$(printf '1\n\n12\n' | "$APP_P1/cleanup.sh" 2>&1)
+RUN_P1=$(find "$APP_P1/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null)
+if [ "$(printf '%s\n' "$RUN_P1" | grep -c .)" = "1" ] && grep -Fq "$P1_CACHE" "$RUN_P1/cache-trinh-duyet.txt" && grep -Fq 'ms-playwright' "$RUN_P1/du-lieu-lon.txt" && grep -Fq 'Log hệ thống đã lưu' "$RUN_P1/cap-nhat-he-dieu-hanh.txt" && [ ! -e "$RUN_P1/ket-qua-xoa.txt" ]; then
+  pass "menu 1 combined: three extra report files in the same run folder"
+else
+  fail "menu 1 combined: missing extra report files in '$RUN_P1'"
+fi
+if contains "$OUT_P1" "Tổng phần 6/8: 2.00 MB (1 mục)" && contains "$OUT_P1" "Tổng phần 7/8: 3.00 MB (1 mục)" && contains "$OUT_P1" "Tổng phần 8/8: 1 mục" && contains "$OUT_P1" "Hệ điều hành đang tải" && not_contains "$OUT_P1" "$P1_CACHE"; then
+  pass "menu 1 combined: per-part totals and busy note on screen, no paths"
+else
+  fail "menu 1 combined: unexpected per-part output"
+fi
+if contains "$OUT_P1" "Phần an toàn (mục 3 dọn được): 4.00 KB" && contains "$OUT_P1" "Phần chọn riêng (mục 9, 10): 5.00 MB" && contains "$OUT_P1" "Tổng dung lượng có thể giải phóng: 5.00 MB" && grep -Fq "Phần chọn riêng (mục 9, 10): 5.00 MB" "$RUN_P1/tong-ket.txt" && grep -Fq "[8/8] Bản cập nhật hệ điều hành: 1 mục" "$RUN_P1/tong-ket.txt"; then
+  pass "menu 1 combined: totals split into safe and optional, also in tong-ket.txt"
+else
+  fail "menu 1 combined: totals not split as expected"
+fi
+if not_contains "$OUT_P1" "Nhập số mục" && not_contains "$OUT_P1" "XOA" && not_contains "$OUT_P1" "RAN_" && [ -f "$P1_CACHE/c.bin" ] && [ -f "$P1_HOME/.cache/ms-playwright/pw.bin" ] && [ -f "$FIX1" ]; then
+  pass "menu 1 combined: never prompts and never deletes"
+else
+  fail "menu 1 combined: prompted or deleted data"
+fi
+rm -rf -- "$APP_P1/tmp"
+# Menu 3 sau menu 1 không được kéo theo dữ liệu mục 9, 10
+OUT_P13=$(printf '1\n\n3\nn\n\n12\n' | "$APP_P1/cleanup.sh" 2>&1)
+if contains "$OUT_P13" "Xóa 1 mục (4.00 KB)?"; then
+  pass "menu 3 after menu 1: only the safe items are offered for deletion"
+else
+  fail "menu 3 after menu 1: extra items offered for deletion"
+fi
+rm -rf -- "$APP_P1/tmp"
+# Không ghi được báo cáo thì in danh sách ra màn hình
+ln -s "$SANDBOX/p1_nowhere" "$APP_P1/tmp"
+OUT_P1F=$(printf '1\n\n12\n' | "$APP_P1/cleanup.sh" 2>&1)
+if contains "$OUT_P1F" "$P1_CACHE" && contains "$OUT_P1F" "ms-playwright" && contains "$OUT_P1F" "Log hệ thống đã lưu" && not_contains "$OUT_P1F" "Chi tiết:"; then
+  pass "menu 1 combined: falls back to screen lists without a report folder"
+else
+  fail "menu 1 combined: no screen fallback"
+fi
+rm -f -- "$APP_P1/tmp"
+HOME="$P1_OLD_HOME"
 export HOME
 
 # =========================================================================

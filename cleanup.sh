@@ -107,7 +107,9 @@ _group_name() {
     4) printf 'File và thư mục thừa (0 KB)' ;;
     5) printf 'Package cache (npm, Python, Go, Rust, ...)' ;;
     6) printf 'Thùng rác' ;;
+    8) printf 'Dữ liệu lớn' ;;
     9) printf 'Cache trình duyệt' ;;
+    10) printf 'Bản cập nhật hệ điều hành' ;;
     *) printf 'Không xác định' ;;
   esac
 }
@@ -119,6 +121,9 @@ _scan_group() {
     4) group_zero_scan ;;
     5) group_packages_scan ;;
     6) group_trash_scan ;;
+    8) group_large_scan ;;
+    9) group_browser_scan ;;
+    10) _gou_scan_actions ;;
   esac
 }
 
@@ -179,11 +184,88 @@ _print_group() {
   local g="$1"
   local position="${2:-1}"
   local total="${3:-1}"
-  local gt pretty cnt fname wrote_report=0
+  local gt pretty cnt fname wrote_report=0 body_file names_file actions_file has_content=0
+  printf '[%s/%s] %s\n' "$position" "$total" "$(_group_name "$g")"
+  case "$g" in
+    9)
+      gt=$(manifest_group_total 9)
+      pretty=$(format_bytes "$gt")
+      names_file="$CLEANUP_DIR/group_browser.names"
+      body_file="$CLEANUP_DIR/group_browser.report"
+      _gb_build_report "$names_file" "$body_file" 0
+      cnt="$_GB_COUNT"
+      _PREVIEW_G9_COUNT="$cnt"
+      [ "$cnt" -gt 0 ] && has_content=1
+      if [ "$has_content" = "1" ] && [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+        if report_write_text_file "cache-trinh-duyet.txt" "CACHE TRÌNH DUYỆT" "$cnt" "$pretty" "$body_file"; then
+          wrote_report=1
+        fi
+      fi
+      if [ "$has_content" = "1" ] && [ "$wrote_report" = "0" ]; then
+        cat "$body_file"
+      fi
+      rm -f -- "$body_file" "$names_file"
+      printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
+      if [ "$wrote_report" = "1" ]; then
+        printf '  Chi tiết: cache-trinh-duyet.txt\n'
+      fi
+      return 0
+      ;;
+    8)
+      gt=$(manifest_group_total 8)
+      pretty=$(format_bytes "$gt")
+      cnt=$(manifest_group_count 8)
+      body_file="$CLEANUP_DIR/group_large.report"
+      if [ "$cnt" -gt 0 ]; then
+        has_content=1
+        _group_large_print_manifest "$MANIFEST" > "$body_file"
+      fi
+      if [ "$has_content" = "1" ] && [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+        if report_write_text_file "du-lieu-lon.txt" "DỮ LIỆU LỚN" "$cnt" "$pretty" "$body_file"; then
+          wrote_report=1
+        fi
+      fi
+      if [ "$has_content" = "1" ] && [ "$wrote_report" = "0" ]; then
+        cat "$body_file"
+      fi
+      rm -f -- "$body_file"
+      printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
+      if [ "$wrote_report" = "1" ]; then
+        printf '  Chi tiết: du-lieu-lon.txt\n'
+      fi
+      return 0
+      ;;
+    10)
+      actions_file="$CLEANUP_DIR/group_os_update.actions"
+      body_file="$CLEANUP_DIR/group_os_update.report"
+      _gou_build_report "$actions_file" "$body_file"
+      cnt="$_GOU_COUNT"
+      _PREVIEW_G10_COUNT="$cnt"
+      if [ "$cnt" -gt 0 ] || [ "${_GOU_REPORT_COUNT:-0}" -gt 0 ]; then
+        has_content=1
+      fi
+      if [ "$has_content" = "1" ] && [ "${REPORT_ACTIVE:-0}" = "1" ]; then
+        if report_write_text_file "cap-nhat-he-dieu-hanh.txt" "BẢN CẬP NHẬT HỆ ĐIỀU HÀNH" "$cnt" "" "$body_file"; then
+          wrote_report=1
+        fi
+      fi
+      if [ "$has_content" = "1" ] && [ "$wrote_report" = "0" ]; then
+        cat "$body_file"
+      fi
+      rm -f -- "$body_file"
+      printf '  Tổng phần %s/%s: %s mục, chưa tính vào tổng dung lượng\n' "$position" "$total" "$cnt"
+      if [ "$wrote_report" = "1" ]; then
+        printf '  Chi tiết: cap-nhat-he-dieu-hanh.txt\n'
+      fi
+      if group_os_update_busy; then
+        printf 'Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.\n'
+      fi
+      return 0
+      ;;
+  esac
   gt=$(manifest_group_total "$g")
   pretty=$(format_bytes "$gt")
   cnt=$(manifest_group_count "$g")
-  printf '[%s/%s] %s\n' "$position" "$total" "$(_group_name "$g")"
   if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
     if report_write_group "$g" "$(_group_name "$g")"; then
       wrote_report=1
@@ -223,6 +305,28 @@ _print_summary() {
   local total free
   total=$(manifest_total)
   free="${DISK_FREE_BYTES:-0}"
+  printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
+  printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")"
+  printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
+}
+
+_print_preview_summary() {
+  local safe=0 opt=0 g gt total free
+  for g in 2 3 4 5 6; do
+    gt=$(manifest_group_total "$g")
+    safe=$((safe + gt))
+  done
+  for g in 9 8; do
+    gt=$(manifest_group_total "$g")
+    opt=$((opt + gt))
+  done
+  total=$((safe + opt))
+  _PREVIEW_SAFE_TOTAL="$safe"
+  _PREVIEW_OPT_TOTAL="$opt"
+  _PREVIEW_TOTAL="$total"
+  free="${DISK_FREE_BYTES:-0}"
+  printf 'Phần an toàn (mục 3 dọn được): %s\n' "$(format_bytes "$safe")"
+  printf 'Phần chọn riêng (mục 9, 10): %s\n' "$(format_bytes "$opt")"
   printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
   printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")"
   printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
@@ -290,15 +394,16 @@ while :; do
       ;;
     1)
       _reset_manifest
-      _scan_groups_ui 2 3 4 5 6
+      _scan_groups_ui 2 3 4 5 6 9 8 10
       report_begin || true
-      _print_groups 2 3 4 5 6
-      _print_summary
+      _print_groups 2 3 4 5 6 9 8 10
+      _print_preview_summary
       if [ "${REPORT_ACTIVE:-0}" = "1" ]; then
-        report_write_summary "$(manifest_total)" "${DISK_FREE_BYTES:-0}" 2 3 4 5 6 || true
+        PREVIEW_EXTENDED=1
+        report_write_summary "$_PREVIEW_TOTAL" "${DISK_FREE_BYTES:-0}" 2 3 4 5 6 9 8 10 || true
       fi
       _print_report_saved
-      printf 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).\n'
+      printf 'Mục 3 chỉ dọn phần 1 đến 5; phần 6, 7, 8 dọn riêng ở mục 9, 10, 11.\n'
       wait_enter
       ;;
     2)

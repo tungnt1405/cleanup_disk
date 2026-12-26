@@ -208,6 +208,49 @@ EOF
   return 1
 }
 
+_gb_build_report() {
+  local ids_file="${1:-}"
+  local body_file="${2:-}"
+  local print_screen="${3:-0}"
+  local size kind group p index=0 total=0 grand_total=0 name bsize bkind bgroup bp blocked line
+  _GB_COUNT=0
+  _GB_TOTAL=0
+  : > "$ids_file"
+  : > "$body_file"
+  [ -f "$MANIFEST" ] || return 0
+  while IFS=$'\t' read -r -d '' size kind group p; do
+    [ "$group" = "9" ] || continue
+    name=$(_gb_browser_name_for_path "$p") || continue
+    if ! grep -Fxq "$name" "$ids_file"; then
+      printf '%s\n' "$name" >> "$ids_file"
+      index=$((index + 1))
+      total=0
+      blocked=0
+      while IFS=$'\t' read -r -d '' bsize bkind bgroup bp; do
+        [ "$bgroup" = "9" ] || continue
+        [ "$(_gb_browser_name_for_path "$bp")" = "$name" ] || continue
+        total=$((total + bsize))
+        if group_browser_blocked "$bp"; then blocked=1; fi
+      done < "$MANIFEST"
+      grand_total=$((grand_total + total))
+      line="  [$index] $(format_bytes "$total")  $name"
+      [ "$blocked" -eq 0 ] || line="$line [ĐANG CHẠY - sẽ bỏ qua]"
+      if [ "$print_screen" = "1" ]; then
+        printf '%s\n' "$line"
+      fi
+      printf '%s\n' "$line" >> "$body_file"
+      while IFS=$'\t' read -r -d '' bsize bkind bgroup bp; do
+        [ "$bgroup" = "9" ] || continue
+        [ "$(_gb_browser_name_for_path "$bp")" = "$name" ] || continue
+        printf '      %s  %s\n' "$(format_bytes "$bsize")" "$(sanitize_display "$bp")" >> "$body_file"
+      done < "$MANIFEST"
+    fi
+  done < "$MANIFEST"
+  _GB_COUNT=$index
+  _GB_TOTAL=$grand_total
+  return 0
+}
+
 group_browser_menu() {
   local home count choice ids_file size kind group p index total=0 grand_total=0 answer free name browser_id
   local browser_name bsize bkind bgroup bp body_file wrote_report=0 line
@@ -226,36 +269,9 @@ group_browser_menu() {
   fi
   ids_file="$CLEANUP_DIR/group_browser.names"
   body_file="$CLEANUP_DIR/group_browser.report"
-  : > "$ids_file"
-  : > "$body_file"
-  index=0
-  while IFS=$'\t' read -r -d '' size kind group p; do
-    [ "$group" = "9" ] || continue
-    name=$(_gb_browser_name_for_path "$p") || continue
-    if ! grep -Fxq "$name" "$ids_file"; then
-      printf '%s\n' "$name" >> "$ids_file"
-      index=$((index + 1))
-      total=0
-      local blocked=0
-      while IFS=$'\t' read -r -d '' bsize bkind bgroup bp; do
-        [ "$bgroup" = "9" ] || continue
-        [ "$(_gb_browser_name_for_path "$bp")" = "$name" ] || continue
-        total=$((total + bsize))
-        if group_browser_blocked "$bp"; then blocked=1; fi
-      done < "$MANIFEST"
-      grand_total=$((grand_total + total))
-      line="  [$index] $(format_bytes "$total")  $name"
-      [ "$blocked" -eq 0 ] || line="$line [ĐANG CHẠY - sẽ bỏ qua]"
-      printf '%s\n' "$line"
-      printf '%s\n' "$line" >> "$body_file"
-      while IFS=$'\t' read -r -d '' bsize bkind bgroup bp; do
-        [ "$bgroup" = "9" ] || continue
-        [ "$(_gb_browser_name_for_path "$bp")" = "$name" ] || continue
-        printf '      %s  %s\n' "$(format_bytes "$bsize")" "$(sanitize_display "$bp")" >> "$body_file"
-      done < "$MANIFEST"
-    fi
-  done < "$MANIFEST"
-  count=$index
+  _gb_build_report "$ids_file" "$body_file" 1
+  count=$_GB_COUNT
+  grand_total=$_GB_TOTAL
   if report_begin; then
     if report_write_text_file "cache-trinh-duyet.txt" "CACHE TRÌNH DUYỆT" "$count" "$(format_bytes "$grand_total")" "$body_file"; then
       wrote_report=1
