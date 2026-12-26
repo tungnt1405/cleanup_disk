@@ -209,13 +209,14 @@ EOF
 }
 
 group_browser_menu() {
-  local home count choice ids_file size kind group p index total=0 answer free name browser_id
-  local browser_name bsize bkind bgroup bp
+  local home count choice ids_file size kind group p index total=0 grand_total=0 answer free name browser_id
+  local browser_name bsize bkind bgroup bp body_file wrote_report=0 line
   home=$(safe_root_dir "${HOME:-}" 2>/dev/null) || return 1
   : > "$MANIFEST"
   : > "$PATHS"
   MANIFEST_COUNT=0
   CLEAN_FREED=0
+  report_reset
   printf '[1/1] Cache trình duyệt\n'
   group_browser_scan
   count=$(manifest_count)
@@ -224,7 +225,9 @@ group_browser_menu() {
     return 0
   fi
   ids_file="$CLEANUP_DIR/group_browser.names"
+  body_file="$CLEANUP_DIR/group_browser.report"
   : > "$ids_file"
+  : > "$body_file"
   index=0
   while IFS=$'\t' read -r -d '' size kind group p; do
     [ "$group" = "9" ] || continue
@@ -240,12 +243,28 @@ group_browser_menu() {
         total=$((total + bsize))
         if group_browser_blocked "$bp"; then blocked=1; fi
       done < "$MANIFEST"
-      printf '  [%s] %s  %s' "$index" "$(format_bytes "$total")" "$name"
-      [ "$blocked" -eq 0 ] || printf ' [ĐANG CHẠY - sẽ bỏ qua]'
-      printf '\n'
+      grand_total=$((grand_total + total))
+      line="  [$index] $(format_bytes "$total")  $name"
+      [ "$blocked" -eq 0 ] || line="$line [ĐANG CHẠY - sẽ bỏ qua]"
+      printf '%s\n' "$line"
+      printf '%s\n' "$line" >> "$body_file"
+      while IFS=$'\t' read -r -d '' bsize bkind bgroup bp; do
+        [ "$bgroup" = "9" ] || continue
+        [ "$(_gb_browser_name_for_path "$bp")" = "$name" ] || continue
+        printf '      %s  %s\n' "$(format_bytes "$bsize")" "$(sanitize_display "$bp")" >> "$body_file"
+      done < "$MANIFEST"
     fi
   done < "$MANIFEST"
   count=$index
+  if report_begin; then
+    if report_write_text_file "cache-trinh-duyet.txt" "CACHE TRÌNH DUYỆT" "$count" "$(format_bytes "$grand_total")" "$body_file"; then
+      wrote_report=1
+    fi
+  fi
+  rm -f -- "$body_file"
+  if [ "$wrote_report" -eq 1 ]; then
+    printf 'Danh sách chi tiết đã lưu tại: %s\n' "$REPORT_RUN_DIR"
+  fi
   printf '%s\n' 'CẢNH BÁO: xóa cache trình duyệt ảnh hưởng đến việc bạn đang dùng:'
   printf '%s\n' '  - Trang web mở lần đầu sẽ chậm hơn và tốn mạng vì phải tải lại dữ liệu.'
   printf '%s\n' '  - Hãy lưu việc đang làm rồi thoát hẳn trình duyệt trước khi dọn.'
@@ -293,11 +312,20 @@ group_browser_menu() {
   printf 'Gõ XOA để xác nhận: '
   if ! IFS= read -r answer; then answer=""; fi
   if [ "$answer" != "XOA" ]; then printf 'Đã hủy xóa.\n'; return 0; fi
+  CLEAN_DEL_COUNT=0
+  CLEAN_SKIP_COUNT=0
+  CLEAN_ERR_COUNT=0
+  report_result_begin || true
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+    report_result_append "[1/1] Cache trình duyệt" || true
+  fi
   local saved="$MANIFEST"
   MANIFEST="$CLEANUP_DIR/group_browser.selected"
-  _clean_group_kind 9 group_browser_confirm_allowed
+  _clean_group_kind 9 group_browser_confirm_allowed "" "" group_browser_blocked
   MANIFEST="$saved"
+  printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "${CLEAN_DEL_COUNT:-0}" "${CLEAN_SKIP_COUNT:-0}" "${CLEAN_ERR_COUNT:-0}"
   printf 'Đã giải phóng: %s\n' "$(format_bytes "$CLEAN_FREED")"
+  report_result_finish "$CLEAN_FREED"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
   printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"

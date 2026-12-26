@@ -51,7 +51,7 @@ report_group_filename() {
 
 report_is_known_file() {
   case "${1:-}" in
-    1-he-thong.txt|2-ung-dung-ai.txt|3-file-0kb.txt|4-package-cache.txt|5-thung-rac.txt|tong-ket.txt|ket-qua-xoa.txt)
+    1-he-thong.txt|2-ung-dung-ai.txt|3-file-0kb.txt|4-package-cache.txt|5-thung-rac.txt|tong-ket.txt|ket-qua-xoa.txt|xem-thu-muc-lon.txt|cache-trinh-duyet.txt|du-lieu-lon.txt|cap-nhat-he-dieu-hanh.txt|du-an-trong-thung-rac.txt)
       return 0
       ;;
     *)
@@ -154,8 +154,7 @@ _report_format_ts() {
   fi
 }
 
-report_begin() {
-  umask 077
+report_reset() {
   REPORT_ACTIVE=0
   REPORT_ANY_WRITTEN=0
   REPORT_RUN_DIR=""
@@ -167,6 +166,11 @@ report_begin() {
   REPORT_TIMESTAMP=""
   REPORT_CHOWN_ENABLED=0
   REPORT_CHOWN_DECIDED=0
+}
+
+report_begin() {
+  umask 077
+  report_reset
 
   local root date_str time_str date_dir n cand
   root=$(report_root)
@@ -323,7 +327,42 @@ report_write_summary() {
   return 1
 }
 
+report_write_text_file() {
+  local fname="${1:-}"
+  local title="${2:-}"
+  local cnt="${3:-}"
+  local total_label="${4:-}"
+  local body_file="${5:-}"
+  local fpath
+  [ "${REPORT_ACTIVE:-0}" = "1" ] || return 1
+  [ -n "${REPORT_RUN_DIR:-}" ] || return 1
+  [ -n "$fname" ] || return 1
+  fpath="${REPORT_RUN_DIR}/${fname}"
+  if [ -L "$fpath" ]; then
+    _report_warn_once "file báo cáo là symlink ($fpath), từ chối ghi; sẽ hiển thị danh sách trực tiếp trên màn hình."
+    return 1
+  fi
+  if {
+    printf '%s\n' "$title" &&
+    printf 'Thời gian: %s\n' "${REPORT_TIMESTAMP:-}" &&
+    { [ -z "$cnt" ] || printf 'Số mục: %s\n' "$cnt"; } &&
+    { [ -z "$total_label" ] || printf 'Tổng dung lượng: %s\n' "$total_label"; } &&
+    printf '\n' &&
+    if [ -n "$body_file" ] && [ -f "$body_file" ]; then
+      cat "$body_file"
+    fi
+  } > "$fpath" 2>/dev/null; then
+    _report_chown_new "$fpath"
+    REPORT_ANY_WRITTEN=1
+    return 0
+  fi
+  rm -f -- "$fpath" 2>/dev/null || true
+  _report_warn_once "không ghi được file báo cáo ($fpath); sẽ hiển thị danh sách trực tiếp trên màn hình."
+  return 1
+}
+
 report_result_begin() {
+  local mode="${1:-}"
   REPORT_RESULT_ACTIVE=0
   REPORT_RESULT_FILE=""
   REPORT_RESULT_INCOMPLETE=0
@@ -334,6 +373,15 @@ report_result_begin() {
   local fpath="${REPORT_RUN_DIR}/ket-qua-xoa.txt"
   if [ -L "$fpath" ]; then
     _report_result_warn_once "file kết quả xóa là symlink ($fpath), sẽ in trực tiếp trên màn hình."
+    return 1
+  fi
+  if [ "$mode" = "append" ] && [ -f "$fpath" ]; then
+    if printf '\n' >> "$fpath" 2>/dev/null; then
+      REPORT_RESULT_FILE="$fpath"
+      REPORT_RESULT_ACTIVE=1
+      return 0
+    fi
+    _report_result_warn_once "không ghi được file kết quả xóa ($fpath), sẽ in trực tiếp trên màn hình."
     return 1
   fi
   if {
@@ -349,6 +397,15 @@ report_result_begin() {
   rm -f -- "$fpath" 2>/dev/null || true
   _report_result_warn_once "không ghi được file kết quả xóa ($fpath), sẽ in trực tiếp trên màn hình."
   return 1
+}
+
+report_result_log() {
+  local line="${1:-}"
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ] && report_result_append "$line"; then
+    return 0
+  fi
+  printf '%s\n' "$line"
+  return 0
 }
 
 report_result_append() {

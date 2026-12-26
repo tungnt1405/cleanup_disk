@@ -7,8 +7,12 @@ SCRIPT_DIR=$(cd "$(dirname "$0")/../.." && pwd -P)
 
 # shellcheck source=../../sh/lib/common.sh
 . "$SCRIPT_DIR/sh/lib/common.sh"
+# shellcheck source=../../sh/lib/report.sh
+. "$SCRIPT_DIR/sh/lib/report.sh"
 # shellcheck source=../../sh/lib/group_trash.sh
 . "$SCRIPT_DIR/sh/lib/group_trash.sh"
+
+report_root() { printf '%s\n' "$SANDBOX/reports"; }
 
 TEST_OS="Linux"
 uname() {

@@ -63,34 +63,43 @@ set "CLEANUP_PS_GROUP=8"
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="8" (
     set "CLEANUP_CANDIDATE=%%D"
-    call :is_allowed
-    if errorlevel 1 (
-      set "CLEANUP_MSG_PREFIX=  [BỎ QUA] "
-      set "CLEANUP_MSG_PATH=%%D"
-      call :_print_msg
-    ) else (
-      call :is_blocked
-      if not errorlevel 1 (
-        set "CLEANUP_MSG_PREFIX=  [BỎ QUA - ĐANG CHẠY] "
-        set "CLEANUP_MSG_PATH=%%D"
-        call :_print_msg
-      ) else (
-        set "CLEANUP_DELETE_KIND=%%B"
-        call "%CLEANUP_COMMON%" :delete_record
-        if errorlevel 1 (
-          set "CLEANUP_MSG_PREFIX=  [LỖI] "
-          set "CLEANUP_MSG_PATH=%%D"
-          call :_print_msg
-        ) else (
-          >>"%CLEANUP_FREED_FILE%" echo(%%A
-          set "CLEANUP_MSG_PREFIX=  [ĐÃ XÓA] "
-          set "CLEANUP_MSG_PATH=%%D"
-          call :_print_msg
-        )
-      )
-    )
+    set "CLEANUP_L_SZ=%%A"
+    set "CLEANUP_DELETE_KIND=%%B"
+    call :_clean_one_large
   )
 )
+exit /b 0
+
+:_clean_one_large
+call :is_allowed
+if errorlevel 1 (
+  set /a "CLEANUP_SKIP_COUNT+=1" >nul
+  set "CLEANUP_MSG_PREFIX=  [BỎ QUA] "
+  set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
+  call :_print_msg
+  exit /b 0
+)
+call :is_blocked
+if not errorlevel 1 (
+  set /a "CLEANUP_SKIP_COUNT+=1" >nul
+  set "CLEANUP_MSG_PREFIX=  [BỎ QUA - ĐANG CHẠY] "
+  set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
+  call :_print_msg
+  exit /b 0
+)
+call "%CLEANUP_COMMON%" :delete_record
+if errorlevel 1 (
+  set /a "CLEANUP_ERR_COUNT+=1" >nul
+  set "CLEANUP_MSG_PREFIX=  [LỖI] "
+  set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
+  call :_print_msg
+  exit /b 0
+)
+>>"%CLEANUP_FREED_FILE%" echo(%CLEANUP_L_SZ%
+set /a "CLEANUP_DEL_COUNT+=1" >nul
+set "CLEANUP_MSG_PREFIX=  [ĐÃ XÓA] "
+set "CLEANUP_MSG_PATH=%CLEANUP_CANDIDATE%"
+call :_print_msg
 exit /b 0
 
 :_print_msg
@@ -101,24 +110,52 @@ if errorlevel 1 (
   echo %CLEANUP_MSG_PREFIX%
   exit /b 0
 )
+if not "%CLEANUP_RESULT_ACTIVE%"=="1" goto :_lpm_screen
+if not defined CLEANUP_RESULT_FILE goto :_lpm_screen
+set "CLEANUP_PS_FPATH=%CLEANUP_RESULT_FILE%"
+powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $ln=$env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'); [IO.File]::AppendAllText($env:CLEANUP_PS_FPATH,$ln+$crlf,$enc); exit 0" >nul 2>nul
+if not errorlevel 1 exit /b 0
+set "CLEANUP_RESULT_ACTIVE=0"
+set "CLEANUP_RESULT_INCOMPLETE=1"
+if "%CLEANUP_RESULT_WARNED%"=="1" goto :_lpm_screen
+set "CLEANUP_RESULT_WARNED=1"
+echo Cảnh báo: không ghi được file kết quả xóa "%CLEANUP_RESULT_FILE%"; các dòng còn lại sẽ in trực tiếp trên màn hình. 1>&2
+:_lpm_screen
 powershell -NoProfile -NonInteractive -Command "Write-Output ($env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'))" 2>nul
 exit /b 0
 
 :menu
+call "%~dp0report.bat" :reset
 echo [1/1] Dữ liệu lớn (chọn từng mục để xóa)
 call :scan
 if not defined CLEANUP_LARGE_LIST exit /b 0
-if not exist "%CLEANUP_LARGE_LIST%" (
-  echo Không tìm thấy dữ liệu lớn nào.
-  exit /b 0
+if not exist "%CLEANUP_LARGE_LIST%" goto :lm_empty
+set "CLEANUP_LARGE_REPORT=%CLEANUP_DIR%\large_report.tmp"
+set "CLEANUP_LARGE_META=%CLEANUP_DIR%\large_meta.tmp"
+if exist "%CLEANUP_LARGE_REPORT%" del /f /q "%CLEANUP_LARGE_REPORT%" >nul 2>nul
+if exist "%CLEANUP_LARGE_META%" del /f /q "%CLEANUP_LARGE_META%" >nul 2>nul
+powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_LARGE_LIST; $enc=New-Object System.Text.UTF8Encoding($false); $lines=@(); if(Test-Path -LiteralPath $f){ $lines=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($lines.Count -eq 0){ exit 3 }; function Fmt($b){ $d=[double]$b; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; function HasProc($names){ foreach($n in $names){ if(Get-Process -Name $n -ErrorAction SilentlyContinue){ return $true } }; return $false }; function NoteFor($p,$fb){ $lp=$p.ToLowerInvariant(); $note=''; $blk=$false; if($lp -match '\\docker\\wsl\\(disk\\docker_data|data\\ext4)\.vhdx$'){ $note='Mất VĨNH VIỄN mọi image, container và volume (kể cả database) của Docker Desktop'; $blk=HasProc @('com.docker.backend','Docker Desktop','com.docker.proxy') } elseif($lp -match '\\\.gemini\\antigravity(-ide)?\\browser_recordings\\'){ $note='Bản ghi trình duyệt của Antigravity, xóa là không xem lại được'; $blk=HasProc @('Antigravity','antigravity-ide','Antigravity IDE') } elseif($lp -match '\\(ms-playwright|ms-playwright-go|cypress\\cache|puppeteer)$'){ $note='Trình duyệt kiểm thử, phải cài lại trước khi chạy test' } elseif($lp -match '\\google\\chrome\\user data\\optguideondevicemodel$'){ $note='Model AI trong Chrome, Chrome có thể tự tải lại'; $blk=HasProc @('chrome') } elseif($lp -match '\\\.cache\\huggingface\\hub$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất' } elseif($lp -match '\\\.ollama\\models$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất'; $blk=HasProc @('ollama','ollama app') }; if($fb -eq '1'){ $note=$note+' (kích thước tối đa)' }; if($blk){ $note=$note+' [ĐANG CHẠY - sẽ bỏ qua]' }; return $note }; $body=New-Object System.Collections.ArrayList; [long]$tot=0; foreach($ln in $lines){ $flds=$ln -split '\t',5; if($flds.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($flds[1],[ref]$sz); $tot=$tot+$sz; $safeP=$flds[4] -replace '[\x00-\x1F\x7F]','?'; $l1='  ['+$flds[0]+'] '+(Fmt $sz)+'  '+$safeP; $l2='      '+(NoteFor $flds[4] $flds[3]); Write-Output $l1; Write-Output $l2; [void]$body.Add($l1); [void]$body.Add($l2) }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_LARGE_REPORT,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_LARGE_META,($lines.Count.ToString()+'|'+$tot.ToString([Globalization.CultureInfo]::InvariantCulture)),$enc); exit 0"
+if errorlevel 3 goto :lm_empty
+set "_lm_cnt=0"
+set "_lm_bytes=0"
+if exist "%CLEANUP_LARGE_META%" for /f "usebackq tokens=1,2 delims=|" %%A in ("%CLEANUP_LARGE_META%") do (
+  set "_lm_cnt=%%A"
+  set "_lm_bytes=%%B"
 )
-set "_out=%CLEANUP_DIR%\large_print.tmp"
-if exist "%_out%" del /f /q "%_out%" >nul 2>nul
-powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_LARGE_LIST; $lines=@(); if(Test-Path -LiteralPath $f){ $lines=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; if($lines.Count -eq 0){ exit 3 }; function Fmt($b){ $d=[double]$b; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; function HasProc($names){ foreach($n in $names){ if(Get-Process -Name $n -ErrorAction SilentlyContinue){ return $true } }; return $false }; function NoteFor($p,$fb){ $lp=$p.ToLowerInvariant(); $note=''; $blk=$false; if($lp -match '\\docker\\wsl\\(disk\\docker_data|data\\ext4)\.vhdx$'){ $note='Mất VĨNH VIỄN mọi image, container và volume (kể cả database) của Docker Desktop'; $blk=HasProc @('com.docker.backend','Docker Desktop','com.docker.proxy') } elseif($lp -match '\\\.gemini\\antigravity(-ide)?\\browser_recordings\\'){ $note='Bản ghi trình duyệt của Antigravity, xóa là không xem lại được'; $blk=HasProc @('Antigravity','antigravity-ide','Antigravity IDE') } elseif($lp -match '\\(ms-playwright|ms-playwright-go|cypress\\cache|puppeteer)$'){ $note='Trình duyệt kiểm thử, phải cài lại trước khi chạy test' } elseif($lp -match '\\google\\chrome\\user data\\optguideondevicemodel$'){ $note='Model AI trong Chrome, Chrome có thể tự tải lại'; $blk=HasProc @('chrome') } elseif($lp -match '\\\.cache\\huggingface\\hub$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất' } elseif($lp -match '\\\.ollama\\models$'){ $note='Model AI đã tải, phải tải lại; model tự tạo sẽ mất'; $blk=HasProc @('ollama','ollama app') }; if($fb -eq '1'){ $note=$note+' (kích thước tối đa)' }; if($blk){ $note=$note+' [ĐANG CHẠY - sẽ bỏ qua]' }; return $note }; foreach($ln in $lines){ $flds=$ln -split '\t',5; if($flds.Count -lt 5){continue}; $safeP=$flds[4] -replace '[\x00-\x1F\x7F]','?'; Write-Output ('  ['+$flds[0]+'] '+(Fmt $flds[1])+'  '+$safeP); Write-Output ('      '+(NoteFor $flds[4] $flds[3])) }"
-if errorlevel 3 (
-  echo Không tìm thấy dữ liệu lớn nào.
-  exit /b 0
-)
+call "%~dp0report.bat" :begin
+if errorlevel 1 goto :lm_after_report
+call "%CLEANUP_COMMON%" :format_bytes "%_lm_bytes%"
+set "CLEANUP_PS_TITLE=DỮ LIỆU LỚN"
+set "CLEANUP_PS_COUNT=%_lm_cnt%"
+set "CLEANUP_PS_TOTAL=%CLEANUP_RESULT%"
+set "CLEANUP_PS_BODY_FILE=%CLEANUP_LARGE_REPORT%"
+call "%~dp0report.bat" :write_file "du-lieu-lon.txt"
+if not errorlevel 1 echo Danh sách chi tiết đã lưu tại: "%CLEANUP_REPORT_RUN_DIR%"
+goto :lm_after_report
+:lm_empty
+echo Không tìm thấy dữ liệu lớn nào.
+exit /b 0
+:lm_after_report
 set "CLEANUP_LARGE_SEL="
 set /p "CLEANUP_LARGE_SEL=Nhập số mục cần xóa, cách nhau bằng dấu cách (Enter để hủy): "
 set "CLEANUP_LARGE_SELECTED=%CLEANUP_DIR%\large_selected.tsv"
@@ -147,12 +184,22 @@ if errorlevel 1 (
 if defined CLEANUP_MANIFEST type nul > "%CLEANUP_MANIFEST%" 2>nul
 if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
 copy /y "%CLEANUP_LARGE_SELECTED%" "%CLEANUP_MANIFEST%" >nul 2>nul
+set "CLEANUP_DEL_COUNT=0"
+set "CLEANUP_SKIP_COUNT=0"
+set "CLEANUP_ERR_COUNT=0"
+call "%~dp0report.bat" :result_begin
+if "%CLEANUP_RESULT_ACTIVE%"=="1" (
+  set "CLEANUP_MSG_LINE=[1/1] Dữ liệu lớn (chọn từng mục để xóa)"
+  call "%~dp0report.bat" :result_append
+)
 call :clean
+echo   Đã xóa %CLEANUP_DEL_COUNT%, bỏ qua %CLEANUP_SKIP_COUNT%, lỗi %CLEANUP_ERR_COUNT%
 call "%CLEANUP_COMMON%" :sum_freed
 set "_freed=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_freed%"
 set "_freedf=%CLEANUP_RESULT%"
 echo Đã giải phóng: %_freedf%
+call "%~dp0report.bat" :result_finish "%_freed%"
 call "%~dp0disk_info.bat" :refresh
 call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
 set "_freef=%CLEANUP_RESULT%"

@@ -37,18 +37,28 @@ _disk_usage_directories() {
 
 disk_usage_report() {
   local root candidate canonical details size display du_status unreadable=0 limit=0
-  local tmp tab
+  local total_count=0 total_bytes=0 wrote_report=0 root_hdr
+  local tmp body_file screen_top3 screen_top10 tab
   [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ] || {
     printf 'Lỗi: phiên làm việc chưa được khởi tạo.\n' >&2
     return 1
   }
   tmp="$CLEANUP_DIR/disk_usage.$$"
+  body_file="$CLEANUP_DIR/disk_usage_body.$$"
+  screen_top3="$CLEANUP_DIR/disk_usage_top3.$$"
+  screen_top10="$CLEANUP_DIR/disk_usage_top10.$$"
   tab=$(printf '\t')
+  : > "$body_file" || return 1
+  : > "$screen_top3" || return 1
+  : > "$screen_top10" || return 1
   while IFS= read -r -d '' root; do
     [ -n "$root" ] || continue
     [ -d "$root" ] || continue
     [ -L "$root" ] && continue
-    printf '[%s]\n' "$(sanitize_display "$root")"
+    root_hdr="[$(sanitize_display "$root")]"
+    printf '%s\n' "$root_hdr" >> "$body_file" || return 1
+    printf '%s\n' "$root_hdr" >> "$screen_top3" || return 1
+    printf '%s\n' "$root_hdr" >> "$screen_top10" || return 1
     canonical=$(safe_root_dir "$root") || {
       unreadable=1
       continue
@@ -59,6 +69,7 @@ disk_usage_report() {
     fi
     : > "$tmp" || {
       printf 'Lỗi: không tạo được dữ liệu phân tích dung lượng.\n' >&2
+      rm -f -- "$body_file" "$screen_top3" "$screen_top10"
       return 1
     }
     while IFS= read -r -d '' candidate; do
@@ -78,17 +89,47 @@ disk_usage_report() {
       display=$(sanitize_display "$candidate")
       printf '%s\t%s\n' "$size" "$display" >> "$tmp" || {
         printf 'Lỗi: không ghi được dữ liệu phân tích dung lượng.\n' >&2
+        rm -f -- "$tmp" "$body_file" "$screen_top3" "$screen_top10"
         return 1
       }
+      total_count=$((total_count + 1))
+      total_bytes=$((total_bytes + size))
     done < <(_disk_usage_directories "$canonical")
+    limit=0
     while IFS="$tab" read -r size display; do
-      [ "$limit" -lt 10 ] || break
-      printf '  %s  %s\n' "$(format_bytes "$size")" "$display"
+      local line="  $(format_bytes "$size")  $display"
+      printf '%s\n' "$line" >> "$body_file" || return 1
+      if [ "$limit" -lt 3 ]; then
+        printf '%s\n' "$line" >> "$screen_top3" || return 1
+      fi
+      if [ "$limit" -lt 10 ]; then
+        printf '%s\n' "$line" >> "$screen_top10" || return 1
+      fi
       limit=$((limit + 1))
     done < <(LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 "$tmp")
     limit=0
   done < <(_disk_usage_roots)
   rm -f -- "$tmp"
+  if [ "$unreadable" -eq 1 ]; then
+    printf '%s\n' 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.' >> "$body_file"
+    if [ "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" = "Darwin" ]; then
+      printf '%s\n' 'Hãy cấp Full Disk Access cho Terminal để xem đầy đủ.' >> "$body_file"
+    fi
+  fi
+  if [ "$total_count" -gt 0 ] || [ "$unreadable" -eq 1 ]; then
+    if report_begin; then
+      if report_write_text_file "xem-thu-muc-lon.txt" "XEM THƯ MỤC CHIẾM NHIỀU DUNG LƯỢNG" "$total_count" "$(format_bytes "$total_bytes")" "$body_file"; then
+        wrote_report=1
+      fi
+    fi
+  fi
+  if [ "$wrote_report" -eq 1 ]; then
+    cat "$screen_top3"
+    printf 'Danh sách chi tiết đã lưu tại: %s\n' "$REPORT_RUN_DIR"
+  else
+    cat "$screen_top10"
+  fi
+  rm -f -- "$body_file" "$screen_top3" "$screen_top10"
   if [ "$unreadable" -eq 1 ]; then
     printf '%s\n' 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.'
     if [ "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" = "Darwin" ]; then

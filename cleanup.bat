@@ -95,6 +95,7 @@ call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
 :do_disk_usage
+call "%LIB%\report.bat" :reset
 call "%LIB%\disk_usage.bat" report
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
@@ -190,6 +191,7 @@ if defined CLEANUP_FREED_FILE type nul > "%CLEANUP_FREED_FILE%" 2>nul
 if defined CLEANUP_TOTALS type nul > "%CLEANUP_TOTALS%" 2>nul
 set "CLEANUP_MANIFEST_COUNT=0"
 set "CLEANUP_TRASH_UNREADABLE=0"
+call "%LIB%\report.bat" :reset
 exit /b 0
 
 :_scan_group_ui

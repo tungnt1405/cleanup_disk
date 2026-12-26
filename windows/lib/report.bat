@@ -5,21 +5,27 @@ rem Không thay đổi phạm vi biến vì các biến CLEANUP_REPORT_* phải 
 if not defined CLEANUP_COMMON set "CLEANUP_COMMON=%~dp0common.bat"
 set "_CL=%~1"
 if /i "%_CL%"==":root" (shift & goto :root)
+if /i "%_CL%"==":reset" (shift & goto :reset)
 if /i "%_CL%"==":begin" (shift & goto :begin)
 if /i "%_CL%"==":group_filename" (shift & goto :group_filename)
 if /i "%_CL%"==":write_group" (shift & goto :write_group)
+if /i "%_CL%"==":write_file" (shift & goto :write_file)
 if /i "%_CL%"==":write_summary" (shift & goto :write_summary)
 if /i "%_CL%"==":result_begin" (shift & goto :result_begin)
 if /i "%_CL%"==":result_append" (shift & goto :result_append)
+if /i "%_CL%"==":result_log" (shift & goto :result_log)
 if /i "%_CL%"==":result_finish" (shift & goto :result_finish)
 if /i "%_CL%"==":cleanup_menu" (shift & goto :cleanup_menu)
 if /i "%_CL%"=="root" (shift & goto :root)
+if /i "%_CL%"=="reset" (shift & goto :reset)
 if /i "%_CL%"=="begin" (shift & goto :begin)
 if /i "%_CL%"=="group_filename" (shift & goto :group_filename)
 if /i "%_CL%"=="write_group" (shift & goto :write_group)
+if /i "%_CL%"=="write_file" (shift & goto :write_file)
 if /i "%_CL%"=="write_summary" (shift & goto :write_summary)
 if /i "%_CL%"=="result_begin" (shift & goto :result_begin)
 if /i "%_CL%"=="result_append" (shift & goto :result_append)
+if /i "%_CL%"=="result_log" (shift & goto :result_log)
 if /i "%_CL%"=="result_finish" (shift & goto :result_finish)
 if /i "%_CL%"=="cleanup_menu" (shift & goto :cleanup_menu)
 echo Cách dùng: call "%~f0" :label [args]
@@ -42,7 +48,7 @@ exit /b 0
 set "CLEANUP_REPORT_ROOT=%LOCALAPPDATA%\cleanup-disk"
 exit /b 0
 
-:begin
+:reset
 set "CLEANUP_REPORT_ACTIVE=0"
 set "CLEANUP_REPORT_ANY_WRITTEN=0"
 set "CLEANUP_REPORT_RUN_DIR="
@@ -52,6 +58,10 @@ set "CLEANUP_RESULT_FILE="
 set "CLEANUP_RESULT_INCOMPLETE=0"
 set "CLEANUP_RESULT_WARNED=0"
 set "CLEANUP_REPORT_TS="
+exit /b 0
+
+:begin
+call :reset
 call :root
 if errorlevel 1 goto :begin_warn
 if not defined CLEANUP_REPORT_ROOT goto :begin_warn
@@ -112,6 +122,22 @@ set "CLEANUP_REPORT_WARNED=1"
 echo Cảnh báo: không ghi được file báo cáo "%CLEANUP_PS_FPATH%"; sẽ hiển thị danh sách trực tiếp trên màn hình. 1>&2
 exit /b 1
 
+:write_file
+if not "%CLEANUP_REPORT_ACTIVE%"=="1" exit /b 1
+if not defined CLEANUP_REPORT_RUN_DIR exit /b 1
+set "CLEANUP_PS_FPATH=%CLEANUP_REPORT_RUN_DIR%\%~1"
+where powershell >nul 2>nul
+if errorlevel 1 goto :wf_fail
+powershell -NoProfile -NonInteractive -Command "$fp=$env:CLEANUP_PS_FPATH; if(Test-Path -LiteralPath $fp){ $it=Get-Item -Force -LiteralPath $fp -ErrorAction Stop; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1} }; $enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $sb=New-Object System.Text.StringBuilder; [void]$sb.Append($env:CLEANUP_PS_TITLE+$crlf); [void]$sb.Append('Thời gian: '+$env:CLEANUP_REPORT_TS+$crlf); if(-not [string]::IsNullOrEmpty($env:CLEANUP_PS_COUNT)){ [void]$sb.Append('Số mục: '+$env:CLEANUP_PS_COUNT+$crlf) }; if(-not [string]::IsNullOrEmpty($env:CLEANUP_PS_TOTAL)){ [void]$sb.Append('Tổng dung lượng: '+$env:CLEANUP_PS_TOTAL+$crlf) }; [void]$sb.Append($crlf); $bf=$env:CLEANUP_PS_BODY_FILE; if((-not [string]::IsNullOrEmpty($bf)) -and (Test-Path -LiteralPath $bf)){ foreach($ln in [IO.File]::ReadAllLines($bf,[Text.Encoding]::UTF8)){ [void]$sb.Append($ln+$crlf) } }; try { [IO.File]::WriteAllText($fp,$sb.ToString(),$enc); exit 0 } catch { if(Test-Path -LiteralPath $fp){ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue }; exit 1 }" >nul 2>nul
+if errorlevel 1 goto :wf_fail
+set "CLEANUP_REPORT_ANY_WRITTEN=1"
+exit /b 0
+:wf_fail
+if "%CLEANUP_REPORT_WARNED%"=="1" exit /b 1
+set "CLEANUP_REPORT_WARNED=1"
+echo Cảnh báo: không ghi được file báo cáo "%CLEANUP_PS_FPATH%"; sẽ hiển thị danh sách trực tiếp trên màn hình. 1>&2
+exit /b 1
+
 :write_summary
 if not "%CLEANUP_REPORT_ACTIVE%"=="1" exit /b 1
 if not defined CLEANUP_REPORT_RUN_DIR exit /b 1
@@ -137,9 +163,17 @@ set "CLEANUP_RESULT_WARNED=0"
 if not "%CLEANUP_REPORT_ACTIVE%"=="1" exit /b 1
 if not defined CLEANUP_REPORT_RUN_DIR exit /b 1
 set "CLEANUP_PS_FPATH=%CLEANUP_REPORT_RUN_DIR%\ket-qua-xoa.txt"
+set "CLEANUP_PS_MODE=%~1"
 where powershell >nul 2>nul
 if errorlevel 1 exit /b 1
+if /i "%CLEANUP_PS_MODE%"=="append" if exist "%CLEANUP_PS_FPATH%" goto :rb_append
 powershell -NoProfile -NonInteractive -Command "$fp=$env:CLEANUP_PS_FPATH; if(Test-Path -LiteralPath $fp){ $it=Get-Item -Force -LiteralPath $fp -ErrorAction Stop; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1} }; $enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $txt='KẾT QUẢ XÓA'+$crlf+'Thời gian: '+$env:CLEANUP_REPORT_TS+$crlf+$crlf; try { [IO.File]::WriteAllText($fp,$txt,$enc); exit 0 } catch { if(Test-Path -LiteralPath $fp){ Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue }; exit 1 }" >nul 2>nul
+if errorlevel 1 goto :rb_fail
+set "CLEANUP_RESULT_FILE=%CLEANUP_PS_FPATH%"
+set "CLEANUP_RESULT_ACTIVE=1"
+exit /b 0
+:rb_append
+powershell -NoProfile -NonInteractive -Command "$fp=$env:CLEANUP_PS_FPATH; $it=Get-Item -Force -LiteralPath $fp -ErrorAction Stop; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}; $enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); try { [IO.File]::AppendAllText($fp,$crlf,$enc); exit 0 } catch { exit 1 }" >nul 2>nul
 if errorlevel 1 goto :rb_fail
 set "CLEANUP_RESULT_FILE=%CLEANUP_PS_FPATH%"
 set "CLEANUP_RESULT_ACTIVE=1"
@@ -163,6 +197,20 @@ if "%CLEANUP_RESULT_WARNED%"=="1" exit /b 1
 set "CLEANUP_RESULT_WARNED=1"
 echo Cảnh báo: không ghi được file kết quả xóa "%CLEANUP_RESULT_FILE%"; các dòng còn lại sẽ in trực tiếp trên màn hình. 1>&2
 exit /b 1
+
+:result_log
+if not "%CLEANUP_RESULT_ACTIVE%"=="1" goto :rl_screen
+if not defined CLEANUP_RESULT_FILE goto :rl_screen
+call :result_append
+if not errorlevel 1 exit /b 0
+:rl_screen
+where powershell >nul 2>nul
+if errorlevel 1 goto :rl_raw
+powershell -NoProfile -NonInteractive -Command "Write-Output ($env:CLEANUP_MSG_LINE -replace '[\x00-\x1F\x7F]','?')" 2>nul
+exit /b 0
+:rl_raw
+echo %CLEANUP_MSG_LINE%
+exit /b 0
 
 :result_finish
 if not defined CLEANUP_RESULT_FILE goto :rf_reset
@@ -190,7 +238,7 @@ where powershell >nul 2>nul
 if errorlevel 1 goto :cm_nops
 set "_cout=%CLEANUP_DIR%\report_scan.tmp"
 if exist "%_cout%" del /f /q "%_cout%" >nul 2>nul
-powershell -NoProfile -NonInteractive -Command "$root=$env:CLEANUP_REPORT_ROOT; $known=@('1-he-thong.txt','2-ung-dung-ai.txt','3-file-0kb.txt','4-package-cache.txt','5-thung-rac.txt','tong-ket.txt','ket-qua-xoa.txt'); if([string]::IsNullOrEmpty($root) -or (-not (Test-Path -LiteralPath $root))){ Write-Output 'NONE'; exit 0 }; $ri=Get-Item -Force -LiteralPath $root -ErrorAction SilentlyContinue; if($null -eq $ri -or (-not $ri.PSIsContainer) -or (($ri.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)){ Write-Output 'NONE'; exit 0 }; $runs=0; [long]$bytes=0; $kept=0; foreach($dd in (Get-ChildItem -Force -LiteralPath $root -ErrorAction SilentlyContinue)){ if($dd.Name -notmatch '^\d{8}$'){continue}; if(($dd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ $kept++; continue }; if(-not $dd.PSIsContainer){continue}; foreach($rd in (Get-ChildItem -Force -LiteralPath $dd.FullName -ErrorAction SilentlyContinue)){ if($rd.Name -notmatch '^\d{6}-\d+$'){continue}; if(($rd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ $kept++; continue }; if(-not $rd.PSIsContainer){continue}; $hasKnown=$false; $ec=0; foreach($en in (Get-ChildItem -Force -LiteralPath $rd.FullName -ErrorAction SilentlyContinue)){ $ec++; if((-not $en.PSIsContainer) -and (($en.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and ($known -contains $en.Name)){ $hasKnown=$true; $bytes=$bytes+$en.Length } }; if($hasKnown -or ($ec -eq 0)){ $runs++ } } }; if($runs -eq 0){ Write-Output 'NONE'; exit 0 }; Write-Output ('OK='+$runs+'|'+$bytes+'|'+$kept); exit 0" > "%_cout%" 2>nul
+powershell -NoProfile -NonInteractive -Command "$root=$env:CLEANUP_REPORT_ROOT; $known=@('1-he-thong.txt','2-ung-dung-ai.txt','3-file-0kb.txt','4-package-cache.txt','5-thung-rac.txt','tong-ket.txt','ket-qua-xoa.txt','xem-thu-muc-lon.txt','cache-trinh-duyet.txt','du-lieu-lon.txt','cap-nhat-he-dieu-hanh.txt','du-an-trong-thung-rac.txt'); if([string]::IsNullOrEmpty($root) -or (-not (Test-Path -LiteralPath $root))){ Write-Output 'NONE'; exit 0 }; $ri=Get-Item -Force -LiteralPath $root -ErrorAction SilentlyContinue; if($null -eq $ri -or (-not $ri.PSIsContainer) -or (($ri.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)){ Write-Output 'NONE'; exit 0 }; $runs=0; [long]$bytes=0; $kept=0; foreach($dd in (Get-ChildItem -Force -LiteralPath $root -ErrorAction SilentlyContinue)){ if($dd.Name -notmatch '^\d{8}$'){continue}; if(($dd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ $kept++; continue }; if(-not $dd.PSIsContainer){continue}; foreach($rd in (Get-ChildItem -Force -LiteralPath $dd.FullName -ErrorAction SilentlyContinue)){ if($rd.Name -notmatch '^\d{6}-\d+$'){continue}; if(($rd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ $kept++; continue }; if(-not $rd.PSIsContainer){continue}; $hasKnown=$false; $ec=0; foreach($en in (Get-ChildItem -Force -LiteralPath $rd.FullName -ErrorAction SilentlyContinue)){ $ec++; if((-not $en.PSIsContainer) -and (($en.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and ($known -contains $en.Name)){ $hasKnown=$true; $bytes=$bytes+$en.Length } }; if($hasKnown -or ($ec -eq 0)){ $runs++ } } }; if($runs -eq 0){ Write-Output 'NONE'; exit 0 }; Write-Output ('OK='+$runs+'|'+$bytes+'|'+$kept); exit 0" > "%_cout%" 2>nul
 if errorlevel 1 goto :cm_none
 set "_rc_line="
 for /f "usebackq delims=" %%A in ("%_cout%") do set "_rc_line=%%A"
@@ -212,7 +260,7 @@ echo Tổng dung lượng báo cáo: %_rc_fmt%
 if not "%_rc_kept%"=="0" echo Bỏ qua %_rc_kept% mục symlink/reparse hoặc không hợp lệ.
 call "%CLEANUP_COMMON%" :ask_confirm "Xóa %_rc_cnt% phiên báo cáo (%_rc_fmt%)? [y/N]: "
 if not "%CLEANUP_CONFIRMED%"=="1" goto :cm_cancel
-powershell -NoProfile -NonInteractive -Command "$root=$env:CLEANUP_REPORT_ROOT; $isClone=($env:CLEANUP_REPORT_IS_CLONE -eq '1'); $known=@('1-he-thong.txt','2-ung-dung-ai.txt','3-file-0kb.txt','4-package-cache.txt','5-thung-rac.txt','tong-ket.txt','ket-qua-xoa.txt'); $removed=0; [long]$freed=0; foreach($dd in (Get-ChildItem -Force -LiteralPath $root -ErrorAction SilentlyContinue)){ if($dd.Name -notmatch '^\d{8}$'){continue}; if(($dd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ Write-Output ('  [GIỮ LẠI] '+$dd.FullName+' (reparse point)'); continue }; if(-not $dd.PSIsContainer){continue}; foreach($rd in (Get-ChildItem -Force -LiteralPath $dd.FullName -ErrorAction SilentlyContinue)){ if($rd.Name -notmatch '^\d{6}-\d+$'){continue}; if(($rd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ Write-Output ('  [GIỮ LẠI] '+$rd.FullName+' (reparse point)'); continue }; if(-not $rd.PSIsContainer){continue}; $rKept=$false; foreach($en in (Get-ChildItem -Force -LiteralPath $rd.FullName -ErrorAction SilentlyContinue)){ if((-not $en.PSIsContainer) -and (($en.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and ($known -contains $en.Name)){ $sz=$en.Length; try { [IO.File]::Delete($en.FullName); $freed=$freed+$sz } catch { Write-Output ('  [LỖI] Không xóa được '+$en.FullName); $rKept=$true } } else { Write-Output ('  [GIỮ LẠI] '+$en.FullName); $rKept=$true } }; if(-not $rKept){ try { [IO.Directory]::Delete($rd.FullName, $false); $removed++ } catch { Write-Output ('  [GIỮ LẠI] '+$rd.FullName+' (không rỗng)') } } else { Write-Output ('  [GIỮ LẠI] '+$rd.FullName+' (còn file khác)') } }; try { [IO.Directory]::Delete($dd.FullName, $false) } catch { } }; if(-not $isClone){ try { [IO.Directory]::Delete($root, $false) } catch { } }; $d=[double]$freed; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; $fs=$d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]; Write-Output ('Đã xóa '+$removed+' phiên báo cáo, giải phóng '+$fs+'.')"
+powershell -NoProfile -NonInteractive -Command "$root=$env:CLEANUP_REPORT_ROOT; $isClone=($env:CLEANUP_REPORT_IS_CLONE -eq '1'); $known=@('1-he-thong.txt','2-ung-dung-ai.txt','3-file-0kb.txt','4-package-cache.txt','5-thung-rac.txt','tong-ket.txt','ket-qua-xoa.txt','xem-thu-muc-lon.txt','cache-trinh-duyet.txt','du-lieu-lon.txt','cap-nhat-he-dieu-hanh.txt','du-an-trong-thung-rac.txt'); $removed=0; [long]$freed=0; foreach($dd in (Get-ChildItem -Force -LiteralPath $root -ErrorAction SilentlyContinue)){ if($dd.Name -notmatch '^\d{8}$'){continue}; if(($dd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ Write-Output ('  [GIỮ LẠI] '+$dd.FullName+' (reparse point)'); continue }; if(-not $dd.PSIsContainer){continue}; foreach($rd in (Get-ChildItem -Force -LiteralPath $dd.FullName -ErrorAction SilentlyContinue)){ if($rd.Name -notmatch '^\d{6}-\d+$'){continue}; if(($rd.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){ Write-Output ('  [GIỮ LẠI] '+$rd.FullName+' (reparse point)'); continue }; if(-not $rd.PSIsContainer){continue}; $rKept=$false; foreach($en in (Get-ChildItem -Force -LiteralPath $rd.FullName -ErrorAction SilentlyContinue)){ if((-not $en.PSIsContainer) -and (($en.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) -and ($known -contains $en.Name)){ $sz=$en.Length; try { [IO.File]::Delete($en.FullName); $freed=$freed+$sz } catch { Write-Output ('  [LỖI] Không xóa được '+$en.FullName); $rKept=$true } } else { Write-Output ('  [GIỮ LẠI] '+$en.FullName); $rKept=$true } }; if(-not $rKept){ try { [IO.Directory]::Delete($rd.FullName, $false); $removed++ } catch { Write-Output ('  [GIỮ LẠI] '+$rd.FullName+' (không rỗng)') } } else { Write-Output ('  [GIỮ LẠI] '+$rd.FullName+' (còn file khác)') } }; try { [IO.Directory]::Delete($dd.FullName, $false) } catch { } }; if(-not $isClone){ try { [IO.Directory]::Delete($root, $false) } catch { } }; $d=[double]$freed; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; $fs=$d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]; Write-Output ('Đã xóa '+$removed+' phiên báo cáo, giải phóng '+$fs+'.')"
 exit /b 0
 :cm_none
 echo Chưa có báo cáo nào.

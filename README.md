@@ -107,7 +107,7 @@ Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa v�
 
 ### Mục 2 — Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)
 
-Với mỗi thư mục gốc tồn tại, in tiêu đề và 10 thư mục con trực tiếp lớn nhất (lớn nhất trước, định dạng `  <size>  <path>`, đã lọc ký tự điều khiển). Không bao giờ theo symlink/reparse point hoặc vượt sang filesystem khác.
+Với mỗi thư mục gốc tồn tại, công cụ ghi toàn bộ thư mục con trực tiếp (sắp xếp lớn nhất trước, kèm cảnh báo nếu có thư mục không đọc được) vào file `xem-thu-muc-lon.txt` trong thư mục báo cáo. Trên màn hình chỉ hiển thị tiêu đề và 3 thư mục con trực tiếp lớn nhất mỗi gốc (định dạng `  <size>  <path>`, đã lọc ký tự điều khiển) kèm dòng `Danh sách chi tiết đã lưu tại: <folder>`. Nếu không thể ghi file báo cáo (hoặc thư mục gốc là symlink/reparse point), công cụ tự động quay về in 10 thư mục con lớn nhất mỗi gốc trực tiếp trên màn hình. Không bao giờ theo symlink/reparse point hoặc vượt sang filesystem khác.
 
 - **macOS:** `~`, `~/Library`, `~/Library/Application Support`, `~/Library/Caches`, `~/Library/Containers`.
 - **Linux:** `~`, `~/.cache`, `~/.local/share`, `~/.config`, `~/.var/app`.
@@ -217,7 +217,11 @@ Trong mục `11`, các mục dưới đây **chỉ hiển thị thông tin/dung 
 
 ## File báo cáo đối soát
 
-Khi chạy quét các mục `1`, `3`, `4`, `5`, `6`, `7`, `8`, công cụ ghi danh sách chi tiết vào thư mục báo cáo riêng thay vì in dài ra màn hình. Trên màn hình chỉ hiển thị tiêu đề, tổng dung lượng, số mục, tên file chi tiết và đường dẫn thư mục báo cáo (trước bước xác nhận xóa `y/N`).
+Khi chạy quét các mục `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8` (kể cả bước thư mục dự án trong thùng rác), `9`, `10`, `11`, công cụ ghi danh sách chi tiết vào thư mục báo cáo riêng thay vì chỉ in trên màn hình.
+
+- Với các mục `1`, `3`, `4`, `5`, `6`, `7`, `8` (phần dọn thông thường): trên màn hình chỉ hiển thị tiêu đề, tổng dung lượng, số mục, tên file chi tiết và đường dẫn thư mục báo cáo (trước bước xác nhận xóa `y/N`).
+- Với mục `2`: màn hình chỉ hiển thị 3 thư mục con lớn nhất mỗi gốc và đường dẫn thư mục báo cáo (hoặc 10 mục mỗi gốc nếu không ghi được file).
+- Với các mục `9`, `10`, `11` và bước thư mục dự án trong thùng rác của mục `8`: danh sách **vẫn giữ trên màn hình** để bạn chọn mục, kèm đường dẫn thư mục báo cáo trước lời nhắc chọn (riêng bước dự án trong mục `8` chỉ in thêm `  Chi tiết: du-an-trong-thung-rac.txt` vì đường dẫn đã in trước đó). Nếu không tìm thấy mục nào, công cụ không tạo thư mục báo cáo.
 
 ### Vị trí lưu báo cáo
 
@@ -241,10 +245,15 @@ Mỗi lần quét tạo một thư mục mới theo dạng `<root>/yyyymmdd/hhmm
 - `3-file-0kb.txt` — file 0 KB và thư mục rỗng
 - `4-package-cache.txt` — package cache
 - `5-thung-rac.txt` — thùng rác
-- `tong-ket.txt` — số mục, dung lượng từng phần và tổng kết chung
-- `ket-qua-xoa.txt` — chỉ tạo khi bạn xác nhận xóa; lưu từng dòng `[ĐÃ XÓA]`/`[BỎ QUA]`/`[LỖI]` và dung lượng đã giải phóng
+- `du-an-trong-thung-rac.txt` — thư mục dự án trong thùng rác (mục `8`, lưu cùng thư mục phiên của mục `8`)
+- `xem-thu-muc-lon.txt` — toàn bộ thư mục con trực tiếp mỗi gốc và cảnh báo thiếu quyền (mục `2`)
+- `cache-trinh-duyet.txt` — danh sách trình duyệt kèm các thư mục cache và dung lượng (mục `9`)
+- `du-lieu-lon.txt` — danh sách dữ liệu lớn kèm ghi chú (mục `10`)
+- `cap-nhat-he-dieu-hanh.txt` — danh sách bản cập nhật hệ điều hành và các mục chỉ xem (mục `11`)
+- `tong-ket.txt` — số mục, dung lượng từng phần và tổng kết chung (mục `1`, `3`–`8`)
+- `ket-qua-xoa.txt` — chỉ tạo khi bạn xác nhận xóa; lưu từng dòng `[ĐÃ XÓA]`/`[BỎ QUA]`/`[LỖI]` (kèm lý do như `[BỎ QUA - ĐANG CHẠY]` hoặc hệ điều hành đang bận cập nhật) và dung lượng đã giải phóng. Ở mục `8`, bước xóa thư mục dự án sẽ ghi nối (append) vào cuối file `ket-qua-xoa.txt` đã có, không ghi đè.
 
-Nếu không thể tạo thư mục hoặc ghi file báo cáo (hoặc phát hiện symlink/reparse point), công cụ sẽ in cảnh báo và tự động quay về hiển thị toàn bộ danh sách trực tiếp trên màn hình để bạn vẫn xem được trước khi xác nhận.
+Nếu không thể tạo thư mục hoặc ghi file báo cáo (hoặc phát hiện symlink/reparse point), công cụ sẽ in cảnh báo và tự động quay về hiển thị toàn bộ danh sách trực tiếp trên màn hình để bạn vẫn xem được trước khi xác nhận (mục `2` quay về hiển thị 10 thư mục con lớn nhất mỗi gốc). Kết quả lệnh hệ thống ở mục `11` (`apt-get`, `Dism.exe`...) vẫn hiển thị trực tiếp trên màn hình.
 
 ### Xóa báo cáo cũ (phím `R`)
 
