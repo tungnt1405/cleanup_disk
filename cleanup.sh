@@ -381,6 +381,9 @@ _print_group() {
   fi
   if [ "$g" = "3" ]; then
     group_ai_skipped_agents
+    if command -v group_ai_opencode_lines >/dev/null 2>&1; then
+      group_ai_opencode_lines
+    fi
     if group_ai_has_chats; then
       printf '  Lưu ý: gồm đoạn chat AI cũ hơn %s ngày, xóa là không khôi phục được.\n' "${_GAI_DAYS:-7}"
     fi
@@ -404,11 +407,25 @@ _print_groups() {
   done
 }
 
+_print_opencode_total_note() {
+  local oc_info oc_mode oc_est
+  if command -v group_ai_opencode_prompt_info >/dev/null 2>&1; then
+    oc_info=$(group_ai_opencode_prompt_info 2>/dev/null) || oc_info=""
+    if [ -n "$oc_info" ]; then
+      IFS=$'\t' read -r oc_mode oc_est <<< "$oc_info"
+      if [ -n "$oc_est" ]; then
+        printf 'Chưa gồm OpenCode: ước tính thêm %s.\n' "$oc_est"
+      fi
+    fi
+  fi
+}
+
 _print_summary() {
   local total free
   total=$(manifest_total)
   free="${DISK_FREE_BYTES:-0}"
   printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
+  _print_opencode_total_note
   printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")"
   printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
 }
@@ -431,6 +448,7 @@ _print_preview_summary() {
   printf 'Phần an toàn (mục 3 dọn được): %s\n' "$(format_bytes "$safe")"
   printf 'Phần chọn riêng (mục 9, 10): %s\n' "$(format_bytes "$opt")"
   printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
+  _print_opencode_total_note
   if command -v group_large_unreadable >/dev/null 2>&1 && group_large_unreadable; then
     printf 'Lưu ý: phần 7 (Dữ liệu lớn) có vị trí không đọc được, tổng có thể thấp hơn thực tế.\n'
   fi
@@ -469,13 +487,42 @@ _do_clean_groups() {
 }
 
 _confirm_and_clean() {
-  local cnt total
+  local cnt total oc_info="" oc_mode="" oc_est="" has_g3=0 g prompt
   cnt=$(manifest_count)
   total=$(manifest_total)
+  for g in "$@"; do
+    if [ "$g" = "3" ]; then
+      has_g3=1
+      break
+    fi
+  done
+  if [ "$has_g3" -eq 1 ] && command -v group_ai_opencode_prompt_info >/dev/null 2>&1; then
+    oc_info=$(group_ai_opencode_prompt_info 2>/dev/null) || oc_info=""
+    if [ -n "$oc_info" ]; then
+      IFS=$'\t' read -r oc_mode oc_est <<< "$oc_info"
+    fi
+  fi
   if [ "$CLEANUP_ELEVATED" = "1" ]; then
     printf '%s\n' "$BANNER"
   fi
-  if ask_confirm "Xóa $cnt mục ($(format_bytes "$total"))? [y/N]: "; then
+  if [ -n "$oc_mode" ]; then
+    if [ "$cnt" -eq 0 ]; then
+      if [ "$oc_mode" = "compact" ]; then
+        prompt="Nén cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+      else
+        prompt="Dọn cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+      fi
+    else
+      if [ "$oc_mode" = "compact" ]; then
+        prompt="Xóa $cnt mục ($(format_bytes "$total")) và nén cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+      else
+        prompt="Xóa $cnt mục ($(format_bytes "$total")) và dọn cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+      fi
+    fi
+  else
+    prompt="Xóa $cnt mục ($(format_bytes "$total"))? [y/N]: "
+  fi
+  if ask_confirm "$prompt"; then
     _do_clean_groups "$@"
   else
     printf 'Đã hủy xóa.\n'

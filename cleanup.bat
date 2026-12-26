@@ -382,6 +382,7 @@ exit /b 0
 :_pg_detail
 if "%_pg%"=="3" (
   call "%LIB%\group_ai.bat" skipped_agents
+  if exist "%USERPROFILE%\.local\share\opencode\opencode.db" echo   OpenCode: chưa hỗ trợ dọn chat trên Windows
   call "%LIB%\group_ai.bat" has_chats
   if not errorlevel 1 echo   Lưu ý: gồm đoạn chat AI cũ hơn %CLEANUP_AI_DAYS% ngày, xóa là không khôi phục được.
 )

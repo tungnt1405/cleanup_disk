@@ -273,9 +273,14 @@ report_write_group() {
     trash_unr=1
     os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
   fi
-  local ai_skipped=""
-  if [ "$g" = "3" ] && command -v group_ai_skipped_agents >/dev/null 2>&1; then
-    ai_skipped=$(group_ai_skipped_agents)
+  local ai_skipped="" ai_oc=""
+  if [ "$g" = "3" ]; then
+    if command -v group_ai_skipped_agents >/dev/null 2>&1; then
+      ai_skipped=$(group_ai_skipped_agents)
+    fi
+    if command -v group_ai_opencode_lines >/dev/null 2>&1; then
+      ai_oc=$(group_ai_opencode_lines)
+    fi
   fi
   {
     printf '%s\n' "$gname" &&
@@ -293,8 +298,11 @@ report_write_group() {
       if [ -n "$ai_skipped" ]; then
         printf '%s\n' "$ai_skipped"
       fi &&
+      if [ -n "$ai_oc" ]; then
+        printf '%s\n' "$ai_oc"
+      fi &&
       if [ "$cnt" -eq 0 ]; then
-        if [ -z "$ai_skipped" ]; then
+        if [ -z "$ai_skipped" ] && [ -z "$ai_oc" ]; then
           printf 'Không có mục nào.\n'
         fi
       else
@@ -332,6 +340,16 @@ report_write_summary() {
   if [ -L "$fpath" ]; then
     _report_warn_once "file tổng kết là symlink ($fpath), từ chối ghi."
     return 1
+  fi
+  local oc_note="" oc_info="" oc_mode="" oc_est=""
+  if command -v group_ai_opencode_prompt_info >/dev/null 2>&1; then
+    oc_info=$(group_ai_opencode_prompt_info 2>/dev/null) || oc_info=""
+    if [ -n "$oc_info" ]; then
+      IFS=$'\t' read -r oc_mode oc_est <<< "$oc_info"
+      if [ -n "$oc_est" ]; then
+        oc_note="Chưa gồm OpenCode: ước tính thêm ${oc_est}."
+      fi
+    fi
   fi
   {
     printf 'TỔNG KẾT BÁO CÁO QUÉT\n' &&
@@ -375,6 +393,9 @@ report_write_summary() {
       printf 'Phần chọn riêng (mục 9, 10): %s\n' "$(format_bytes "${_PREVIEW_OPT_TOTAL:-0}")"
     fi &&
     printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")" &&
+    if [ -n "$oc_note" ]; then
+      printf '%s\n' "$oc_note"
+    fi &&
     printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")" &&
     printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
   } > "$fpath" 2>/dev/null
