@@ -52,7 +52,7 @@ Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`)
 
 - **Windows — PowerShell trong Windows Terminal (khuyến nghị; chạy được trên Windows PowerShell 5.1 và PowerShell 7, Windows 10 1803+ có sẵn `curl.exe` và `tar.exe`):**
   ```powershell
-  $d="$env:USERPROFILE\cleanup-disk"; md $d -Force | Out-Null; curl.exe -fsSL -o "$d\main.tar.gz" "https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz"; if ($?) { & "$env:SystemRoot\System32\tar.exe" -xzf "$d\main.tar.gz" --strip-components=1 -C $d; if ($?) { & "$d\cleanup.bat" } }
+  $d="$env:USERPROFILE\cleanup-disk"; md $d -Force | Out-Null; curl.exe -fsSL -o "$d\main.tar.gz" "https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz"; if ($?) { & "$env:SystemRoot\System32\tar.exe" -xzf "$d\main.tar.gz" --strip-components=1 -C $d; $ok=$?; del "$d\main.tar.gz"; if ($ok) { & "$d\cleanup.bat" } }
   ```
 
 - **Windows — Command Prompt (`cmd.exe`):**
@@ -64,7 +64,7 @@ Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`)
 
 - **Đọc mã nguồn trước khi chạy (khuyến nghị):**
   - Linux / macOS và `cmd.exe`: bỏ phần `&& ...` cuối cùng để chỉ tải về.
-  - PowerShell: bỏ khối `if ($?) { & "$d\cleanup.bat" }` cuối cùng để chỉ tải về.
+  - PowerShell: bỏ khối `if ($ok) { & "$d\cleanup.bat" }` cuối cùng để chỉ tải về.
   - Đọc qua mã nguồn trong thư mục `cleanup-disk`, rồi tự chạy `bash ~/cleanup-disk/cleanup.sh` (Linux/macOS), `& "$env:USERPROFILE\cleanup-disk\cleanup.bat"` (PowerShell) hoặc `"%USERPROFILE%\cleanup-disk\cleanup.bat"` (`cmd.exe`).
 - **Truyền tùy chọn:** với Linux/macOS và `cmd.exe`, nối thêm vào cuối lệnh, ví dụ `--ai-days 30`. Với PowerShell, đặt ngay sau `cleanup.bat"` ở bên trong ngoặc nhọn (ví dụ `{ & "$d\cleanup.bat" --ai-days 30 }`), không đặt ở cuối dòng.
 - **Quyền Administrator (Windows):** với các mục cần quyền quản trị, hãy mở Terminal (Admin), hoặc Command Prompt bằng "Run as administrator", trước khi dán lệnh.
