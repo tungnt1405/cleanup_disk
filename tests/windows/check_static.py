@@ -613,7 +613,9 @@ def _check_common_progress_and_batch_manifest(text: str) -> list[str]:
             errs.append("common.bat :progress_init must check IsOutputRedirected")
         if "CLEANUP_RESULT_ACTIVE" not in pi:
             errs.append("common.bat :progress_init must check CLEANUP_RESULT_ACTIVE")
-    cg = _extract_label_block(text, "cg_ok")
+    cg = _extract_span(text, "cg_ok", "delete_record")
+    if not cg:
+        cg = _extract_label_block(text, "cg_ok")
     for needle in (":progress_init", ":progress_tick", ":progress_clear"):
         if cg and needle not in cg:
             errs.append(f"common.bat :clean_group (:cg_ok) must call '{needle}'")
@@ -1506,7 +1508,135 @@ def run_self_test() -> list[str]:
     )):
         failures.append("self-test 'progress_tick_no_ps' expected no-powershell error")
 
+    # Negative self-tests for clean_engine.ps1 and engine wiring
+    with tempfile.TemporaryDirectory() as eng_tmp:
+        et = Path(eng_tmp)
+        f_bom = et / "bom.ps1"
+        f_bom.write_bytes(b"\xef\xbb\xbf# ok\r\nexit 4\r\n")
+        if not any("BOM" in e for e in _check_clean_engine(f_bom)):
+            failures.append("self-test 'engine_bom' expected BOM error")
+
+        f_alias = et / "alias.ps1"
+        f_alias.write_bytes(b"function sc { }\r\nexit 4\r\n")
+        if not any("alias" in e.lower() for e in _check_clean_engine(f_alias)):
+            failures.append("self-test 'engine_alias' expected alias shadow error")
+
+        f_ri = et / "ri.ps1"
+        f_ri.write_bytes(b"Remove-Item -LiteralPath x -Recurse\r\nexit 4\r\n")
+        if not any("Remove-Item -Recurse" in e for e in _check_clean_engine(f_ri)):
+            failures.append("self-test 'engine_remove_recurse' expected Remove-Item -Recurse error")
+
+        f_miss = et / "missing.ps1"
+        if not any("missing" in e.lower() for e in _check_clean_engine(f_miss)):
+            failures.append("self-test 'engine_missing' expected missing file error")
+
+        f_no4 = et / "no4.ps1"
+        f_no4.write_bytes(b"# no exit 4\r\nexit 0\r\n")
+        if not any("exit 4" in e for e in _check_clean_engine(f_no4)):
+            failures.append("self-test 'engine_exit4' expected exit 4 error")
+
+        f_mix = et / "mixed_eol.ps1"
+        f_mix.write_bytes(b"# line1\r\n# line2\nexit 4\r\n")
+        if not any("mixed" in e.lower() for e in _check_clean_engine(f_mix)):
+            failures.append("self-test 'engine_mixed_eol' expected mixed line ending error")
+
+        f_lf = et / "lf_only.ps1"
+        f_lf.write_bytes(b"# line1\nexit 4\n")
+        if _check_clean_engine(f_lf):
+            failures.append(f"positive self-test 'engine_lf_only' unexpectedly failed: {_check_clean_engine(f_lf)}")
+
+    bad_common = (
+        'if /i "%_CL%"==":run_clean_engine"\r\n'
+        ":run_clean_engine\r\nexit /b 0\r\n"
+        ":clean_group\r\ncall :progress_init 2\r\nexit /b 0\r\n"
+    )
+    bad_ai = ":clean\r\ncall :progress_init 3\r\nexit /b 0\r\n"
+    wiring_errs = _check_engine_wiring(bad_common, bad_ai)
+    for needle in ("stale clean_counts.txt", "clean_engine.ps1", "CLEANUP_ENGINE_FALLBACK", "group_ai.bat :clean"):
+        if not any(needle.lower() in e.lower() for e in wiring_errs):
+            failures.append(f"self-test 'engine_wiring' expected error containing {needle!r}, got {wiring_errs}")
+
     return failures
+
+
+def _extract_span(text: str, start_label: str, end_label: str) -> str:
+    sm = re.search(rf"(?im)^\s*:{re.escape(start_label)}\s*$", text)
+    if sm is None:
+        return ""
+    em = re.search(rf"(?im)^\s*:{re.escape(end_label)}\s*$", text[sm.end():])
+    if em is None:
+        return text[sm.end():]
+    return text[sm.end() : sm.end() + em.start()]
+
+
+def _check_clean_engine(engine_path: Path) -> list[str]:
+    errs: list[str] = []
+    if not engine_path.is_file():
+        return [f"missing required engine file: {engine_path.name}"]
+    raw = engine_path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        errs.append(f"{engine_path.name}: file has UTF-8 BOM")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        errs.append(f"{engine_path.name}: invalid UTF-8: {exc}")
+        return errs
+    crlf_count = raw.count(b"\r\n")
+    no_crlf = raw.replace(b"\r\n", b"")
+    lf_count = no_crlf.count(b"\n")
+    bare_cr = b"\r" in no_crlf
+    if bare_cr or (crlf_count > 0 and lf_count > 0):
+        errs.append(f"{engine_path.name}: must use consistent LF or CRLF line endings (not mixed)")
+    if re.search(r"Remove-Item\b[^\r\n]*-Recurse\b", text, re.IGNORECASE):
+        errs.append(f"{engine_path.name}: must never use Remove-Item -Recurse")
+    no_comments = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    if not re.search(r"\bexit\s+4\b", no_comments, re.IGNORECASE):
+        errs.append(f"{engine_path.name}: must use distinct exit 4 when stopped midway")
+    no_str = re.sub(r"'(?:''|[^'])*'", "''", no_comments)
+    seen: set[str] = set()
+    for m in re.finditer(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_-]*)\b", no_str, re.IGNORECASE):
+        name = m.group(1)
+        low = name.lower()
+        if low in PS_BUILTIN_ALIASES and low not in seen:
+            seen.add(low)
+            errs.append(f"{engine_path.name}: function '{name}' shadows built-in PS 5.1 alias '{low}'")
+    return errs
+
+
+def _check_engine_wiring(common_text: str, group_ai_text: str) -> list[str]:
+    errs: list[str] = []
+    if not re.search(r'if\s+/i\s+"%_CL%"==":run_clean_engine"', common_text, re.IGNORECASE):
+        errs.append("common.bat dispatch table missing ':run_clean_engine'")
+    rce = _extract_span(common_text, "run_clean_engine", "clean_group")
+    if not rce:
+        errs.append("common.bat missing label ':run_clean_engine'")
+    else:
+        if "del /f /q" not in rce.lower() or "CLEANUP_COUNTS_FILE" not in rce:
+            errs.append("common.bat :run_clean_engine must delete stale clean_counts.txt before start")
+        if "clean_engine.ps1" not in rce or "ScriptBlock" not in rce:
+            errs.append("common.bat :run_clean_engine must invoke clean_engine.ps1 via ScriptBlock")
+        if '"%_eng_rc%"=="2"' not in rce or '"%_eng_rc%"=="3"' not in rce:
+            errs.append("common.bat :run_clean_engine must limit fallback refusal check to exit codes 2 and 3")
+        if "CLEANUP_RESULT_INCOMPLETE=1" not in rce or "CLEANUP_RESULT_WARNED=1" not in rce or "CLEANUP_RESULT_ACTIVE=0" not in rce:
+            errs.append("common.bat :run_clean_engine must propagate result_file_failed flags")
+        if "bị dừng giữa chừng" not in rce:
+            errs.append("common.bat :run_clean_engine must print stopped-early Vietnamese message when stopped midway")
+
+    cg = _extract_span(common_text, "clean_group", "delete_record")
+    if cg:
+        if "call :run_clean_engine" not in cg.lower() or 'if not "%CLEANUP_ENGINE_FALLBACK%"=="1" exit /b 0' not in cg:
+            errs.append("common.bat :clean_group must call :run_clean_engine and skip fallback unless CLEANUP_ENGINE_FALLBACK==1")
+        if cg.lower().find("call :run_clean_engine") > cg.lower().find("call :progress_init"):
+            errs.append("common.bat :clean_group must call :run_clean_engine before :progress_init")
+
+    ai_clean = _extract_span(group_ai_text, "clean", "_clean_one_item")
+    if ai_clean:
+        if 'call "%CLEANUP_COMMON%" :run_clean_engine'.lower() not in ai_clean.lower() or 'if not "%CLEANUP_ENGINE_FALLBACK%"=="1" exit /b 0' not in ai_clean:
+            errs.append("group_ai.bat :clean must call :run_clean_engine and skip fallback unless CLEANUP_ENGINE_FALLBACK==1")
+        if ai_clean.lower().find(":run_clean_engine") > ai_clean.lower().find(":progress_init"):
+            errs.append("group_ai.bat :clean must call :run_clean_engine before :progress_init")
+
+    return errs
 
 
 def main() -> int:
@@ -1557,6 +1687,29 @@ def main() -> int:
             all_errors.extend(f"{rel}: {e}" for e in errs)
         else:
             print(f"PASS: {rel}")
+
+    engine_path = repo_root / "windows" / "lib" / "clean_engine.ps1"
+    eng_errs = _check_clean_engine(engine_path)
+    if eng_errs:
+        print("FAIL: windows/lib/clean_engine.ps1")
+        for e in eng_errs:
+            print(f"  - {e}")
+        all_errors.extend(eng_errs)
+    else:
+        print("PASS: windows/lib/clean_engine.ps1")
+
+    group_ai_path = repo_root / "windows" / "lib" / "group_ai.bat"
+    wiring_errs = _check_engine_wiring(
+        common_path.read_bytes().decode("utf-8"),
+        group_ai_path.read_bytes().decode("utf-8"),
+    )
+    if wiring_errs:
+        print("FAIL: engine wiring")
+        for e in wiring_errs:
+            print(f"  - {e}")
+        all_errors.extend(wiring_errs)
+    else:
+        print("PASS: engine wiring")
 
     if all_errors:
         print(f"\nFAILED with {len(all_errors)} issue(s).")

@@ -84,9 +84,11 @@ if not defined CLEANUP_MANIFEST exit /b 1
 if not defined CLEANUP_FREED_FILE exit /b 1
 if not defined CLEANUP_DIR exit /b 1
 if not exist "%CLEANUP_MANIFEST%" exit /b 0
+set "CLEANUP_PS_GROUP=3"
+call "%CLEANUP_COMMON%" :run_clean_engine
+if not "%CLEANUP_ENGINE_FALLBACK%"=="1" exit /b 0
 set "CLEANUP_AI_DEL_MAINS=%CLEANUP_DIR%\ai_deleted_mains.txt"
 type nul > "%CLEANUP_AI_DEL_MAINS%" 2>nul
-set "CLEANUP_PS_GROUP=3"
 call "%CLEANUP_COMMON%" :progress_init 3
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="3" (

@@ -3,6 +3,7 @@ rem common.bat - tiện ích dùng chung cho cleanup.bat (Windows)
 rem Không thay đổi phạm vi biến vì các biến CLEANUP_* phải giữ nguyên sau khi call.
 
 set "_CL=%~1"
+set "CLEANUP_ENGINE=%~dp0clean_engine.ps1"
 if /i "%_CL%"==":init" (shift & goto :init)
 if /i "%_CL%"==":fix_console_font" (shift & goto :fix_console_font)
 if /i "%_CL%"==":restore_console_mode" (shift & goto :restore_console_mode)
@@ -32,6 +33,7 @@ if /i "%_CL%"==":parse_selection" (shift & goto :parse_selection)
 if /i "%_CL%"==":wait_enter" (shift & goto :wait_enter)
 if /i "%_CL%"==":print_permission_help" (shift & goto :print_permission_help)
 if /i "%_CL%"==":clean_group" (shift & goto :clean_group)
+if /i "%_CL%"==":run_clean_engine" (shift & goto :run_clean_engine)
 if /i "%_CL%"==":progress_init" (shift & goto :progress_init)
 if /i "%_CL%"==":progress_tick" (shift & goto :progress_tick)
 if /i "%_CL%"==":progress_clear" (shift & goto :progress_clear)
@@ -435,6 +437,63 @@ if exist "%CLEANUP_PROG_CLR_FILE%" type "%CLEANUP_PROG_CLR_FILE%"
 set "CLEANUP_PROG_SHOWN=0"
 exit /b 0
 
+:run_clean_engine
+set "CLEANUP_ENGINE_FALLBACK=0"
+if not defined CLEANUP_DIR goto :rce_fallback
+if not defined CLEANUP_ENGINE set "CLEANUP_ENGINE=%~dp0clean_engine.ps1"
+set "CLEANUP_COUNTS_FILE=%CLEANUP_DIR%\clean_counts.txt"
+if exist "%CLEANUP_COUNTS_FILE%" del /f /q "%CLEANUP_COUNTS_FILE%" >nul 2>nul
+if not exist "%CLEANUP_ENGINE%" goto :rce_fallback
+where powershell >nul 2>nul
+if errorlevel 1 goto :rce_fallback
+powershell -NoProfile -NonInteractive -Command "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:CLEANUP_ENGINE,[Text.Encoding]::UTF8)))"
+set "_eng_rc=%errorlevel%"
+set "_eng_has_counts=0"
+set "_cd=0"
+set "_cs=0"
+set "_ce=0"
+set "_cr=0"
+if not exist "%CLEANUP_COUNTS_FILE%" goto :rce_after_counts
+set "_eng_has_counts=1"
+for /f "usebackq tokens=1-4 delims=|" %%A in ("%CLEANUP_COUNTS_FILE%") do (
+  set "_cd=%%A"
+  set "_cs=%%B"
+  set "_ce=%%C"
+  set "_cr=%%D"
+)
+for /f "delims=0123456789" %%X in ("%_cd%") do set "_cd=0"
+for /f "delims=0123456789" %%X in ("%_cs%") do set "_cs=0"
+for /f "delims=0123456789" %%X in ("%_ce%") do set "_ce=0"
+for /f "delims=0123456789" %%X in ("%_cr%") do set "_cr=0"
+if not defined _cd set "_cd=0"
+if not defined _cs set "_cs=0"
+if not defined _ce set "_ce=0"
+if not defined _cr set "_cr=0"
+set /a "CLEANUP_DEL_COUNT+=_cd" >nul
+set /a "CLEANUP_SKIP_COUNT+=_cs" >nul
+set /a "CLEANUP_ERR_COUNT+=_ce" >nul
+if "%_cr%"=="1" (
+  set "CLEANUP_RESULT_ACTIVE=0"
+  set "CLEANUP_RESULT_INCOMPLETE=1"
+  set "CLEANUP_RESULT_WARNED=1"
+)
+:rce_after_counts
+if "%_eng_rc%"=="0" exit /b 0
+if "%_eng_rc%"=="2" goto :rce_check_clean_refusal
+if "%_eng_rc%"=="3" goto :rce_check_clean_refusal
+if "%_eng_has_counts%"=="0" goto :rce_fallback
+:rce_midway
+set /a "CLEANUP_ERR_COUNT+=1" >nul
+echo   [LỖI] Việc dọn nhóm này bị dừng giữa chừng; bạn có thể chạy lại để tiếp tục.
+exit /b 0
+:rce_check_clean_refusal
+if not "%_cd%"=="0" goto :rce_midway
+if not "%_cs%"=="0" goto :rce_midway
+if not "%_ce%"=="0" goto :rce_midway
+:rce_fallback
+set "CLEANUP_ENGINE_FALLBACK=1"
+exit /b 0
+
 :clean_group
 set "CLEANUP_PS_GROUP=%~1"
 set "CLEANUP_MODULE=%~2"
@@ -445,6 +504,14 @@ echo [LỖI] Không tìm thấy module.
 exit /b 1
 :cg_ok
 if not exist "%CLEANUP_MANIFEST%" exit /b 0
+if "%CLEANUP_PS_GROUP%"=="2" goto :cg_try_eng
+if "%CLEANUP_PS_GROUP%"=="4" goto :cg_try_eng
+if "%CLEANUP_PS_GROUP%"=="5" goto :cg_try_eng
+goto :cg_fallback
+:cg_try_eng
+call :run_clean_engine
+if not "%CLEANUP_ENGINE_FALLBACK%"=="1" exit /b 0
+:cg_fallback
 call :progress_init "%CLEANUP_PS_GROUP%"
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="%CLEANUP_PS_GROUP%" (
