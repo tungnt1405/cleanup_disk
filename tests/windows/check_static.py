@@ -364,6 +364,9 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
     if path.name.lower() == "group_system.bat":
         errors.extend(_check_group_system_contract(text))
 
+    if path.name.lower() == "group_ai.bat":
+        errors.extend(_check_group_ai_result_log(text))
+
     if path.name.lower() == "report.bat":
         for lineno, line in enumerate(lines, start=1):
             code = _strip_bat_comment(line)
@@ -609,6 +612,28 @@ def _inside_elevated_block(body: str, required: str) -> bool:
         if close_index is not None and re.search(required, body[open_index + 1 : close_index], re.IGNORECASE):
             return True
     return False
+
+
+def _check_group_ai_result_log(text: str) -> list[str]:
+    errs: list[str] = []
+    tag_re = re.compile(r"\[(?:ĐÃ XÓA|BỎ QUA - ĐANG CHẠY|BỎ QUA|LỖI)\]")
+    result_labels = ("_coi_do_del", "_coi_run_skip", "_coi_skip", "_coi_err")
+    found_log = False
+    for lbl in result_labels:
+        block = _extract_label_block(text, lbl)
+        if not block:
+            continue
+        if re.search(r':result_log\b', block, re.IGNORECASE):
+            found_log = True
+        for line in block.splitlines():
+            code = _strip_bat_comment(line)
+            if not code:
+                continue
+            if re.search(r"\becho\b", code, re.IGNORECASE) and tag_re.search(code):
+                errs.append(f"label ':{lbl}': must not print result tag with direct echo; use :result_log")
+    if not found_log or not re.search(r'\bcall\s+"[^"]*report\.bat"\s+:result_log\b', text, re.IGNORECASE):
+        errs.append("group_ai.bat must call report.bat ':result_log' for per-item results")
+    return errs
 
 
 def _check_group_system_contract(text: str) -> list[str]:
@@ -881,6 +906,16 @@ def run_self_test() -> list[str]:
                 "finally",
             ),
             (
+                "group_ai.bat",
+                (
+                    "@echo off\r\n"
+                    ":_coi_do_del\r\n"
+                    "echo   [ĐÃ XÓA] %~3\r\n"
+                    "exit /b 0\r\n"
+                ).encode("utf-8"),
+                "direct echo",
+            ),
+            (
                 "report.bat",
                 b"@echo off\r\nrd /s /q C:\\tmp\\reports\r\n",
                 "recursive",
@@ -965,6 +1000,22 @@ def run_self_test() -> list[str]:
         errs_rtr = check_file(f_rtr, common_dispatch)
         if not any("CLEANUP_TRASH_UNREADABLE" in e for e in errs_rtr):
             failures.append(f"self-test 'report_trash_unreadable' expected CLEANUP_TRASH_UNREADABLE error, got {errs_rtr}")
+
+        # Negative self-test: group_ai.bat without :result_log must fail
+        sub_gai = tmp_path / "sub_group_ai_nolog"
+        sub_gai.mkdir()
+        f_gai = sub_gai / "group_ai.bat"
+        f_gai.write_bytes(
+            (
+                "@echo off\r\n"
+                ":_coi_do_del\r\n"
+                'set "CLEANUP_MSG_LINE=  [ĐÃ XÓA] %~3"\r\n'
+                "exit /b 0\r\n"
+            ).encode("utf-8")
+        )
+        errs_gai = check_file(f_gai, common_dispatch)
+        if not any(":result_log" in e for e in errs_gai):
+            failures.append(f"self-test 'group_ai_no_result_log' expected :result_log error, got {errs_gai}")
 
         # Positive self-test: escaped ^) and quoted ")" inside a block must pass
         pos_paren = tmp_path / "pos_echo_paren.bat"
