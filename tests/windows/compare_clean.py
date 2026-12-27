@@ -453,6 +453,7 @@ class CaseDef:
     module: str
     build: Callable[[Builder], dict]
     use_subst: bool = False
+    explicit: str | None = None  # explicit expected-difference validator name
 
 
 def _add_file(b: Builder, path: str, group: str, data: bytes = b"data", **kw) -> str:
@@ -637,14 +638,14 @@ def _build_g3_allowed_location(location: str) -> Callable[[Builder], dict]:
             cache = root / "cache"
             b.make_dir(cache)
             inner = (
-                "con & ! % ^ ( ) ệ.txt"
+                "con & ! ( ) ệ.txt"
                 if (agent == "claude" and location == "home")
                 else "cache_child.txt"
             )
             b.write_file(cache / inner, b"cache content")
             b.add(cache, "dir", g)
             log_name = (
-                "bản & ! % ^ ( ) thử.log"
+                "bản & ! ( ) thử.log"
                 if (agent == "claude" and location == "home")
                 else "old_agent.log"
             )
@@ -753,9 +754,7 @@ def build_g3_refused(b: Builder) -> dict:
     b.write_file(target, b"dotdot", mtime=old)
     raw = os.path.join(str(root), "sub", "..", "dotdot.log")
     b.add(target, "file", g, raw=raw)
-    # control character (DEL)
-    ctrl = root / ("ctrl_" + chr(0x7F) + "_name.log")
-    _add_file(b, ctrl, g, b"ctrl", mtime=old)
+    # control character (DEL) is covered by its own explicit-expectation case
     # wrong group (path belongs to group 2 root)
     _add_file(b, b.temp / "wronggroup.log", g, b"wrong group", mtime=old)
     return {}
@@ -1150,12 +1149,118 @@ def build_g3_many_items(b: Builder) -> dict:
     return {}
 
 
+def _name_for_path_length(root: str, target_len: int, tag: str, suffix: str = "") -> str:
+    name_len = target_len - len(root) - 1
+    if name_len <= len(tag) + len(suffix) or name_len > 255:
+        raise RuntimeError(
+            f"cannot build name for target path length {target_len}: root len {len(root)}, name len {name_len}"
+        )
+    fill = "x" * (name_len - len(tag) - len(suffix))
+    return tag + fill + suffix
+
+
+def _add_short_deep_folder(b: Builder, group: str, folder, depth: int = 5) -> None:
+    cur = str(folder)
+    for i in range(depth):
+        cur = os.path.join(cur, f"seg{i}_" + "z" * 55)
+        b.make_dir(cur)
+    deep_file = os.path.join(cur, "deep_child_" + "w" * 80 + ".txt")
+    if len(deep_file) <= 260:
+        raise RuntimeError(f"deep file is not over 260 chars: {len(deep_file)}")
+    b.write_file(deep_file, b"deep")
+    b.add(str(folder), "dir", group)
+    b.make_dir(str(folder), mtime=b.age_old(7))
+
+
+def build_g3_percent_caret(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    for name, data in (
+        ("pct_%_name.log", b"percent"),
+        ("caret_^_name.log", b"caret"),
+        ("both_%_^_name.log", b"both"),
+    ):
+        f = root / name
+        b.write_file(f, data, mtime=old)
+        b.add(f, "file", g)
+    return {}
+
+
+def build_g3_control_char(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    f = root / ("ctrl_" + chr(0x7F) + "_name.log")
+    b.write_file(f, b"ctrl", mtime=old)
+    b.add(f, "file", g)
+    return {}
+
+
+def build_g2_path_limits(b: Builder) -> dict:
+    g = "2"
+    old = b.age_old(7)
+    root = str(b.temp)
+    for target in (258, 259, 260, 261):
+        name = _name_for_path_length(root, target, f"lim{target}_", ".log")
+        f = os.path.join(root, name)
+        if len(f) != target:
+            raise RuntimeError(f"bad file length {len(f)} != {target}")
+        b.write_file(f, b"limit", mtime=old)
+        b.add(f, "file", g)
+    for target in (246, 247, 248, 249, 257, 258, 259, 260, 261):
+        name = _name_for_path_length(root, target, f"dir{target}_")
+        d = os.path.join(root, name)
+        if len(d) != target:
+            raise RuntimeError(f"bad dir length {len(d)} != {target}")
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+    deep = b.temp / "short_deep_folder_g2"
+    b.make_dir(deep)
+    _add_short_deep_folder(b, g, deep)
+    return {}
+
+
+def build_g3_path_limits(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = str(b.user / ".claude")
+    b.make_dir(root)
+    for target in (258, 259, 260, 261):
+        name = _name_for_path_length(root, target, f"lim{target}_", ".log")
+        f = os.path.join(root, name)
+        if len(f) != target:
+            raise RuntimeError(f"bad file length {len(f)} != {target}")
+        b.write_file(f, b"limit", mtime=old)
+        b.add(f, "file", g)
+    log_parent = b.user / ".claude" / "logs"
+    b.make_dir(log_parent, mtime=old)
+    log_parent_s = str(log_parent)
+    for target in (246, 247, 248, 249, 257, 258, 259, 260, 261):
+        name = _name_for_path_length(log_parent_s, target, f"dir{target}_")
+        d = os.path.join(log_parent_s, name)
+        if len(d) != target:
+            raise RuntimeError(f"bad dir length {len(d)} != {target}")
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+    cache = b.user / ".claude" / "cache"
+    b.make_dir(cache)
+    _add_short_deep_folder(b, g, cache)
+    return {}
+
+
 CASES: list[CaseDef] = [
     CaseDef("g3_many_items", "3", "group_ai.bat", build_g3_many_items),
+    CaseDef("g3_percent_caret", "3", "group_ai.bat", build_g3_percent_caret, explicit="percent_caret"),
+    CaseDef("g3_control_char", "3", "group_ai.bat", build_g3_control_char, explicit="control_char"),
     CaseDef("g2_allowed_temp", "2", "group_system.bat", build_g2_allowed_temp),
     CaseDef("g2_allowed_apps", "2", "group_system.bat", build_g2_allowed_apps),
     CaseDef("g2_refused", "2", "group_system.bat", build_g2_refused),
     CaseDef("g2_long_paths", "2", "group_system.bat", build_g2_long_paths),
+    CaseDef("g2_path_limits", "2", "group_system.bat", build_g2_path_limits),
+    CaseDef("g3_path_limits", "3", "group_ai.bat", build_g3_path_limits),
     CaseDef("g2_attributes", "2", "group_system.bat", build_g2_attributes),
     CaseDef("g2_trailing_names", "2", "group_system.bat", build_g2_trailing_names),
     CaseDef("g3_allowed_home", "3", "group_ai.bat", _build_g3_allowed_location("home")),
@@ -1354,9 +1459,8 @@ def _patch_ps1_process_queries(text: str) -> tuple[str, int]:
 
 def patch_lib(lib_dir: Path) -> str:
     """Patch only running-app detection; fail loudly if nothing was patched."""
-    counts = {"is_running": 0, "IR": 0, "ps1_process": 0}
+    counts = {"IR": 0, "ps1_process": 0}
     any_ps1_query = False
-    label_re = re.compile(r"(?im)^[ \t]*:is_running[ \t]*(?:\r?\n|$)")
     ir_re = re.compile(
         r"(?i)(function[ \t]+IR[ \t]*\([ \t]*\$?[A-Za-z_][A-Za-z0-9_]*[ \t]*\)[ \t]*\{)"
     )
@@ -1369,22 +1473,6 @@ def patch_lib(lib_dir: Path) -> str:
         data = path.read_bytes()
         text, bom = _decode_text(data)
         original = text
-        newline = "\r\n" if "\r\n" in text else "\n"
-        if suffix in (".bat", ".cmd"):
-            def repl_label(m: re.Match) -> str:
-                counts["is_running"] += 1
-                injected = (
-                    'if "%CLEANUP_TEST_FORCE_RUNNING%"=="1" exit /b 0'
-                    + newline
-                    + 'if "%CLEANUP_TEST_FORCE_RUNNING%"=="0" exit /b 10'
-                )
-                if m.group(0).endswith("\r\n"):
-                    return m.group(0) + injected + "\r\n"
-                if m.group(0).endswith("\n"):
-                    return m.group(0) + injected + "\n"
-                return m.group(0) + newline + injected + newline
-
-            text = label_re.sub(repl_label, text)
         if suffix in (".bat", ".cmd", ".ps1", ".psm1"):
             def repl_ir(m: re.Match) -> str:
                 counts["IR"] += 1
@@ -1410,7 +1498,7 @@ def patch_lib(lib_dir: Path) -> str:
         if suffix in (".bat", ".cmd"):
             _ensure_crlf_bat(path)
     # Loud failure if the controls could not be applied at all.
-    if counts["is_running"] == 0 and counts["IR"] == 0 and counts["ps1_process"] == 0:
+    if counts["IR"] == 0 and counts["ps1_process"] == 0:
         raise RuntimeError(
             f"running-app patch did not apply to any known hook in {lib_dir}"
         )
@@ -2017,17 +2105,210 @@ def subst_unmap(letter: str) -> None:
     )
 
 
+def _strip_count_lines(text: str) -> str:
+    return "\n".join(
+        line for line in text.split("\n") if not re.match(r"^CLEANUP_(DEL|SKIP|ERR)_COUNT=", line)
+    )
+
+
+def _format_bytes_expected(n: int) -> str:
+    units = ["B", "KB", "MB", "GB", "TB"]
+    value = float(n)
+    idx = 0
+    while value >= 1024 and idx < 4:
+        value /= 1024
+        idx += 1
+    return f"{value:.2f} {units[idx]}"
+
+
+def _validate_explicit_percent_caret(
+    old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+) -> list[str]:
+    diffs: list[str] = []
+
+    def fail(msg: str) -> None:
+        diffs.append(f"explicit expectation mismatch: {msg}")
+
+    entries = [e for e in b_new.entries if e.group == "3"]
+    rels = []
+    expected_new_lines = []
+    total_size = 0
+    for e in entries:
+        rel = os.path.relpath(e.path, b_new.sb).replace("\\", "/")
+        rels.append(rel)
+        total_size += e.size
+        expected_new_lines.append("  [ĐÃ XÓA] " + normalize_text(e.path, b_new.sb))
+    if not rels:
+        fail("no group 3 entries in fixture")
+    if old.returncode != 0 or new.returncode != 0:
+        fail(f"return codes old={old.returncode} new={new.returncode}, expected both 0")
+    if old.stderr_norm != new.stderr_norm:
+        fail(f"stderr differs: old={old.stderr_norm!r} new={new.stderr_norm!r}")
+    if _strip_count_lines(old.stdout_norm) != _strip_count_lines(new.stdout_norm):
+        fail("stdout differs outside count lines")
+    relset = set(rels)
+    for rel in rels:
+        if rel not in old.tree:
+            fail(f"old did not keep {rel!r}")
+        elif old.tree[rel][0] != "file":
+            fail(f"old kept {rel!r} with unexpected type {old.tree[rel]!r}")
+        if rel in new.tree:
+            fail(f"new did not delete {rel!r}")
+    old_rest = {k: v for k, v in old.tree.items() if k not in relset}
+    new_rest = {k: v for k, v in new.tree.items() if k not in relset}
+    if old_rest != new_rest:
+        for line in diff_tree(old_rest, new_rest):
+            fail(f"unexpected tree difference: {line}")
+    exp_old_counts = {"DEL": "0", "SKIP": str(len(rels)), "ERR": "0"}
+    exp_new_counts = {"DEL": str(len(rels)), "SKIP": "0", "ERR": "0"}
+    if old.counts != exp_old_counts:
+        fail(f"old counts {old.counts} expected {exp_old_counts}")
+    if new.counts != exp_new_counts:
+        fail(f"new counts {new.counts} expected {exp_new_counts}")
+    if old.freed_status != "file" or old.freed_lines != []:
+        fail(f"old freed file expected empty, got status={old.freed_status} lines={old.freed_lines}")
+    exp_freed = [str(e.size) for e in entries]
+    if new.freed_status != "file" or new.freed_lines != exp_freed:
+        fail(f"new freed file expected {exp_freed}, got status={new.freed_status} lines={new.freed_lines}")
+    if old.result_status != "file" or new.result_status != "file":
+        fail(f"result file statuses old={old.result_status} new={new.result_status}, expected file/file")
+        return diffs
+    old_lines = old.result_norm.split("\n")
+    new_lines = new.result_norm.split("\n")
+    if len(old_lines) != len(new_lines):
+        fail(f"result line count old={len(old_lines)} new={len(new_lines)}")
+        return diffs
+    old_item_idx = [i for i, line in enumerate(old_lines) if line.startswith("  [")]
+    new_item_idx = [i for i, line in enumerate(new_lines) if line.startswith("  [")]
+    if len(old_item_idx) != len(rels) or len(new_item_idx) != len(rels):
+        fail(
+            f"result item line counts old={len(old_item_idx)} new={len(new_item_idx)}, expected {len(rels)}"
+        )
+        return diffs
+    if old_item_idx != new_item_idx:
+        fail(f"result item line positions differ old={old_item_idx} new={new_item_idx}")
+    old_item_set = set(old_item_idx)
+    new_pos_to_expected = {idx: expected_new_lines[j] for j, idx in enumerate(new_item_idx)}
+    for idx, old_line in enumerate(old_lines):
+        new_line = new_lines[idx]
+        if idx in old_item_set:
+            if not old_line.startswith("  [BỎ QUA] "):
+                fail(f"old result line {idx} is not skipped: {old_line!r}")
+        elif idx in new_pos_to_expected:
+            expected = new_pos_to_expected[idx]
+            if new_line != expected:
+                fail(f"new result line {idx} expected {expected!r}, got {new_line!r}")
+        else:
+            if old_line.startswith("Đã giải phóng:"):
+                exp_old_footer = "Đã giải phóng: 0.00 B"
+                exp_new_footer = "Đã giải phóng: " + _format_bytes_expected(total_size)
+                if old_line != exp_old_footer:
+                    fail(f"old freed footer {old_line!r}, expected {exp_old_footer!r}")
+                if new_line != exp_new_footer:
+                    fail(f"new freed footer {new_line!r}, expected {exp_new_footer!r}")
+            elif old_line != new_line:
+                fail(f"unexpected result line difference at {idx}: old={old_line!r} new={new_line!r}")
+    return diffs
+
+
+def _validate_explicit_control_char(
+    old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+) -> list[str]:
+    diffs: list[str] = []
+
+    def fail(msg: str) -> None:
+        diffs.append(f"explicit expectation mismatch: {msg}")
+
+    entries = [e for e in b_new.entries if e.group == "3"]
+    if len(entries) != 1:
+        fail(f"expected exactly one manifest item, got {len(entries)}")
+        return diffs
+    entry = entries[0]
+    rel = os.path.relpath(entry.path, b_new.sb).replace("\\", "/")
+    if old.returncode != 0 or new.returncode != 0:
+        fail(f"return codes old={old.returncode} new={new.returncode}, expected both 0")
+    if old.stderr_norm != new.stderr_norm:
+        fail(f"stderr differs: old={old.stderr_norm!r} new={new.stderr_norm!r}")
+    if old.stdout_norm != new.stdout_norm:
+        fail("stdout differs (expected only the result text to differ)")
+    if old.tree != new.tree:
+        for line in diff_tree(old.tree, new.tree):
+            fail(f"tree must stay identical: {line}")
+    if rel not in old.tree or rel not in new.tree:
+        fail(f"file must stay on both sides: {rel!r}")
+    exp_counts = {"DEL": "0", "SKIP": "1", "ERR": "0"}
+    if old.counts != exp_counts:
+        fail(f"old counts {old.counts} expected {exp_counts}")
+    if new.counts != exp_counts:
+        fail(f"new counts {new.counts} expected {exp_counts}")
+    if old.freed_status != "file" or old.freed_lines != []:
+        fail(f"old freed expected empty, got {old.freed_status} {old.freed_lines}")
+    if new.freed_status != "file" or new.freed_lines != []:
+        fail(f"new freed expected empty, got {new.freed_status} {new.freed_lines}")
+    if old.result_status != "file" or new.result_status != "file":
+        fail(f"result file statuses old={old.result_status} new={new.result_status}, expected file/file")
+        return diffs
+    old_lines = old.result_norm.split("\n")
+    new_lines = new.result_norm.split("\n")
+    if len(old_lines) != len(new_lines):
+        fail(f"result line count old={len(old_lines)} new={len(new_lines)}")
+        return diffs
+    norm_path = "<SANDBOX>\\" + os.path.relpath(entry.path, b_new.sb)
+    exp_old_line = "  [BỎ QUA] " + norm_path
+    exp_new_line = "  [BỎ QUA] " + norm_path.replace(chr(0x7F), "?")
+    old_item_idx = [i for i, line in enumerate(old_lines) if line.startswith("  [")]
+    new_item_idx = [i for i, line in enumerate(new_lines) if line.startswith("  [")]
+    if old_item_idx != [3] or new_item_idx != [3]:
+        # The result header is 3 lines (title, time, blank line).
+        fail(f"result item line positions old={old_item_idx} new={new_item_idx}, expected [3]")
+        return diffs
+    if old_lines[3] != exp_old_line:
+        fail(f"old result line {old_lines[3]!r}, expected {exp_old_line!r}")
+    if new_lines[3] != exp_new_line:
+        fail(f"new result line {new_lines[3]!r}, expected {exp_new_line!r}")
+    for idx in range(len(old_lines)):
+        if idx == 3:
+            continue
+        if old_lines[idx] != new_lines[idx]:
+            fail(f"unexpected result line difference at {idx}: old={old_lines[idx]!r} new={new_lines[idx]!r}")
+    return diffs
+
+
+def validate_explicit(
+    kind: str, old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+) -> list[str]:
+    if kind == "percent_caret":
+        return _validate_explicit_percent_caret(old, new, b_old, b_new)
+    if kind == "control_char":
+        return _validate_explicit_control_char(old, new, b_old, b_new)
+    raise RuntimeError(f"unknown explicit expectation kind: {kind}")
+
+
 @dataclass
 class CaseOutcome:
     name: str
     skipped: bool = False
     skip_reason: str = ""
     diffs: list[str] = field(default_factory=list)
+    not_applicable: bool = False
+    explicit_checked: bool = False
 
 
-def run_case(case: CaseDef, base: Path, libs: dict[str, Path]) -> CaseOutcome:
+def run_case(
+    case: CaseDef, base: Path, libs: dict[str, Path], explicit_mode: str = "expect_engine_diff"
+) -> CaseOutcome:
     if _STOP_EVENT.is_set():
         raise StopRun("run aborted")
+    if case.explicit and explicit_mode == "not_applicable":
+        return CaseOutcome(
+            case.name,
+            skipped=True,
+            skip_reason=(
+                "not applicable: explicit expected difference requires clean_engine.ps1 "
+                "on the new side (or --force-fallback for the identical-fallback check)"
+            ),
+            not_applicable=True,
+        )
     case_dir = base / "c" / case.name
     old_side = case_dir / "old"
     new_side = case_dir / "new"
@@ -2104,6 +2385,22 @@ def run_case(case: CaseDef, base: Path, libs: dict[str, Path]) -> CaseOutcome:
     finally:
         b_old.release_locks()
         b_new.release_locks()
+    if case.explicit:
+        if explicit_mode == "not_applicable":
+            return CaseOutcome(
+                case.name,
+                skipped=True,
+                skip_reason=(
+                    "not applicable: explicit expected difference requires clean_engine.ps1 "
+                    "on the new side (or --force-fallback for the identical-fallback check)"
+                ),
+                not_applicable=True,
+            )
+        if explicit_mode == "same":
+            diffs = compare_side_results(old_res, new_res)
+            return CaseOutcome(case.name, diffs=diffs)
+        errs = validate_explicit(case.explicit, old_res, new_res, b_old, b_new)
+        return CaseOutcome(case.name, diffs=errs, explicit_checked=True)
     diffs = compare_side_results(old_res, new_res)
     return CaseOutcome(case.name, diffs=diffs)
 
@@ -2194,6 +2491,8 @@ def main(argv: list[str] | None = None) -> int:
     failed: list[str] = []
     skipped: list[str] = []
     missing: list[str] = []
+    not_applicable: list[str] = []
+    explicit_checked_count = 0
     try:
         libs["old"] = base / "l" / "old"
         libs["new"] = base / "l" / "new"
@@ -2226,6 +2525,13 @@ def main(argv: list[str] | None = None) -> int:
                 exit_code = 2
                 return 2
         print(f"Patched running-app controls: old({patches['old']}); new({patches['new']})", flush=True)
+        if args.force_fallback:
+            explicit_mode = "same"
+        elif lib_has_engine(libs["new"]):
+            explicit_mode = "expect_engine_diff"
+        else:
+            explicit_mode = "not_applicable"
+        print(f"Explicit-difference mode: {explicit_mode}", flush=True)
 
         selected = CASES
         if args.case:
@@ -2239,7 +2545,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Running {len(selected)} case(s)...", flush=True)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-            futures = {ex.submit(run_case, c, base, libs): c for c in selected}
+            futures = {
+                ex.submit(run_case, c, base, libs, explicit_mode): c for c in selected
+            }
             try:
                 for fut in concurrent.futures.as_completed(futures):
                     c = futures[fut]
@@ -2276,17 +2584,24 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"FAIL {c.name}: missing outcome (case did not run)", flush=True)
                     missing.append(c.name)
                     continue
+                if oc.explicit_checked:
+                    explicit_checked_count += 1
                 if oc.skipped:
-                    not_covered.append(f"{c.name}: {oc.skip_reason}")
-                    print(f"NOT COVERED: {c.name} ({oc.skip_reason})", flush=True)
-                    skipped.append(c.name)
+                    if oc.not_applicable:
+                        print(f"NOT APPLICABLE {c.name}: {oc.skip_reason}", flush=True)
+                        not_applicable.append(c.name)
+                    else:
+                        not_covered.append(f"{c.name}: {oc.skip_reason}")
+                        print(f"NOT COVERED: {c.name} ({oc.skip_reason})", flush=True)
+                        skipped.append(c.name)
                 elif oc.diffs:
                     print(f"FAIL {c.name}: {len(oc.diffs)} difference(s)", flush=True)
                     for d in oc.diffs:
                         print(f"  {d}", flush=True)
                     failed.append(c.name)
                 else:
-                    print(f"PASS {c.name}", flush=True)
+                    suffix = " (explicit expected difference verified)" if oc.explicit_checked else ""
+                    print(f"PASS {c.name}{suffix}", flush=True)
                     passed.append(c.name)
             if failed:
                 exit_code = 1
@@ -2297,6 +2612,9 @@ def main(argv: list[str] | None = None) -> int:
             elif not selected:
                 exit_code = 2
                 fatal_reason = "zero selected cases"
+            elif not_applicable:
+                exit_code = 2
+                fatal_reason = "explicit-difference cases are not applicable on this run"
             elif not passed:
                 exit_code = 2
                 fatal_reason = "zero executed cases"
@@ -2327,8 +2645,9 @@ def main(argv: list[str] | None = None) -> int:
             remove_tree(base_str)
         summary = (
             f"{len(passed)} matched, {len(failed)} failed, "
-            f"{len(skipped)} skipped, {len(missing)} missing "
-            f"({len(selected)} selected)"
+            f"{len(skipped)} skipped, {len(not_applicable)} not applicable, "
+            f"{len(missing)} missing ({len(selected)} selected; "
+            f"explicit expected differences checked: {explicit_checked_count})"
         )
         if (
             exit_code == 0
@@ -2336,11 +2655,14 @@ def main(argv: list[str] | None = None) -> int:
             and len(passed) == len(selected)
             and not failed
             and not skipped
+            and not not_applicable
             and not missing
             and not errors
         ):
             print(
-                f"RESULT: ALL {len(passed)} EXECUTED CASES MATCHED ({len(skipped)} skipped)",
+                f"RESULT: ALL {len(passed)} EXECUTED CASES MATCHED "
+                f"({len(skipped)} skipped, {len(not_applicable)} not applicable; "
+                f"explicit expected differences checked: {explicit_checked_count})",
                 flush=True,
             )
         else:
