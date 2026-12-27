@@ -202,6 +202,7 @@ Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện t
 | Model AI Chrome (thư mục) | `Library/Application Support/Google/Chrome/OptGuideOnDeviceModel` | `.config/google-chrome/OptGuideOnDeviceModel` | `%LOCALAPPDATA%\Google\Chrome\User Data\OptGuideOnDeviceModel` | Chrome | Model AI trong Chrome, Chrome có thể tự tải lại |
 | Model AI (thư mục) | `.cache/huggingface/hub`, `.ollama/models` | tương tự | `%USERPROFILE%\` tương tự | `ollama` (cho `.ollama`) | Model AI đã tải, phải tải lại; model tự tạo sẽ mất |
 | Xcode (thư mục) | `Library/Developer/Xcode/DerivedData`, `Library/Developer/Xcode/iOS DeviceSupport`, `Library/Developer/CoreSimulator/Caches` | — | — | Xcode | Dữ liệu build của Xcode, tự tạo lại khi build |
+| Dữ liệu app đã gỡ cài đặt (thư mục, chỉ macOS) | Danh sách cố định gồm Cursor, ChatGPT Atlas, Messenger, Zalo, Visual Studio Code, Antigravity, Discord, Slack và `NoBackup` của container Teamfight Tactics (chỉ khi có marker plist `com.riotgames.league.teamfighttactics*.plist`; chỉ xóa `NoBackup`, không đụng container) | Chưa hỗ trợ (không xác định chắc chắn app AppImage/portable) | Chưa hỗ trợ | `<App>.app/Contents/` | Ứng dụng đã gỡ cài đặt; dữ liệu cục bộ như cài đặt, lịch sử, tin nhắn hoặc file chưa lưu sẽ mất vĩnh viễn |
 
 **Quy tắc an toàn mục 10:**
 - Sắp xếp lớn nhất trước, đánh số từ `1`, hiển thị `(đang mở, sẽ được bỏ qua)` nếu ứng dụng sở hữu đang chạy.
@@ -210,6 +211,7 @@ Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện t
 - Kiểm tra lại allowlist và trạng thái app đang chạy ngay trước khi xóa từng mục.
 - Với ảnh đĩa sparse, dung lượng hiển thị là dung lượng block thực tế đã cấp phát (trên Windows nếu dùng fallback `Length` sẽ ghi chú `(kích thước tối đa)`).
 - Trên macOS/Linux, nếu có vị trí dữ liệu lớn không đọc được hoặc không đo đủ (thiếu quyền), mục `1` phần `7/8`, mục `10` và báo cáo `du-lieu-lon.txt` sẽ liệt kê rõ thay vì âm thầm bỏ qua; các vị trí đó không bao giờ được chọn hay xóa.
+- Với dữ liệu app đã gỡ cài đặt trên macOS, chỉ kiểm tra danh sách cố định (không đoán thư mục lạ) theo cơ chế fail-closed: nếu không đọc được thư mục ứng dụng, không đọc được `CFBundleIdentifier` hoặc Spotlight (`mdfind`) tắt/lỗi thì không liệt kê mục nào. Trạng thái cài đặt luôn được kiểm tra lại ngay trước khi xóa từng mục (app được cài lại giữa lúc quét và xóa sẽ bị bỏ qua).
 
 ### Mục 11 — Bản cập nhật hệ điều hành
 
