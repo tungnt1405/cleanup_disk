@@ -60,7 +60,7 @@ Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`)
   md "%USERPROFILE%\cleanup-disk" 2>nul & curl.exe -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar.exe -xzf - --strip-components=1 -C "%USERPROFILE%\cleanup-disk" && "%USERPROFILE%\cleanup-disk\cleanup.bat"
   ```
   Nếu `curl.exe` báo lỗi mà menu vẫn hiện ra thì đó là bản cũ đã tải trước đó: hãy chọn `12` để thoát, kiểm tra mạng rồi chạy lại lệnh. (Lưu ý này chỉ áp dụng cho lệnh `cmd.exe`; lệnh PowerShell ở trên tự dừng khi tải lỗi.)
-  Nếu chữ tiếng Việt bị lỗi font trong cửa sổ Command Prompt cũ, hãy dùng Windows Terminal, hoặc mở Properties > Font và đổi font sang `Consolas` hoặc `Cascadia Mono` (thường sẽ khắc phục được).
+  Nếu chữ tiếng Việt bị lỗi font trong cửa sổ Command Prompt cũ, công cụ sẽ tự chuyển font của cửa sổ hiện tại khi cần; nếu vẫn bị lỗi chữ, hãy dùng Windows Terminal hoặc mở Properties > Font và đổi sang `Cascadia Mono` hoặc `Courier New`.
 
 - **Đọc mã nguồn trước khi chạy (khuyến nghị):**
   - Linux / macOS và `cmd.exe`: bỏ phần `&& ...` cuối cùng để chỉ tải về.
