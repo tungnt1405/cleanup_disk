@@ -709,8 +709,14 @@ else
   chmod 000 "$E2E_HOME/.Trash" "$E2E_HOME/Library/Application Support/com.apple.sharedfilelist"
   : > "$E2E_CALLS"
 
+  # Run a sandbox copy: in the repo (a git clone) reports would go to its own tmp/
+  E2E_APP="$SANDBOX/e2e_app"
+  mkdir -p "$E2E_APP"
+  cp "$SCRIPT_DIR/cleanup.sh" "$E2E_APP/cleanup.sh"
+  cp -R "$SCRIPT_DIR/sh" "$E2E_APP/sh"
+
   E2E_OUT1=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$FINDER_STUB_DIR:$_FINDER_ORIG_PATH" \
-    bash "$SCRIPT_DIR/cleanup.sh" <<< $'1\n\n12\n' 2>/dev/null)
+    bash "$E2E_APP/cleanup.sh" <<< $'1\n\n12\n' 2>/dev/null)
   assert_eq "e2e menu 1: never calls osascript" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
   assert_contains "e2e menu 1: reports unreadable recents" "$E2E_OUT1" "Không đọc được danh sách mở gần đây."
   assert_contains "e2e menu 1: points to menu 8" "$E2E_OUT1" "vào mục 8 để dọn toàn bộ thùng rác bằng Finder"
@@ -718,7 +724,7 @@ else
   assert_eq "e2e menu 1: permission help printed once" "$HELP_CNT1" "1"
 
   E2E_OUT3=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$FINDER_STUB_DIR:$_FINDER_ORIG_PATH" \
-    bash "$SCRIPT_DIR/cleanup.sh" <<< $'3\nn\n\n12\n' 2>/dev/null)
+    bash "$E2E_APP/cleanup.sh" <<< $'3\nn\n\n12\n' 2>/dev/null)
   assert_eq "e2e menu 3: never calls osascript" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
   assert_contains "e2e menu 3: reports unreadable recents" "$E2E_OUT3" "Không đọc được danh sách mở gần đây."
   assert_contains "e2e menu 3: points to menu 8" "$E2E_OUT3" "vào mục 8 để dọn toàn bộ thùng rác bằng Finder"
@@ -730,7 +736,7 @@ else
   # Menu 4 with unreadable recent list
   chmod 000 "$E2E_HOME/Library/Application Support/com.apple.sharedfilelist"
   E2E_OUT4=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$FINDER_STUB_DIR:$_FINDER_ORIG_PATH" \
-    bash "$SCRIPT_DIR/cleanup.sh" <<< $'4\nn\n\n12\n' 2>/dev/null)
+    bash "$E2E_APP/cleanup.sh" <<< $'4\nn\n\n12\n' 2>/dev/null)
   assert_contains "e2e menu 4: reports unreadable recents" "$E2E_OUT4" "Không đọc được danh sách mở gần đây."
   HELP_CNT4=$(printf '%s\n' "$E2E_OUT4" | grep -c "Cách cấp quyền để xem đầy đủ:" || true)
   assert_eq "e2e menu 4: permission help printed once" "$HELP_CNT4" "1"
@@ -754,7 +760,7 @@ E2E_STUB
   chmod 000 "$E2E_HOME/.Trash"
   : > "$E2E_CALLS"
   E2E_OUT8_OK=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
-    bash "$SCRIPT_DIR/cleanup.sh" <<< $'8\nXOA\n\n12\n' 2>/dev/null)
+    bash "$E2E_APP/cleanup.sh" <<< $'8\nXOA\n\n12\n' 2>/dev/null)
   assert_eq "e2e menu 8 XOA: called empty then count" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "2"
   assert_contains "e2e menu 8 XOA: first call is empty trash" "$(head -n 1 "$E2E_CALLS")" "empty trash"
   assert_contains "e2e menu 8 XOA: second call is count items" "$(tail -n 1 "$E2E_CALLS")" "count items of trash"
@@ -763,7 +769,7 @@ E2E_STUB
   # 8b. Unreadable Trash with 0 items + wrong answer -> makes no call
   : > "$E2E_CALLS"
   E2E_OUT8_NO=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
-    bash "$SCRIPT_DIR/cleanup.sh" <<< $'8\nn\n\n12\n' 2>/dev/null)
+    bash "$E2E_APP/cleanup.sh" <<< $'8\nn\n\n12\n' 2>/dev/null)
   assert_eq "e2e menu 8 wrong answer: makes no osascript call" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
   assert_contains "e2e menu 8 wrong answer: cancels" "$E2E_OUT8_NO" "Đã hủy dọn thùng rác bằng Finder."
   chmod 700 "$E2E_HOME/.Trash"
@@ -775,12 +781,21 @@ E2E_STUB
   printf 'code\n' > "$E2E_READ_HOME/.Trash/myproj/main.sh"
   : > "$E2E_CALLS"
   E2E_OUT8_R=$(HOME="$E2E_READ_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
-    bash "$SCRIPT_DIR/cleanup.sh" <<< $'8\ny\nXOA\n\n12\n' 2>/dev/null)
+    bash "$E2E_APP/cleanup.sh" <<< $'8\ny\nXOA\n\n12\n' 2>/dev/null)
   assert_eq "e2e menu 8 readable: never calls osascript" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
   assert_not_contains "e2e menu 8 readable: no Finder offer" "$E2E_OUT8_R" "Dọn toàn bộ thùng rác bằng Finder:"
   assert_contains "e2e menu 8 readable: shows project XOA prompt" "$E2E_OUT8_R" "Gõ XOA để xóa các thư mục dự án này:"
   assert_gone "e2e menu 8 readable: normal file deleted by y" "$E2E_READ_HOME/.Trash/junk.txt"
   assert_gone "e2e menu 8 readable: project deleted by XOA" "$E2E_READ_HOME/.Trash/myproj"
+
+  for E2E_H in "$E2E_HOME" "$E2E_READ_HOME"; do
+    if [ -n "$(find "$E2E_H/Library/Application Support/cleanup-disk" -name tong-ket.txt 2>/dev/null)" ]; then
+      pass "e2e reports saved in sandbox home $(basename "$E2E_H")"
+    else
+      fail "e2e reports missing from sandbox home $(basename "$E2E_H")"
+    fi
+  done
+  assert_gone "e2e app copy has no tmp/ reports" "$E2E_APP/tmp"
 fi
 
 printf '\nSummary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
