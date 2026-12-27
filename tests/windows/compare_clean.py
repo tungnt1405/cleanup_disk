@@ -61,7 +61,16 @@ _k32.CreateFileW.argtypes = [
 _k32.CreateFileW.restype = wintypes.HANDLE
 _k32.CloseHandle.argtypes = [wintypes.HANDLE]
 _k32.CloseHandle.restype = wintypes.BOOL
+_k32.QueryDosDeviceW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+_k32.QueryDosDeviceW.restype = wintypes.DWORD
+_k32.GetLogicalDrives.argtypes = []
+_k32.GetLogicalDrives.restype = wintypes.DWORD
+_k32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+_k32.GetDriveTypeW.restype = wintypes.DWORD
 INVALID_HANDLE = ctypes.c_void_p(-1).value
+DRIVE_REMOVABLE = 2
+DRIVE_FIXED = 3
+OTHER_TEST_SID = "S-1-5-21-111111111-222222222-333333333-9999"
 
 DAY = 86400
 TEMP_MARGIN = 600  # seconds; keeps "just under/over" boundaries away from run jitter
@@ -250,6 +259,159 @@ def read_bytes(path: str) -> bytes:
         return f.read()
 
 
+_USER_SID_CACHE: str | None = None
+
+
+def get_current_user_sid() -> str:
+    """Return the current Windows user SID (e.g. S-1-5-21-...) via advapi32."""
+    global _USER_SID_CACHE
+    if _USER_SID_CACHE is not None:
+        return _USER_SID_CACHE
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    adv.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    adv.OpenProcessToken.restype = wintypes.BOOL
+    adv.GetTokenInformation.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    adv.GetTokenInformation.restype = wintypes.BOOL
+    adv.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
+    adv.ConvertSidToStringSidW.restype = wintypes.BOOL
+    _k32.GetCurrentProcess.argtypes = []
+    _k32.GetCurrentProcess.restype = wintypes.HANDLE
+    _k32.LocalFree.argtypes = [wintypes.HLOCAL]
+    _k32.LocalFree.restype = wintypes.HLOCAL
+
+    TOKEN_QUERY = 0x0008
+    TokenUser = 1
+    token = wintypes.HANDLE()
+    if not adv.OpenProcessToken(_k32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)):
+        raise OSError(f"OpenProcessToken failed (winerror {ctypes.get_last_error()})")
+    try:
+        needed = wintypes.DWORD(0)
+        adv.GetTokenInformation(token, TokenUser, None, 0, ctypes.byref(needed))
+        buf = ctypes.create_string_buffer(needed.value)
+        if not adv.GetTokenInformation(token, TokenUser, buf, needed.value, ctypes.byref(needed)):
+            raise OSError(f"GetTokenInformation failed (winerror {ctypes.get_last_error()})")
+        sid_ptr = ctypes.c_void_p.from_buffer(buf).value
+        str_ptr = wintypes.LPWSTR()
+        if not adv.ConvertSidToStringSidW(sid_ptr, ctypes.byref(str_ptr)):
+            raise OSError(f"ConvertSidToStringSidW failed (winerror {ctypes.get_last_error()})")
+        try:
+            sid = str_ptr.value
+        finally:
+            _k32.LocalFree(str_ptr)
+    finally:
+        close_handle(token.value)
+    if not sid or not re.fullmatch(r"S-\d+(?:-\d+)+", sid):
+        raise RuntimeError(f"unexpected current user SID: {sid!r}")
+    _USER_SID_CACHE = sid
+    return sid
+
+
+def query_dos_device(letter: str) -> str | None:
+    """Return the QueryDosDeviceW target string for ``letter:``, or None if unmapped."""
+    dev = f"{letter.upper()}:"
+    buf = ctypes.create_unicode_buffer(32768)
+    n = _k32.QueryDosDeviceW(dev, buf, len(buf))
+    if n == 0:
+        return None
+    return buf.value
+
+
+def _norm_dos_target(path: str) -> str:
+    p = os.path.abspath(path)
+    if p.startswith(EXT):
+        p = p[4:]
+    return ntpath.normpath(p).rstrip("\\").lower()
+
+
+def verify_subst_target(letter: str, expected_target: str) -> None:
+    """Require that ``letter:`` is currently a subst mapping to ``expected_target``."""
+    dos = query_dos_device(letter)
+    if dos is None:
+        raise StopRun(f"drive {letter}: is not mapped via subst")
+    if not dos.startswith("\\??\\"):
+        raise StopRun(
+            f"drive {letter}: is NOT a subst mapping (QueryDosDeviceW={dos!r})"
+        )
+    actual = _norm_dos_target(dos[4:])
+    expected = _norm_dos_target(expected_target)
+    if actual != expected:
+        raise StopRun(
+            f"drive {letter}: subst target mismatch: actual={dos!r} expected='\\??\\{expected_target}'"
+        )
+
+
+def verify_subst_unmapped(letter: str) -> None:
+    """Require that ``letter:`` is no longer mapped after subst /D."""
+    dos = query_dos_device(letter)
+    if dos is not None:
+        raise StopRun(
+            f"drive {letter}: mapping was NOT removed afterwards (QueryDosDeviceW={dos!r})"
+        )
+
+
+def snapshot_real_recycle_bins(sid: str) -> dict[str, set[str] | None]:
+    """Read-only snapshot of entry names in real $Recycle.Bin\\<SID> folders."""
+    snap: dict[str, set[str] | None] = {}
+    mask = _k32.GetLogicalDrives()
+    for idx in range(26):
+        if not (mask & (1 << idx)):
+            continue
+        letter = chr(ord("A") + idx)
+        # Skip any subst-mapped drive (e.g. from another process or stale test).
+        dos = query_dos_device(letter)
+        if dos and dos.startswith("\\??\\"):
+            continue
+        root = f"{letter}:\\"
+        dtype = _k32.GetDriveTypeW(root)
+        if dtype not in (DRIVE_FIXED, DRIVE_REMOVABLE):
+            continue
+        rb = f"{letter}:\\$Recycle.Bin\\{sid}"
+        if not os.path.exists(win_ext(rb)):
+            continue
+        try:
+            names = set(os.listdir(win_ext(rb)))
+            snap[rb] = names
+        except OSError:
+            snap[rb] = None
+    return snap
+
+
+def verify_real_recycle_bins_intact(before: dict[str, set[str] | None]) -> list[str]:
+    """Return loud error messages if any entry disappeared from a real recycle bin."""
+    problems: list[str] = []
+    for rb, old_names in before.items():
+        if old_names is None:
+            continue
+        if not os.path.exists(win_ext(rb)):
+            if old_names:
+                problems.append(
+                    f"REAL RECYCLE BIN MISSING: {rb} had {len(old_names)} entries before run"
+                )
+            continue
+        try:
+            new_names = set(os.listdir(win_ext(rb)))
+        except OSError as e:
+            problems.append(f"REAL RECYCLE BIN UNREADABLE AFTER RUN: {rb} ({e})")
+            continue
+        missing = sorted(old_names - new_names)
+        if missing:
+            problems.append(
+                f"REAL RECYCLE BIN LOST {len(missing)} ENTRY(IES) in {rb}: "
+                f"before={len(old_names)} after={len(new_names)} missing={missing[:20]!r}"
+            )
+    return problems
+
+
 # ---------------------------------------------------------------------------
 # Manifest and sandbox builder
 
@@ -418,16 +580,29 @@ def verify_manifest_safety(
     *,
     subst_letter: str | None = None,
     subst_target: str | None = None,
+    require_subst_prefix: bool = False,
 ) -> None:
     """Every manifest path must resolve inside this sandbox."""
     if subst_target and not is_path_inside(subst_target, sandbox):
         raise StopRun(f"subst target is outside sandbox: {subst_target}")
+    if subst_letter and subst_target:
+        verify_subst_target(subst_letter, subst_target)
     for i, e in enumerate(entries, 1):
         raw = e.path
         mapped = raw
-        if subst_letter and len(raw) >= 2 and raw[0].upper() == subst_letter.upper() and raw[1] == ":":
+        uses_subst = (
+            subst_letter is not None
+            and len(raw) >= 2
+            and raw[0].upper() == subst_letter.upper()
+            and raw[1] == ":"
+        )
+        if require_subst_prefix and not uses_subst:
+            raise StopRun(
+                f"trash manifest entry {i} does not start with mapped drive {subst_letter}:\\: {raw!r}"
+            )
+        if uses_subst:
             rest = raw[2:]
-            if rest and rest[0] not in ("\\", "/"):
+            if not rest or rest[0] not in ("\\", "/"):
                 raise StopRun(f"manifest entry {i} uses drive letter without root: {raw!r}")
             mapped = subst_target + rest
         if not ntpath.isabs(mapped):
@@ -454,6 +629,10 @@ class CaseDef:
     build: Callable[[Builder], dict]
     use_subst: bool = False
     explicit: str | None = None  # explicit expected-difference validator name
+    subst_subdir: str = "drive_target"
+    entry_point: str = "clean"
+    stdin_data: bytes | None = None
+    is_trash: bool = False
 
 
 def _add_file(b: Builder, path: str, group: str, data: bytes = b"data", **kw) -> str:
@@ -1019,7 +1198,329 @@ def build_g5_refused(b: Builder) -> dict:
     return {}
 
 
-# --- Special cases --------------------------------------------------------
+# --- Groups 6 and 7 (group_trash.bat) -------------------------------------
+
+
+def _trash_paths(b: Builder, sid: str | None = None) -> tuple[str, str]:
+    """Return (phys_sid_dir, drive_sid_dir) for a subst-backed recycle bin."""
+    letter = b.ctx["drive_letter"]
+    use_sid = sid or get_current_user_sid()
+    drive_root = os.path.join(b.sb, "trash_drive")
+    phys = os.path.join(drive_root, "$Recycle.Bin", use_sid)
+    raw = f"{letter}:\\$Recycle.Bin\\{use_sid}"
+    b.make_dir(phys)
+    return phys, raw
+
+
+def _trash_add_file(
+    b: Builder,
+    phys_dir: str,
+    raw_dir: str,
+    name: str,
+    group: str,
+    data: bytes = b"trash",
+    **kw,
+) -> tuple[str, str]:
+    phys = os.path.join(phys_dir, name)
+    raw = f"{raw_dir}\\{name}"
+    b.write_file(phys, data, **kw)
+    b.add(phys, "file", group, raw=raw)
+    return phys, raw
+
+
+def _trash_add_dir(
+    b: Builder,
+    phys_dir: str,
+    raw_dir: str,
+    name: str,
+    group: str,
+    files: dict[str, bytes] | None = None,
+    *,
+    dir_attrs: dict | None = None,
+) -> tuple[str, str]:
+    phys = os.path.join(phys_dir, name)
+    raw = f"{raw_dir}\\{name}"
+    b.make_dir(phys)
+    if files:
+        for fname, fdata in files.items():
+            b.write_file(os.path.join(phys, fname), fdata)
+    if dir_attrs:
+        b.set_attrs(phys, **dir_attrs)
+    b.add(phys, "dir", group, raw=raw)
+    return phys, raw
+
+
+def _trash_add_companion(
+    b: Builder,
+    phys_dir: str,
+    name: str,
+    data: bytes = b"metadata",
+    **kw,
+) -> str:
+    return b.write_file(os.path.join(phys_dir, name), data, **kw)
+
+
+def build_g6_basic(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    # file + $I companion
+    _trash_add_file(b, phys, raw, "$Rfile.txt", g, b"file payload")
+    _trash_add_companion(b, phys, "$Ifile.txt", b"meta file")
+    # folder + $I companion
+    _trash_add_dir(b, phys, raw, "$Rdir", g, {"inside.txt": b"dir payload"})
+    _trash_add_companion(b, phys, "$Idir", b"meta dir")
+    # $R without $I (file and folder)
+    _trash_add_file(b, phys, raw, "$Rno_i.txt", g, b"no companion")
+    _trash_add_dir(b, phys, raw, "$Rdir_no_i", g, {"child.txt": b"dir no companion"})
+    # $I without $R (listed as its own item -> deleted)
+    _trash_add_file(b, phys, raw, "$Iorphan.txt", g, b"orphan meta")
+    # lower-case $r/$i names (file and folder)
+    _trash_add_file(b, phys, raw, "$rlower.txt", g, b"lower file")
+    _trash_add_companion(b, phys, "$ilower.txt", b"lower meta")
+    _trash_add_dir(b, phys, raw, "$rlowerdir", g, {"x.txt": b"lower dir"})
+    _trash_add_companion(b, phys, "$ilowerdir", b"lower dir meta")
+    # name not starting with $R (file deleted; unrelated $Iplain.txt stays)
+    _trash_add_file(b, phys, raw, "plain.txt", g, b"plain name")
+    _trash_add_companion(b, phys, "$Iplain.txt", b"should stay")
+    # missing item (skipped)
+    miss_phys = os.path.join(phys, "$Rmissing.txt")
+    miss_raw = f"{raw}\\$Rmissing.txt"
+    b.add(miss_phys, "file", g, raw=miss_raw, size=0)
+    return {}
+
+
+def build_g6_i_edge(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    # $I that is locked ($R deleted, locked $I stays)
+    _trash_add_file(b, phys, raw, "$Rlock_i.txt", g, b"r with locked i")
+    li = _trash_add_companion(b, phys, "$Ilock_i.txt", b"locked meta")
+    b.lock(li)
+    # $I that is a folder ($R deleted, folder $I stays)
+    _trash_add_file(b, phys, raw, "$Rdir_i.txt", g, b"r with dir i")
+    di = os.path.join(phys, "$Idir_i.txt")
+    b.make_dir(di)
+    b.write_file(os.path.join(di, "keep.txt"), b"keep")
+    # $I that is a link/junction ($R deleted, junction $I and target stay)
+    _trash_add_file(b, phys, raw, "$Rlink_i.txt", g, b"r with link i")
+    tgt = os.path.join(b.sb, "jtarget_i")
+    b.make_dir(tgt)
+    b.write_file(os.path.join(tgt, "keep.txt"), b"keep target")
+    b.junction(os.path.join(phys, "$Ilink_i.txt"), tgt)
+    return {}
+
+
+def build_g6_refused(b: Builder) -> dict:
+    g = "6"
+    letter = b.ctx["drive_letter"]
+    phys, raw = _trash_paths(b)
+    # desktop.ini
+    _trash_add_file(b, phys, raw, "desktop.ini", g, b"[.ShellClassInfo]")
+    # project folders in group 6 (must be refused)
+    _trash_add_dir(b, phys, raw, "$Rproj_git", g, {".git/HEAD": b"ref: refs/heads/main", "a.txt": b"a"})
+    _trash_add_companion(b, phys, "$Iproj_git", b"meta proj git")
+    _trash_add_dir(b, phys, raw, "$Rproj_pkg", g, {"package.json": b"{}", "index.js": b"console.log(1)"})
+    _trash_add_companion(b, phys, "$Iproj_pkg", b"meta proj pkg")
+    # another SID's folder
+    other_phys, other_raw = _trash_paths(b, OTHER_TEST_SID)
+    _trash_add_file(b, other_phys, other_raw, "$Rother_sid.txt", g, b"other sid")
+    _trash_add_companion(b, other_phys, "$Iother_sid.txt", b"other sid meta")
+    # item one level too deep
+    sub_phys = os.path.join(phys, "sub")
+    sub_raw = f"{raw}\\sub"
+    b.make_dir(sub_phys)
+    _trash_add_file(b, sub_phys, sub_raw, "$Rdeep_item.txt", g, b"too deep")
+    # path outside $Recycle.Bin (still on mapped subst drive inside sandbox)
+    ext_phys = os.path.join(b.sb, "trash_drive", "outside")
+    ext_raw = f"{letter}:\\outside"
+    b.make_dir(ext_phys)
+    _trash_add_file(b, ext_phys, ext_raw, "$Rext.txt", g, b"outside recycle bin")
+    return {}
+
+
+def build_g6_links(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    # item itself is a junction
+    t1 = os.path.join(b.sb, "jtarget_g6_item")
+    b.make_dir(t1)
+    b.write_file(os.path.join(t1, "keep1.txt"), b"keep1")
+    link1 = os.path.join(phys, "$Rlink_item")
+    b.junction(link1, t1)
+    b.add(link1, "dir", g, raw=f"{raw}\\$Rlink_item")
+    _trash_add_companion(b, phys, "$Ilink_item", b"meta link item")
+    # folder containing a junction
+    d2 = os.path.join(phys, "$Rdir_with_link")
+    b.make_dir(d2)
+    b.write_file(os.path.join(d2, "normal.txt"), b"normal")
+    t2 = os.path.join(b.sb, "jtarget_g6_inside")
+    b.make_dir(t2)
+    b.write_file(os.path.join(t2, "keep2.txt"), b"keep2")
+    b.junction(os.path.join(d2, "inner_link"), t2)
+    b.add(d2, "dir", g, raw=f"{raw}\\$Rdir_with_link")
+    _trash_add_companion(b, phys, "$Idir_with_link", b"meta dir with link")
+    return {}
+
+
+def build_g6_sid_link(b: Builder) -> dict:
+    g = "6"
+    letter = b.ctx["drive_letter"]
+    sid = get_current_user_sid()
+    rb_parent = os.path.join(b.sb, "trash_drive", "$Recycle.Bin")
+    b.make_dir(rb_parent)
+    target = os.path.join(b.sb, "trash_sid_target")
+    b.make_dir(target)
+    victim = os.path.join(target, "$Rsid_victim.txt")
+    b.write_file(victim, b"must stay")
+    b.write_file(os.path.join(target, "$Isid_victim.txt"), b"meta must stay")
+    sid_link = os.path.join(rb_parent, sid)
+    b.junction(sid_link, target)
+    b.add(victim, "file", g, raw=f"{letter}:\\$Recycle.Bin\\{sid}\\$Rsid_victim.txt")
+    return {}
+
+
+def build_g6_attributes(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    for tag, kw in ATTR_COMBOS:
+        _trash_add_file(b, phys, raw, f"$Rattr_{tag}_f.bin", g, b"attr file", **kw)
+        _trash_add_companion(b, phys, f"$Iattr_{tag}_f.bin", b"attr meta f", **kw)
+        _trash_add_dir(
+            b,
+            phys,
+            raw,
+            f"$Rattr_{tag}_d",
+            g,
+            {"child.txt": b"attr dir"},
+            dir_attrs=kw,
+        )
+        _trash_add_companion(b, phys, f"$Iattr_{tag}_d", b"attr meta d", **kw)
+    return {}
+
+
+def build_g6_locked(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    lf, _ = _trash_add_file(b, phys, raw, "$Rlocked.txt", g, b"locked file")
+    b.lock(lf)
+    _trash_add_companion(b, phys, "$Ilocked.txt", b"meta locked file")
+    ld, _ = _trash_add_dir(
+        b,
+        phys,
+        raw,
+        "$Rlocked_dir",
+        g,
+        {"normal.txt": b"normal", "locked_inside.txt": b"locked inside"},
+    )
+    b.lock(os.path.join(ld, "locked_inside.txt"))
+    _trash_add_companion(b, phys, "$Ilocked_dir", b"meta locked dir")
+    return {}
+
+
+def build_g6_special_names(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    f_rest = " & ! % ^ ( ) việt nam.txt"
+    _trash_add_file(b, phys, raw, "$R" + f_rest, g, b"special file")
+    _trash_add_companion(b, phys, "$I" + f_rest, b"special file meta")
+    d_rest = " thư mục & ! % ^ ( )"
+    _trash_add_dir(b, phys, raw, "$R" + d_rest, g, {"con & ( ).txt": b"special dir"})
+    _trash_add_companion(b, phys, "$I" + d_rest, b"special dir meta")
+    return {}
+
+
+def build_g6_path_limits(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    for target in (257, 258, 259, 260, 261):
+        fname = _name_for_path_length(raw, target, f"$Rlim{target}_", ".txt")
+        iname = "$I" + fname[2:]
+        if len(f"{raw}\\{fname}") != target:
+            raise RuntimeError(f"bad trash file length {len(raw) + 1 + len(fname)} != {target}")
+        _trash_add_file(b, phys, raw, fname, g, b"limit file")
+        _trash_add_companion(b, phys, iname, b"limit meta f")
+    for target in (257, 258, 259, 260, 261):
+        dname = _name_for_path_length(raw, target, f"$Rdir{target}_")
+        iname = "$I" + dname[2:]
+        if len(f"{raw}\\{dname}") != target:
+            raise RuntimeError(f"bad trash dir length {len(raw) + 1 + len(dname)} != {target}")
+        _trash_add_dir(b, phys, raw, dname, g, {"c.txt": b"limit dir"})
+        _trash_add_companion(b, phys, iname, b"limit meta d")
+    # Short folder with deeper descendants > 260
+    deep_phys = os.path.join(phys, "$Rdeep_g6")
+    deep_raw = f"{raw}\\$Rdeep_g6"
+    cur = deep_phys
+    for i in range(5):
+        cur = os.path.join(cur, f"seg{i}_" + "z" * 45)
+        b.make_dir(cur)
+    deep_file = os.path.join(cur, "deep_child_" + "w" * 70 + ".txt")
+    rel_deep = os.path.relpath(deep_file, deep_phys)
+    if len(f"{deep_raw}\\{rel_deep}") <= 260:
+        raise RuntimeError(f"deep trash file not over 260: {len(deep_raw) + 1 + len(rel_deep)}")
+    b.write_file(deep_file, b"deep trash")
+    b.add(deep_phys, "dir", g, raw=deep_raw)
+    _trash_add_companion(b, phys, "$Ideep_g6", b"deep meta")
+    return {}
+
+
+def build_g6_unwritable_result(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    _trash_add_file(b, phys, raw, "$Runw_a.txt", g, b"a")
+    _trash_add_companion(b, phys, "$Iunw_a.txt", b"meta a")
+    _trash_add_file(b, phys, raw, "$Runw_b.txt", g, b"b")
+    _trash_add_companion(b, phys, "$Iunw_b.txt", b"meta b")
+    return {
+        "hook_after_begin": 'if defined CLEANUP_REPORT_RUN_DIR mkdir "%CLEANUP_REPORT_RUN_DIR%\\ket-qua-xoa.txt" 2>nul'
+    }
+
+
+def build_g6_many_items(b: Builder) -> dict:
+    g = "6"
+    phys, raw = _trash_paths(b)
+    for i in range(30):
+        _trash_add_file(b, phys, raw, f"$Rmany_{i:02d}.txt", g, b"many with i")
+        _trash_add_companion(b, phys, f"$Imany_{i:02d}.txt", b"meta many")
+    for i in range(30):
+        _trash_add_file(b, phys, raw, f"$Rsolo_{i:02d}.txt", g, b"many solo")
+    _trash_add_file(b, phys, raw, "desktop.ini", g, b"ini")
+    _trash_add_dir(b, phys, raw, "$Rmany_proj", g, {".git/HEAD": b"ref: refs/heads/main"})
+    other_phys, other_raw = _trash_paths(b, OTHER_TEST_SID)
+    _trash_add_file(b, other_phys, other_raw, "$Rmany_other.txt", g, b"other")
+    return {}
+
+
+def build_g6_ignores_g7(b: Builder) -> dict:
+    phys, raw = _trash_paths(b)
+    _trash_add_file(b, phys, raw, "$Rg6.txt", "6", b"g6 item")
+    _trash_add_companion(b, phys, "$Ig6.txt", b"g6 meta")
+    _trash_add_dir(b, phys, raw, "$Rg7_proj", "7", {".git/HEAD": b"ref: refs/heads/main", "src.py": b"print(1)"})
+    _trash_add_companion(b, phys, "$Ig7_proj", b"g7 meta")
+    return {}
+
+
+def build_g7_xoa(b: Builder) -> dict:
+    g = "7"
+    phys, raw = _trash_paths(b)
+    _trash_add_dir(b, phys, raw, "$Rproj_git", g, {".git/HEAD": b"ref: refs/heads/main", "app.py": b"ok"})
+    _trash_add_companion(b, phys, "$Iproj_git", b"meta git")
+    _trash_add_dir(b, phys, raw, "$Rproj_pkg", g, {"package.json": b"{}", "index.js": b"ok"})
+    _trash_add_companion(b, phys, "$Iproj_pkg", b"meta pkg")
+    # non-project folder in group 7 -> refused
+    _trash_add_dir(b, phys, raw, "$Rnonproj", g, {"notes.txt": b"not a project"})
+    _trash_add_companion(b, phys, "$Inonproj", b"meta nonproj")
+    # file in group 7 -> refused
+    _trash_add_file(b, phys, raw, "$Rfile.txt", g, b"file in g7")
+    _trash_add_companion(b, phys, "$Ifile.txt", b"meta file")
+    return {}
+
+
+def build_g7_confirm_cancel(b: Builder) -> dict:
+    g = "7"
+    phys, raw = _trash_paths(b)
+    _trash_add_dir(b, phys, raw, "$Rproj_git", g, {".git/HEAD": b"ref: refs/heads/main", "app.py": b"stay"})
+    _trash_add_companion(b, phys, "$Iproj_git", b"meta git stay")
+    return {}
 
 
 def build_running_g3(b: Builder) -> dict:
@@ -1251,6 +1752,79 @@ def build_g3_path_limits(b: Builder) -> dict:
     return {}
 
 
+BORDER_DIR_LENS = (240, 244, 245, 246, 247, 248, 249, 250, 254, 255, 256, 257, 258, 259)
+BORDER_DIR_LENS_A = (240, 244, 245, 246, 247, 248, 249, 250)
+BORDER_DIR_LENS_B = (254, 255, 256, 257, 258, 259)
+
+
+def _populate_nonempty_border_dir(
+    b: Builder,
+    phys_dir: str,
+    variant: str,
+    *,
+    mtime: float | None = None,
+    is_project: bool = False,
+) -> None:
+    b.make_dir(phys_dir, mtime=mtime)
+    if variant == "short":
+        b.write_file(os.path.join(phys_dir, "a.txt"), b"s", mtime=mtime)
+    elif variant == "long":
+        b.write_file(os.path.join(phys_dir, "l" * 40 + ".txt"), b"l", mtime=mtime)
+    elif variant == "sub":
+        sub = os.path.join(phys_dir, "sub")
+        b.make_dir(sub, mtime=mtime)
+        b.write_file(os.path.join(sub, "f.txt"), b"sub", mtime=mtime)
+    else:
+        raise ValueError(variant)
+    if is_project:
+        b.write_file(os.path.join(phys_dir, "package.json"), b"{}", mtime=mtime)
+
+
+def _build_std_dir_borders(group: str) -> Callable[[Builder], dict]:
+    def build(b: Builder) -> dict:
+        old = b.age_old(7)
+        if group == "2":
+            parent = str(b.temp)
+        elif group == "3":
+            parent = str(b.user / ".claude" / "logs")
+            b.make_dir(parent, mtime=old)
+        elif group == "5":
+            parent = str(b.local / "npm-cache" / "_cacache")
+            b.make_dir(parent, mtime=old)
+        else:
+            raise ValueError(group)
+        for target in BORDER_DIR_LENS:
+            for tag, variant in (("s", "short"), ("l", "long"), ("u", "sub")):
+                name = _name_for_path_length(parent, target, f"b{target}{tag}_")
+                d = os.path.join(parent, name)
+                if len(d) != target:
+                    raise RuntimeError(f"bad border dir length {len(d)} != {target}")
+                _populate_nonempty_border_dir(b, d, variant, mtime=old)
+                b.add(d, "dir", group)
+        return {}
+
+    return build
+
+
+def _build_trash_dir_borders(group: str, lengths: tuple[int, ...]) -> Callable[[Builder], dict]:
+    def build(b: Builder) -> dict:
+        phys, raw = _trash_paths(b)
+        is_proj = group == "7"
+        for target in lengths:
+            for tag, variant in (("s", "short"), ("l", "long"), ("u", "sub")):
+                dname = _name_for_path_length(raw, target, f"$Rb{target}{tag}_")
+                iname = "$I" + dname[2:]
+                if len(f"{raw}\\{dname}") != target:
+                    raise RuntimeError(f"bad trash border dir length {len(raw) + 1 + len(dname)} != {target}")
+                dp = os.path.join(phys, dname)
+                _populate_nonempty_border_dir(b, dp, variant, is_project=is_proj)
+                b.add(dp, "dir", group, raw=f"{raw}\\{dname}")
+                _trash_add_companion(b, phys, iname, b"border meta")
+        return {}
+
+    return build
+
+
 CASES: list[CaseDef] = [
     CaseDef("g3_many_items", "3", "group_ai.bat", build_g3_many_items),
     CaseDef("g3_percent_caret", "3", "group_ai.bat", build_g3_percent_caret, explicit="percent_caret"),
@@ -1283,6 +1857,94 @@ CASES: list[CaseDef] = [
     CaseDef("empty_manifest", "2", "group_system.bat", build_empty_manifest),
     CaseDef("unwritable_result", "2", "group_system.bat", build_unwritable_result),
     CaseDef("drive_root", "2", "group_system.bat", build_drive_root, use_subst=True),
+    CaseDef("g6_basic", "6", "group_trash.bat", build_g6_basic, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_i_edge", "6", "group_trash.bat", build_g6_i_edge, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_refused", "6", "group_trash.bat", build_g6_refused, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_links", "6", "group_trash.bat", build_g6_links, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_sid_link", "6", "group_trash.bat", build_g6_sid_link, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_attributes", "6", "group_trash.bat", build_g6_attributes, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_locked", "6", "group_trash.bat", build_g6_locked, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_special_names", "6", "group_trash.bat", build_g6_special_names, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_path_limits", "6", "group_trash.bat", build_g6_path_limits, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_unwritable_result", "6", "group_trash.bat", build_g6_unwritable_result, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_many_items", "6", "group_trash.bat", build_g6_many_items, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef("g6_ignores_g7", "6", "group_trash.bat", build_g6_ignores_g7, use_subst=True, subst_subdir="trash_drive", is_trash=True),
+    CaseDef(
+        "g7_xoa",
+        "7",
+        "group_trash.bat",
+        build_g7_xoa,
+        use_subst=True,
+        subst_subdir="trash_drive",
+        entry_point="projects_menu",
+        stdin_data=b"XOA\r\n",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g7_wrong_word",
+        "7",
+        "group_trash.bat",
+        build_g7_confirm_cancel,
+        use_subst=True,
+        subst_subdir="trash_drive",
+        entry_point="projects_menu",
+        stdin_data=b"xoa\r\n",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g7_empty_answer",
+        "7",
+        "group_trash.bat",
+        build_g7_confirm_cancel,
+        use_subst=True,
+        subst_subdir="trash_drive",
+        entry_point="projects_menu",
+        stdin_data=b"\r\n",
+        is_trash=True,
+    ),
+    CaseDef("g2_dir_borders", "2", "group_system.bat", _build_std_dir_borders("2")),
+    CaseDef("g3_dir_borders", "3", "group_ai.bat", _build_std_dir_borders("3")),
+    CaseDef("g5_dir_borders", "5", "group_packages.bat", _build_std_dir_borders("5")),
+    CaseDef(
+        "g6_dir_borders_a",
+        "6",
+        "group_trash.bat",
+        _build_trash_dir_borders("6", BORDER_DIR_LENS_A),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g6_dir_borders_b",
+        "6",
+        "group_trash.bat",
+        _build_trash_dir_borders("6", BORDER_DIR_LENS_B),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g7_dir_borders_a",
+        "7",
+        "group_trash.bat",
+        _build_trash_dir_borders("7", BORDER_DIR_LENS_A),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        entry_point="projects_menu",
+        stdin_data=b"XOA\r\n",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g7_dir_borders_b",
+        "7",
+        "group_trash.bat",
+        _build_trash_dir_borders("7", BORDER_DIR_LENS_B),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        entry_point="projects_menu",
+        stdin_data=b"XOA\r\n",
+        is_trash=True,
+    ),
 ]
 
 
@@ -1544,27 +2206,47 @@ def write_run_bat(
     ]
     if roots_path is not None:
         lines.append(f'copy /y "{_bat_lit(str(roots_path))}" "%CLEANUP_ROOTS_FILE%" >nul')
-    lines.append(f'call "{_bat_lit(report)}" :begin')
-    hook = config.get("hook_after_begin")
-    if hook:
-        lines.append(hook)
-    lines.append(f'call "{_bat_lit(report)}" :result_begin')
-    lines.append('if exist "%CLEANUP_FREED_FILE%" type nul > "%CLEANUP_FREED_FILE%"')
-    lines.extend(
-        [
-            'set "CLEANUP_DEL_COUNT=0"',
-            'set "CLEANUP_SKIP_COUNT=0"',
-            'set "CLEANUP_ERR_COUNT=0"',
-            f'call "{_bat_lit(module)}" clean',
-            'call "%CLEANUP_COMMON%" :sum_freed',
-            'set "_freed=%CLEANUP_RESULT%"',
-            f'call "{_bat_lit(report)}" :result_finish "%_freed%"',
-            "echo CLEANUP_DEL_COUNT=%CLEANUP_DEL_COUNT%",
-            "echo CLEANUP_SKIP_COUNT=%CLEANUP_SKIP_COUNT%",
-            "echo CLEANUP_ERR_COUNT=%CLEANUP_ERR_COUNT%",
-            "exit /b 0",
-        ]
-    )
+    if case.entry_point == "projects_menu":
+        lines.append('call "%CLEANUP_COMMON%" :manifest_finalize')
+        lines.append("if errorlevel 1 exit /b 12")
+        lines.append(f'call "{_bat_lit(report)}" :begin')
+        hook = config.get("hook_after_begin")
+        if hook:
+            lines.append(hook)
+        lines.extend(
+            [
+                'set "CLEANUP_DEL_COUNT=0"',
+                'set "CLEANUP_SKIP_COUNT=0"',
+                'set "CLEANUP_ERR_COUNT=0"',
+                f'call "{_bat_lit(module)}" projects_menu',
+                "echo CLEANUP_DEL_COUNT=%CLEANUP_DEL_COUNT%",
+                "echo CLEANUP_SKIP_COUNT=%CLEANUP_SKIP_COUNT%",
+                "echo CLEANUP_ERR_COUNT=%CLEANUP_ERR_COUNT%",
+                "exit /b 0",
+            ]
+        )
+    else:
+        lines.append(f'call "{_bat_lit(report)}" :begin')
+        hook = config.get("hook_after_begin")
+        if hook:
+            lines.append(hook)
+        lines.append(f'call "{_bat_lit(report)}" :result_begin')
+        lines.append('if exist "%CLEANUP_FREED_FILE%" type nul > "%CLEANUP_FREED_FILE%"')
+        lines.extend(
+            [
+                'set "CLEANUP_DEL_COUNT=0"',
+                'set "CLEANUP_SKIP_COUNT=0"',
+                'set "CLEANUP_ERR_COUNT=0"',
+                f'call "{_bat_lit(module)}" clean',
+                'call "%CLEANUP_COMMON%" :sum_freed',
+                'set "_freed=%CLEANUP_RESULT%"',
+                f'call "{_bat_lit(report)}" :result_finish "%_freed%"',
+                "echo CLEANUP_DEL_COUNT=%CLEANUP_DEL_COUNT%",
+                "echo CLEANUP_SKIP_COUNT=%CLEANUP_SKIP_COUNT%",
+                "echo CLEANUP_ERR_COUNT=%CLEANUP_ERR_COUNT%",
+                "exit /b 0",
+            ]
+        )
     bat = workdir / "run.bat"
     bat.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
     return bat
@@ -1632,7 +2314,13 @@ def abort_all_procs() -> None:
             pass
 
 
-def run_bat(bat: Path, workdir: Path, env: dict, timeout: int = 300) -> tuple[int, bytes, bytes]:
+def run_bat(
+    bat: Path,
+    workdir: Path,
+    env: dict,
+    timeout: int = 300,
+    stdin_data: bytes | None = None,
+) -> tuple[int, bytes, bytes]:
     if _STOP_EVENT.is_set():
         raise StopRun("run aborted")
     flags = 0x08000000  # CREATE_NO_WINDOW
@@ -1640,7 +2328,7 @@ def run_bat(bat: Path, workdir: Path, env: dict, timeout: int = 300) -> tuple[in
         ["cmd.exe", "/d", "/c", str(bat.resolve())],
         cwd=str(workdir),
         env=env,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         creationflags=flags,
@@ -1649,7 +2337,7 @@ def run_bat(bat: Path, workdir: Path, env: dict, timeout: int = 300) -> tuple[in
         _ACTIVE_PROCS.add(proc)
     try:
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = proc.communicate(input=stdin_data, timeout=timeout)
         except subprocess.TimeoutExpired:
             proc.kill()
             out, err = proc.communicate()
@@ -1694,6 +2382,9 @@ def normalize_text(
             continue
         if re.match(r"^\s*Thời gian\s*:", line):
             out.append(re.sub(r"^(\s*Thời gian\s*:).*$", r"\1 <TIME>", line))
+            continue
+        if re.match(r"^\s*Ổ đĩa đang trống\s*:", line):
+            out.append(re.sub(r"^(\s*Ổ đĩa đang trống\s*:).*$", r"\1 <DISK_FREE>", line))
             continue
         line = TIME_ISO_RE.sub("<TIME>", line)
         line = RUN_DIR_RE.sub("<RUNDIR>", line)
@@ -1826,6 +2517,56 @@ def lib_has_engine(lib_dir: Path) -> bool:
     return False
 
 
+def _bat_label_section(text: str, label: str) -> str:
+    """Extract lines from ``:label`` up to the next top-level ``:other`` label."""
+    pat = re.compile(rf"(?im)^:{re.escape(label)}[ \t]*$")
+    m = pat.search(text)
+    if not m:
+        return ""
+    rest = text[m.end() :]
+    m_end = re.search(r"(?m)^:[A-Za-z_][A-Za-z0-9_]*[ \t]*$", rest)
+    return rest[: m_end.start()] if m_end else rest
+
+
+def lib_supports_engine_for_group(lib_dir: Path, group: str) -> bool:
+    """Best-effort check whether ``lib_dir`` routes ``group`` through clean_engine.ps1."""
+    if not lib_has_engine(lib_dir):
+        return False
+    if group not in ("6", "7"):
+        return True
+    gt = lib_dir / "group_trash.bat"
+    if not gt.is_file():
+        return False
+    try:
+        text, _ = _decode_text(gt.read_bytes())
+    except OSError:
+        return False
+    label = "clean" if group == "6" else "projects_menu"
+    section = _bat_label_section(text, label).lower()
+    return ("run_clean_engine" in section) or ("clean_engine" in section)
+
+
+def find_report_extra_file(b: Builder, filename: str) -> tuple[str, str]:
+    report_root = os.path.join(b.local, "cleanup-disk")
+    if not os.path.isdir(win_ext(report_root)):
+        return "missing", ""
+    found: list[str] = []
+    target = filename.lower()
+    for root, dirs, files in os.walk(win_ext(report_root)):
+        for f in files:
+            if f.lower() == target:
+                found.append(os.path.join(root, f))
+    if len(found) > 1:
+        return "multiple", f"files={found}"
+    if not found:
+        return "missing", ""
+    try:
+        text = read_bytes(found[0]).decode("utf-8", errors="replace")
+    except OSError as e:
+        return f"read-error:{getattr(e, 'winerror', e)}", ""
+    return "file", text
+
+
 def find_freed_file(b: Builder) -> tuple[str, list[str]]:
     status, cdir = find_cleanup_dir(b)
     if status != "ok" or not cdir:
@@ -1893,6 +2634,9 @@ class SideResult:
     result_norm: str
     tree: dict[str, tuple]
     engine_error: str | None = None
+    runner: str = ""
+    extra_report_status: str = ""
+    extra_report_norm: str = ""
 
 
 def build_side(
@@ -1930,6 +2674,7 @@ def execute_side(
         b.sb,
         subst_letter=subst_letter,
         subst_target=subst_target,
+        require_subst_prefix=case.is_trash,
     )
     roots_path = None
     roots = cfg.get("roots")
@@ -1939,7 +2684,7 @@ def execute_side(
     write_run_bat(workdir, lib_dir, b.sb, case, cfg, roots_path, workdir / "manifest.tsv")
     env = make_child_env(b, cfg.get("extra_env"))
     try:
-        rc, out_b, err_b = run_bat(workdir / "run.bat", workdir, env)
+        rc, out_b, err_b = run_bat(workdir / "run.bat", workdir, env, stdin_data=case.stdin_data)
     finally:
         b.release_locks()
     if rc != 0:
@@ -1954,17 +2699,28 @@ def execute_side(
     stderr_norm = normalize_text(stderr, b.sb, subst_prefix)
     counts = parse_counts(stdout_norm)
     engine_error = None
+    runner = ""
     manifest_path = workdir / "manifest.tsv"
-    if lib_has_engine(lib_dir) and manifest_path.is_file():
+    is_cancelled_g7 = (
+        case.entry_point == "projects_menu"
+        and (case.stdin_data or b"").rstrip(b"\r\n") != b"XOA"
+    )
+    if is_cancelled_g7:
+        runner = "cancelled"
+    elif manifest_path.is_file():
+        expect_engine = lib_supports_engine_for_group(lib_dir, case.group)
         cstat, cdir = find_cleanup_dir(b)
-        if cstat != "ok" or not cdir:
-            engine_error = (
-                f"engine did not run: CLEANUP_DIR missing or ambiguous ({cstat})"
-            )
-        else:
-            cf = os.path.join(cdir, "clean_counts.txt")
-            if not os.path.isfile(win_ext(cf)):
+        cf = os.path.join(cdir, "clean_counts.txt") if (cstat == "ok" and cdir) else None
+        has_counts = bool(cf and os.path.isfile(win_ext(cf)))
+        if expect_engine:
+            if cstat != "ok" or not cdir:
+                engine_error = (
+                    f"engine did not run: CLEANUP_DIR missing or ambiguous ({cstat})"
+                )
+                runner = "missing"
+            elif not has_counts:
                 engine_error = "engine did not run: clean_counts.txt missing in CLEANUP_DIR"
+                runner = "old"
             else:
                 try:
                     raw = read_bytes(cf).decode("utf-8", errors="replace")
@@ -1979,13 +2735,37 @@ def execute_side(
                             "engine did not run: clean_counts.txt "
                             f"{first!r} does not match reported counts {expected!r}"
                         )
+                        runner = "mismatch"
+                    else:
+                        runner = "engine"
                 except Exception as e:
                     engine_error = f"engine did not run: invalid clean_counts.txt ({e})"
+                    runner = "error"
+        else:
+            if has_counts:
+                try:
+                    raw = read_bytes(cf).decode("utf-8", errors="replace")
+                    first = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")[0].strip()
+                    parts = first.split("|")
+                    vals = [
+                        str(int(p)) if p.strip().isdigit() else p.strip() for p in parts[:3]
+                    ]
+                    expected = [counts.get("DEL", "0"), counts.get("SKIP", "0"), counts.get("ERR", "0")]
+                    runner = "engine" if (len(parts) >= 3 and vals == expected) else "old"
+                except Exception:
+                    runner = "old"
+            else:
+                runner = "old"
     freed_status, freed_lines = find_freed_file(b)
     if freed_status not in ("file",):
         raise RuntimeError(f"freed file not found after clean: {freed_status} {freed_lines}")
     result_status, result_text = find_result_file(b)
     result_norm = normalize_text(result_text, b.sb, subst_prefix) if result_status == "file" else ""
+    extra_status = ""
+    extra_norm = ""
+    if case.entry_point == "projects_menu":
+        extra_status, extra_text = find_report_extra_file(b, "du-an-trong-thung-rac.txt")
+        extra_norm = normalize_text(extra_text, b.sb, subst_prefix) if extra_status == "file" else ""
     tree = snapshot_tree(b.sb)
     return SideResult(
         rc,
@@ -1998,6 +2778,9 @@ def execute_side(
         result_norm,
         tree,
         engine_error,
+        runner,
+        extra_status,
+        extra_norm,
     )
 
 
@@ -2060,6 +2843,17 @@ def compare_side_results(old: SideResult, new: SideResult) -> list[str]:
     elif old.result_norm != new.result_norm:
         diffs.append("result lines differ:")
         diffs.extend("  " + x for x in diff_text("result file", old.result_norm, new.result_norm))
+    if old.extra_report_status or new.extra_report_status:
+        if old.extra_report_status != new.extra_report_status:
+            diffs.append(
+                f"du-an-trong-thung-rac.txt status: old={old.extra_report_status} new={new.extra_report_status}"
+            )
+        elif old.extra_report_norm != new.extra_report_norm:
+            diffs.append("du-an-trong-thung-rac.txt differs:")
+            diffs.extend(
+                "  " + x
+                for x in diff_text("du-an-trong-thung-rac.txt", old.extra_report_norm, new.extra_report_norm)
+            )
     if old.stdout_norm != new.stdout_norm:
         diffs.append("stdout differs:")
         diffs.extend("  " + x for x in diff_text("stdout", old.stdout_norm, new.stdout_norm))
@@ -2070,9 +2864,16 @@ def compare_side_results(old: SideResult, new: SideResult) -> list[str]:
 
 
 def choose_free_drive() -> str | None:
+    mask = _k32.GetLogicalDrives()
     for letter in "ZYXWVUTSRQPONMLKJIHGFED":
-        if not os.path.exists(f"{letter}:\\"):
-            return letter
+        bit = 1 << (ord(letter) - ord("A"))
+        if mask & bit:
+            continue
+        if query_dos_device(letter) is not None:
+            continue
+        if os.path.exists(f"{letter}:\\"):
+            continue
+        return letter
     return None
 
 
@@ -2089,9 +2890,8 @@ def subst_map(letter: str, target: str) -> None:
         raise OSError(f"subst {letter}: failed: {r.stderr.strip() or r.stdout.strip()}")
     if not os.path.exists(f"{letter}:\\"):
         raise OSError(f"subst {letter}: did not produce a drive")
-    # verify it really maps to our sandbox target
-    if not os.path.exists(os.path.join(f"{letter}:\\", "victim.txt")):
-        raise OSError(f"subst {letter}: does not map to expected sandbox target")
+    # Verify via QueryDosDeviceW that it really maps to this sandbox target.
+    verify_subst_target(letter, target)
 
 
 def subst_unmap(letter: str) -> None:
@@ -2274,12 +3074,105 @@ def _validate_explicit_control_char(
     return diffs
 
 
+def _validate_explicit_both_engine_percent_caret(
+    old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+) -> list[str]:
+    """Both sides have the group 3 engine: require exact equality and new behavior on both."""
+    diffs = list(compare_side_results(old, new))
+
+    def fail(msg: str) -> None:
+        diffs.append(f"explicit both-engine mismatch: {msg}")
+
+    entries = [e for e in b_new.entries if e.group == "3"]
+    if not entries:
+        fail("no group 3 entries in fixture")
+        return diffs
+    rels = [os.path.relpath(e.path, b_new.sb).replace("\\", "/") for e in entries]
+    exp_counts = {"DEL": str(len(rels)), "SKIP": "0", "ERR": "0"}
+    exp_freed = [str(e.size) for e in entries]
+    total_size = sum(e.size for e in entries)
+    exp_lines = ["  [ĐÃ XÓA] " + normalize_text(e.path, b_new.sb) for e in entries]
+    exp_footer = "Đã giải phóng: " + _format_bytes_expected(total_size)
+
+    for label, res in (("old", old), ("new", new)):
+        if res.returncode != 0:
+            fail(f"{label} return code {res.returncode}, expected 0")
+        for rel in rels:
+            if rel in res.tree:
+                fail(f"{label} did not delete {rel!r}")
+        if res.counts != exp_counts:
+            fail(f"{label} counts {res.counts}, expected {exp_counts}")
+        if res.freed_status != "file" or res.freed_lines != exp_freed:
+            fail(f"{label} freed file ({res.freed_status}, {res.freed_lines}), expected {exp_freed}")
+        if res.result_status != "file":
+            fail(f"{label} result status {res.result_status!r}, expected 'file'")
+            continue
+        lines = res.result_norm.split("\n")
+        item_lines = [ln for ln in lines if ln.startswith("  [")]
+        if item_lines != exp_lines:
+            fail(f"{label} result item lines {item_lines!r}, expected {exp_lines!r}")
+        footers = [ln for ln in lines if ln.startswith("Đã giải phóng:")]
+        if footers != [exp_footer]:
+            fail(f"{label} freed footer {footers!r}, expected {[exp_footer]!r}")
+    return diffs
+
+
+def _validate_explicit_both_engine_control_char(
+    old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+) -> list[str]:
+    """Both sides have the group 3 engine: require exact equality and '?' sanitization on both."""
+    diffs = list(compare_side_results(old, new))
+
+    def fail(msg: str) -> None:
+        diffs.append(f"explicit both-engine mismatch: {msg}")
+
+    entries = [e for e in b_new.entries if e.group == "3"]
+    if len(entries) != 1:
+        fail(f"expected exactly one manifest item, got {len(entries)}")
+        return diffs
+    entry = entries[0]
+    rel = os.path.relpath(entry.path, b_new.sb).replace("\\", "/")
+    exp_counts = {"DEL": "0", "SKIP": "1", "ERR": "0"}
+    norm_path = "<SANDBOX>\\" + os.path.relpath(entry.path, b_new.sb)
+    exp_line = "  [BỎ QUA] " + norm_path.replace(chr(0x7F), "?")
+
+    for label, res in (("old", old), ("new", new)):
+        if res.returncode != 0:
+            fail(f"{label} return code {res.returncode}, expected 0")
+        if rel not in res.tree:
+            fail(f"{label} did not keep {rel!r}")
+        if res.counts != exp_counts:
+            fail(f"{label} counts {res.counts}, expected {exp_counts}")
+        if res.freed_status != "file" or res.freed_lines != []:
+            fail(f"{label} freed file ({res.freed_status}, {res.freed_lines}), expected empty")
+        if res.result_status != "file":
+            fail(f"{label} result status {res.result_status!r}, expected 'file'")
+            continue
+        lines = res.result_norm.split("\n")
+        item_idx = [i for i, ln in enumerate(lines) if ln.startswith("  [")]
+        if item_idx != [3]:
+            fail(f"{label} result item line positions {item_idx}, expected [3]")
+        elif lines[3] != exp_line:
+            fail(f"{label} result line {lines[3]!r}, expected {exp_line!r}")
+    return diffs
+
+
 def validate_explicit(
-    kind: str, old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+    kind: str,
+    old: SideResult,
+    new: SideResult,
+    b_old: Builder,
+    b_new: Builder,
+    *,
+    both_engine: bool = False,
 ) -> list[str]:
     if kind == "percent_caret":
+        if both_engine:
+            return _validate_explicit_both_engine_percent_caret(old, new, b_old, b_new)
         return _validate_explicit_percent_caret(old, new, b_old, b_new)
     if kind == "control_char":
+        if both_engine:
+            return _validate_explicit_both_engine_control_char(old, new, b_old, b_new)
         return _validate_explicit_control_char(old, new, b_old, b_new)
     raise RuntimeError(f"unknown explicit expectation kind: {kind}")
 
@@ -2292,6 +3185,7 @@ class CaseOutcome:
     diffs: list[str] = field(default_factory=list)
     not_applicable: bool = False
     explicit_checked: bool = False
+    runner_info: str = ""
 
 
 def run_case(
@@ -2325,14 +3219,16 @@ def run_case(
             if subst_letter is None:
                 raise NotCovered("no free drive letter for subst")
             # build both sandboxes first (target paths must exist for subst)
+            old_target_init = os.path.join(str(old_side / "s"), case.subst_subdir)
+            new_target_init = os.path.join(str(new_side / "s"), case.subst_subdir)
             b_old, cfg_old, w_old = build_side(
-                case, old_side, libs["old"], now, subst_letter, os.path.join(str(old_side / "s"), "drive_target")
+                case, old_side, libs["old"], now, subst_letter, old_target_init
             )
             b_new, cfg_new, w_new = build_side(
-                case, new_side, libs["new"], now, subst_letter, os.path.join(str(new_side / "s"), "drive_target")
+                case, new_side, libs["new"], now, subst_letter, new_target_init
             )
-            old_target = os.path.join(b_old.sb, "drive_target")
-            new_target = os.path.join(b_new.sb, "drive_target")
+            old_target = os.path.join(b_old.sb, case.subst_subdir)
+            new_target = os.path.join(b_new.sb, case.subst_subdir)
             try:
                 try:
                     subst_map(subst_letter, old_target)
@@ -2349,6 +3245,7 @@ def run_case(
                 raise
             finally:
                 subst_unmap(subst_letter)
+                verify_subst_unmapped(subst_letter)
             try:
                 try:
                     subst_map(subst_letter, new_target)
@@ -2363,8 +3260,10 @@ def run_case(
                 raise
             finally:
                 subst_unmap(subst_letter)
+                verify_subst_unmapped(subst_letter)
             diffs = compare_side_results(old_res, new_res)
-            return CaseOutcome(case.name, diffs=diffs)
+            rinfo = f"old={old_res.runner} new={new_res.runner}" if case.is_trash else ""
+            return CaseOutcome(case.name, diffs=diffs, runner_info=rinfo)
         finally:
             _SUBST_LOCK.release()
 
@@ -2399,7 +3298,14 @@ def run_case(
         if explicit_mode == "same":
             diffs = compare_side_results(old_res, new_res)
             return CaseOutcome(case.name, diffs=diffs)
-        errs = validate_explicit(case.explicit, old_res, new_res, b_old, b_new)
+        errs = validate_explicit(
+            case.explicit,
+            old_res,
+            new_res,
+            b_old,
+            b_new,
+            both_engine=(explicit_mode == "both_engine"),
+        )
         return CaseOutcome(case.name, diffs=errs, explicit_checked=True)
     diffs = compare_side_results(old_res, new_res)
     return CaseOutcome(case.name, diffs=diffs)
@@ -2464,7 +3370,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--old", help="old windows/lib directory")
     parser.add_argument("--old-ref", help="git ref to extract instead of --old")
     parser.add_argument("--new", required=True, help="new windows/lib directory")
-    parser.add_argument("--case", help="run only this case")
+    parser.add_argument("--case", action="append", help="run only this case (repeatable)")
     parser.add_argument("--keep", action="store_true", help="keep temporary sandboxes")
     parser.add_argument(
         "--force-fallback",
@@ -2493,7 +3399,18 @@ def main(argv: list[str] | None = None) -> int:
     missing: list[str] = []
     not_applicable: list[str] = []
     explicit_checked_count = 0
+    real_rb_before: dict[str, set[str] | None] = {}
     try:
+        try:
+            cur_sid = get_current_user_sid()
+            real_rb_before = snapshot_real_recycle_bins(cur_sid)
+            summary_rb = ", ".join(
+                f"{k}={'unreadable' if v is None else len(v)}"
+                for k, v in sorted(real_rb_before.items())
+            )
+            print(f"Real recycle bin guard (read-only): {summary_rb or 'none found'}", flush=True)
+        except Exception as e:
+            print(f"WARNING: could not snapshot real recycle bins: {e}", flush=True)
         libs["old"] = base / "l" / "old"
         libs["new"] = base / "l" / "new"
         libs["old"].parent.mkdir(parents=True, exist_ok=True)
@@ -2527,21 +3444,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Patched running-app controls: old({patches['old']}); new({patches['new']})", flush=True)
         if args.force_fallback:
             explicit_mode = "same"
-        elif lib_has_engine(libs["new"]):
-            explicit_mode = "expect_engine_diff"
         else:
-            explicit_mode = "not_applicable"
+            old_has_g3_engine = lib_supports_engine_for_group(libs["old"], "3")
+            new_has_g3_engine = lib_supports_engine_for_group(libs["new"], "3")
+            if old_has_g3_engine and new_has_g3_engine:
+                explicit_mode = "both_engine"
+            elif new_has_g3_engine:
+                explicit_mode = "expect_engine_diff"
+            else:
+                explicit_mode = "not_applicable"
         print(f"Explicit-difference mode: {explicit_mode}", flush=True)
 
         selected = CASES
         if args.case:
-            selected = [c for c in CASES if c.name == args.case]
-            if not selected:
+            want = set(args.case)
+            known = {c.name for c in CASES}
+            unknown = [n for n in args.case if n not in known]
+            if unknown:
                 names = ", ".join(c.name for c in CASES)
-                fatal_reason = f"unknown case {args.case!r}"
-                print(f"ERROR: unknown case {args.case!r}. Available: {names}", file=sys.stderr)
+                fatal_reason = f"unknown case {unknown!r}"
+                print(f"ERROR: unknown case {unknown!r}. Available: {names}", file=sys.stderr)
                 exit_code = 2
                 return 2
+            selected = [c for c in CASES if c.name in want]
         print(f"Running {len(selected)} case(s)...", flush=True)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
@@ -2595,13 +3520,15 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"NOT COVERED: {c.name} ({oc.skip_reason})", flush=True)
                         skipped.append(c.name)
                 elif oc.diffs:
-                    print(f"FAIL {c.name}: {len(oc.diffs)} difference(s)", flush=True)
+                    rtag = f" [runner: {oc.runner_info}]" if oc.runner_info else ""
+                    print(f"FAIL {c.name}{rtag}: {len(oc.diffs)} difference(s)", flush=True)
                     for d in oc.diffs:
                         print(f"  {d}", flush=True)
                     failed.append(c.name)
                 else:
                     suffix = " (explicit expected difference verified)" if oc.explicit_checked else ""
-                    print(f"PASS {c.name}{suffix}", flush=True)
+                    rtag = f" [runner: {oc.runner_info}]" if oc.runner_info else ""
+                    print(f"PASS {c.name}{rtag}{suffix}", flush=True)
                     passed.append(c.name)
             if failed:
                 exit_code = 1
@@ -2635,6 +3562,15 @@ def main(argv: list[str] | None = None) -> int:
         exit_code = 2
         fatal_reason = f"{type(e).__name__}: {e}"
     finally:
+        if real_rb_before:
+            rb_problems = verify_real_recycle_bins_intact(real_rb_before)
+            if rb_problems:
+                for p in rb_problems:
+                    print(f"SAFETY FAILURE: {p}", flush=True)
+                exit_code = 2
+                fatal_reason = "REAL RECYCLE BIN ENTRY DISAPPEARED"
+            else:
+                print("Real recycle bin guard: OK (no entries disappeared)", flush=True)
         elapsed = time.monotonic() - start
         print(f"\nElapsed: {elapsed:.1f}s", flush=True)
         for note in not_covered:
