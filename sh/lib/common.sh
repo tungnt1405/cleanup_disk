@@ -74,6 +74,77 @@ wait_enter() {
   return 0
 }
 
+_permission_app_name() {
+  case "${TERM_PROGRAM:-}" in
+    Apple_Terminal) printf 'Terminal' ;;
+    iTerm.app) printf 'iTerm' ;;
+    vscode) printf 'Visual Studio Code' ;;
+    WarpTerminal) printf 'Warp' ;;
+    ghostty) printf 'Ghostty' ;;
+    WezTerm) printf 'WezTerm' ;;
+    *) printf 'ứng dụng Terminal bạn đang dùng' ;;
+  esac
+}
+
+_permission_script_cmd() {
+  local p="${CLEANUP_SCRIPT_PATH:-}"
+  local cmd='sudo HOME="$HOME" bash cleanup.sh'
+  if [ -n "$p" ] && ! is_bad_path "$p"; then
+    case "$p" in
+      /*)
+        case "$p" in
+          *'"'*|*'$'*|*'`'*|*'\'*) ;;
+          *) cmd="sudo HOME=\"\$HOME\" bash \"$p\"" ;;
+        esac
+        ;;
+    esac
+  fi
+  local days="${_GAI_DAYS:-7}"
+  case "$days" in
+    ''|*[!0-9]*) days=7 ;;
+  esac
+  if [ "$days" -ne 7 ]; then
+    cmd="${cmd} --ai-days ${days}"
+  fi
+  printf '%s' "$cmd"
+}
+
+print_sudo_help() {
+  local purpose="${1:-xem đầy đủ}"
+  local cmd
+  cmd=$(_permission_script_cmd)
+  printf 'Cách chạy với quyền cao hơn để %s:\n' "$purpose"
+  printf '  1. Thoát công cụ (chọn 12), giữ nguyên cửa sổ Terminal.\n'
+  printf '  2. Chạy lệnh sau rồi nhập mật khẩu máy (khi gõ, mật khẩu không hiện ra):\n'
+  printf '     %s\n' "$cmd"
+  printf '  3. Chọn lại mục vừa chạy.\n'
+  printf '  Lưu ý: khi chạy bằng sudo, công cụ quét dữ liệu của mọi tài khoản trên máy. Hãy xem kỹ danh sách trước khi xóa.\n'
+}
+
+print_permission_help() {
+  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  local app
+  case "$os" in
+    Darwin)
+      app=$(_permission_app_name)
+      printf 'Cách cấp quyền để xem đầy đủ:\n'
+      printf '  1. Mở Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Quyền truy cập đầy đủ vào ổ đĩa\n'
+      printf '     (tiếng Anh: System Settings > Privacy & Security > Full Disk Access)\n'
+      printf '  2. Bật công tắc cho %s. Nếu chưa có trong danh sách, bấm dấu + rồi chọn %s trong thư mục Ứng dụng.\n' "$app" "$app"
+      printf '  3. Thoát hẳn %s (Command + Q), mở lại rồi chạy lại công cụ.\n' "$app"
+      printf '  Mở nhanh trang cài đặt bằng lệnh:\n'
+      printf '     open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"\n'
+      ;;
+    Linux)
+      if [ "${CLEANUP_ELEVATED:-0}" = "1" ] || [ "$(id -u 2>/dev/null || printf '1')" -eq 0 ]; then
+        printf 'Một số thư mục được hệ điều hành bảo vệ nên không đọc được, kể cả khi có quyền cao nhất.\n'
+      else
+        print_sudo_help
+      fi
+      ;;
+  esac
+}
+
 is_bad_path() {
   local p="${1:-}"
   [ -n "$p" ] || return 1

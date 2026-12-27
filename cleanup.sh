@@ -2,6 +2,7 @@
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -P "$(dirname "$0")" && pwd -P)
+CLEANUP_SCRIPT_PATH="$SCRIPT_DIR/cleanup.sh"
 umask 077
 
 # shellcheck source=sh/lib/common.sh
@@ -44,7 +45,7 @@ trap '_spin_stop; exit 130' INT
 trap '_spin_stop; exit 143' TERM
 
 common_init || {
-  printf 'Lỗi: không khởi tạo được phiên làm việc tạm.\n' >&2
+  printf 'Lỗi: không tạo được thư mục làm việc tạm.\n' >&2
   exit 1
 }
 
@@ -125,7 +126,7 @@ if [ "$(id -u)" -eq 0 ]; then
   CLEANUP_ELEVATED=1
 fi
 
-BANNER='[!] ĐANG CHẠY QUYỀN ROOT/ADMIN - quét sâu hệ thống và tất cả user local.'
+BANNER='[!] ĐANG CHẠY BẰNG QUYỀN ROOT/ADMIN: sẽ quét cả hệ thống và mọi tài khoản trên máy.'
 
 _os_label() {
   case "$(uname -s)" in
@@ -148,19 +149,19 @@ _print_header() {
   disk_info_print
   printf '%s\n' '------------------------------------------------------------'
   printf 'MENU CHÍNH\n'
-  printf '  1. Xem trước những gì có thể dọn (chỉ xem, không xóa)\n'
-  printf '  2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)\n'
-  printf '  3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)\n'
-  printf '  4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất\n'
-  printf '  5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log > %s ngày)\n' "${_GAI_DAYS:-7}"
-  printf '  6. Chỉ dọn dẹp thư mục và file thừa (0 KB)\n'
-  printf '  7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)\n'
-  printf '  8. Chỉ dọn dẹp thùng rác\n'
-  printf '  9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng\n'
-  printf '  10. Tìm dữ liệu lớn và chọn từng mục để xóa\n'
-  printf '  11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng\n'
-  printf '  R. Xóa các báo cáo đối soát đã lưu\n'
-  printf '  12. Thoát ứng dụng (Q - quit)\n'
+  printf '  1. Xem trước dung lượng có thể dọn\n'
+  printf '  2. Xem thư mục chiếm nhiều dung lượng\n'
+  printf '  3. Dọn tất cả phần an toàn (mục 4 đến 8)\n'
+  printf '  4. Dọn log hệ thống, file tạm và danh sách mở gần đây\n'
+  printf '  5. Dọn cache, log và đoạn chat cũ của ứng dụng AI\n'
+  printf '  6. Dọn file rỗng và thư mục trống\n'
+  printf '  7. Dọn cache của npm, Python, Go, Rust...\n'
+  printf '  8. Dọn thùng rác\n'
+  printf '  9. Dọn cache trình duyệt\n'
+  printf '  10. Tìm và dọn dữ liệu lớn\n'
+  printf '  11. Dọn bản cập nhật hệ điều hành\n'
+  printf '  R. Xóa báo cáo đã lưu\n'
+  printf '  12. Thoát (Q)\n'
   printf '%s\n' '------------------------------------------------------------'
 }
 
@@ -177,10 +178,10 @@ _reset_manifest() {
 
 _group_name() {
   case "$1" in
-    2) printf 'Log hệ thống, file tạm, file mở gần nhất và cache an toàn' ;;
-    3) printf 'Ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log > %s ngày)' "${_GAI_DAYS:-7}" ;;
-    4) printf 'File và thư mục thừa (0 KB)' ;;
-    5) printf 'Package cache (npm, Python, Go, Rust, ...)' ;;
+    2) printf 'Log hệ thống, file tạm và danh sách mở gần đây' ;;
+    3) printf 'Ứng dụng AI: cache, log và đoạn chat cũ hơn %s ngày' "${_GAI_DAYS:-7}" ;;
+    4) printf 'File rỗng và thư mục trống' ;;
+    5) printf 'Cache của npm, Python, Go, Rust...' ;;
     6) printf 'Thùng rác' ;;
     8) printf 'Dữ liệu lớn' ;;
     9) printf 'Cache trình duyệt' ;;
@@ -207,9 +208,11 @@ _scan_group_ui() {
   local position="${2:-1}"
   local total="${3:-1}"
   local label="$position/$total: $(_group_name "$g")"
+  local ell='...'
+  case "$label" in *...) ell='' ;; esac
   local i ch
   if [ -t 1 ]; then
-    printf '\r\033[K\033[?7l  [|] Đang quét %s...\033[?7h' "$label"
+    printf '\r\033[K\033[?7l  [|] Đang tìm %s%s\033[?7h' "$label" "$ell"
     (
       i=0
       while :; do
@@ -227,11 +230,11 @@ _scan_group_ui() {
     _SPIN_PID=$!
     _scan_group "$g"
     _spin_stop
-    printf '\r  [✓] Đã quét %s: %s\033[K\n' "$position/$total" "$(_group_name "$g")"
+    printf '\r  [✓] Đã tìm xong %s: %s\033[K\n' "$position/$total" "$(_group_name "$g")"
   else
-    printf '  [...] Đang quét %s...\n' "$label"
+    printf '  [...] Đang tìm %s%s\n' "$label" "$ell"
     _scan_group "$g"
-    printf '  [✓] Đã quét %s: %s\n' "$position/$total" "$(_group_name "$g")"
+    printf '  [✓] Đã tìm xong %s: %s\n' "$position/$total" "$(_group_name "$g")"
   fi
 }
 
@@ -280,7 +283,7 @@ _print_group() {
         cat "$body_file"
       fi
       rm -f -- "$body_file" "$names_file"
-      printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
+      printf '  Có thể dọn: %s (%s mục)\n' "$pretty" "$cnt"
       if [ "$wrote_report" = "1" ]; then
         printf '  Chi tiết: cache-trinh-duyet.txt\n'
       fi
@@ -302,7 +305,7 @@ _print_group() {
           _group_large_print_manifest "$MANIFEST" > "$body_file"
         fi
         if [ "$large_unr" -eq 1 ]; then
-          group_large_print_unreadable >> "$body_file"
+          group_large_print_unreadable 1 >> "$body_file"
         fi
       fi
       if [ "$has_content" = "1" ] && [ "${REPORT_ACTIVE:-0}" = "1" ]; then
@@ -320,11 +323,11 @@ _print_group() {
       rm -f -- "$body_file"
       if [ "$large_unr" -eq 1 ] && [ "$cnt" -eq 0 ]; then
         printf '  Dữ liệu lớn: không đọc được\n'
-        group_large_print_unreadable
+        group_large_print_unreadable 0
       else
-        printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
+        printf '  Có thể dọn: %s (%s mục)\n' "$pretty" "$cnt"
         if [ "$large_unr" -eq 1 ]; then
-          group_large_print_unreadable
+          group_large_print_unreadable 0
         fi
       fi
       if [ "$wrote_report" = "1" ]; then
@@ -350,7 +353,7 @@ _print_group() {
         cat "$body_file"
       fi
       rm -f -- "$body_file"
-      printf '  Tổng phần %s/%s: %s mục, chưa tính vào tổng dung lượng\n' "$position" "$total" "$cnt"
+      printf '  Có thể dọn: %s mục (dung lượng không tính vào tổng)\n' "$cnt"
       if [ "$wrote_report" = "1" ]; then
         printf '  Chi tiết: cap-nhat-he-dieu-hanh.txt\n'
       fi
@@ -371,13 +374,16 @@ _print_group() {
   if [ "$wrote_report" = "0" ]; then
     manifest_print_group "$g"
   fi
-  if [ "$g" = "6" ] && group_trash_unreadable && [ "$gt" -eq 0 ]; then
-    printf '  Thùng rác: không đọc được\n'
-  else
-    printf '  Tổng phần %s/%s: %s (%s mục)\n' "$position" "$total" "$pretty" "$cnt"
-    if [ "$g" = "6" ] && group_trash_unreadable; then
-      printf '  Thùng rác: không đọc được\n'
+  if [ "$g" = "6" ] && group_trash_unreadable; then
+    if [ "$gt" -gt 0 ]; then
+      printf '  Có thể dọn: %s (%s mục)\n' "$pretty" "$cnt"
     fi
+    printf '  Không đọc được thùng rác.\n'
+    if [ "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" = "Darwin" ]; then
+      printf '  Nếu chỉ muốn dọn thùng rác, mở Finder và chọn Dọn sạch Thùng rác.\n'
+    fi
+  else
+    printf '  Có thể dọn: %s (%s mục)\n' "$pretty" "$cnt"
   fi
   if [ "$g" = "3" ]; then
     group_ai_skipped_agents
@@ -385,7 +391,7 @@ _print_group() {
       group_ai_opencode_lines
     fi
     if group_ai_has_chats; then
-      printf '  Lưu ý: gồm đoạn chat AI cũ hơn %s ngày, xóa là không khôi phục được.\n' "${_GAI_DAYS:-7}"
+      printf '  Lưu ý: các đoạn chat cũ hơn %s ngày sẽ bị xóa vĩnh viễn.\n' "${_GAI_DAYS:-7}"
     fi
   fi
   if [ "$wrote_report" = "1" ]; then
@@ -414,7 +420,11 @@ _print_opencode_total_note() {
     if [ -n "$oc_info" ]; then
       IFS=$'\t' read -r oc_mode oc_est <<< "$oc_info"
       if [ -n "$oc_est" ]; then
-        printf 'Chưa gồm OpenCode: ước tính thêm %s.\n' "$oc_est"
+        if [ "$oc_mode" = "compact" ]; then
+          printf 'Nén dữ liệu OpenCode: ước tính thêm %s.\n' "$oc_est"
+        else
+          printf 'Đoạn chat OpenCode cũ: ước tính thêm %s.\n' "$oc_est"
+        fi
       fi
     fi
   fi
@@ -426,12 +436,15 @@ _print_summary() {
   free="${DISK_FREE_BYTES:-0}"
   printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
   _print_opencode_total_note
-  printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")"
-  printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
+  printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
+  printf 'Ước tính còn trống sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
+  if command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
+    print_permission_help
+  fi
 }
 
 _print_preview_summary() {
-  local safe=0 opt=0 g gt total free
+  local safe=0 opt=0 g gt total free any_unr=0
   for g in 2 3 4 5 6; do
     gt=$(manifest_group_total "$g")
     safe=$((safe + gt))
@@ -445,15 +458,22 @@ _print_preview_summary() {
   _PREVIEW_OPT_TOTAL="$opt"
   _PREVIEW_TOTAL="$total"
   free="${DISK_FREE_BYTES:-0}"
-  printf 'Phần an toàn (mục 3 dọn được): %s\n' "$(format_bytes "$safe")"
-  printf 'Phần chọn riêng (mục 9, 10): %s\n' "$(format_bytes "$opt")"
+  printf 'Dọn được ở mục 3: %s\n' "$(format_bytes "$safe")"
+  printf 'Dọn riêng ở mục 9 và 10: %s\n' "$(format_bytes "$opt")"
   printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
   _print_opencode_total_note
   if command -v group_large_unreadable >/dev/null 2>&1 && group_large_unreadable; then
-    printf 'Lưu ý: phần 7 (Dữ liệu lớn) có vị trí không đọc được, tổng có thể thấp hơn thực tế.\n'
+    printf 'Lưu ý: phần 7 (Dữ liệu lớn) có thư mục chưa đọc được, tổng có thể thấp hơn thực tế.\n'
+    any_unr=1
   fi
-  printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")"
-  printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
+  if command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
+    any_unr=1
+  fi
+  printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
+  printf 'Ước tính còn trống sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
+  if [ "$any_unr" -eq 1 ]; then
+    print_permission_help
+  fi
 }
 
 _print_report_saved() {
@@ -468,12 +488,15 @@ _do_clean_groups() {
   report_result_begin || true
   for g in "$@"; do
     index=$((index + 1))
-    printf 'Đang dọn %s/%s: %s...\n' "$index" "$total" "$(_group_name "$g")"
+    local gname ell='...'
+    gname=$(_group_name "$g")
+    case "$gname" in *...) ell='' ;; esac
+    printf 'Đang dọn %s/%s: %s%s\n' "$index" "$total" "$gname" "$ell"
     CLEAN_DEL_COUNT=0
     CLEAN_SKIP_COUNT=0
     CLEAN_ERR_COUNT=0
     if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
-      report_result_append "[$index/$total] $(_group_name "$g")" || true
+      report_result_append "[$index/$total] $gname" || true
     fi
     _clean_group "$g"
     printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "${CLEAN_DEL_COUNT:-0}" "${CLEAN_SKIP_COUNT:-0}" "${CLEAN_ERR_COUNT:-0}"
@@ -483,7 +506,7 @@ _do_clean_groups() {
   report_result_finish "$freed"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
-  printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"
+  printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
 }
 
 _confirm_and_clean() {
@@ -508,19 +531,19 @@ _confirm_and_clean() {
   if [ -n "$oc_mode" ]; then
     if [ "$cnt" -eq 0 ]; then
       if [ "$oc_mode" = "compact" ]; then
-        prompt="Nén cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+        prompt="Nén dữ liệu OpenCode (khoảng ${oc_est})? [y/N]: "
       else
-        prompt="Dọn cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+        prompt="Xóa vĩnh viễn các đoạn chat OpenCode cũ (khoảng ${oc_est})? [y/N]: "
       fi
     else
       if [ "$oc_mode" = "compact" ]; then
-        prompt="Xóa $cnt mục ($(format_bytes "$total")) và nén cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+        prompt="Xóa vĩnh viễn $cnt mục ($(format_bytes "$total")) và nén dữ liệu OpenCode (khoảng ${oc_est})? [y/N]: "
       else
-        prompt="Xóa $cnt mục ($(format_bytes "$total")) và dọn cơ sở dữ liệu OpenCode (ước tính ${oc_est})? [y/N]: "
+        prompt="Xóa vĩnh viễn $cnt mục ($(format_bytes "$total")) và các đoạn chat OpenCode cũ (khoảng ${oc_est})? [y/N]: "
       fi
     fi
   else
-    prompt="Xóa $cnt mục ($(format_bytes "$total"))? [y/N]: "
+    prompt="Xóa vĩnh viễn $cnt mục ($(format_bytes "$total"))? [y/N]: "
   fi
   if ask_confirm "$prompt"; then
     _do_clean_groups "$@"
@@ -556,7 +579,7 @@ while :; do
         report_write_summary "$_PREVIEW_TOTAL" "${DISK_FREE_BYTES:-0}" 2 3 4 5 6 9 8 10 || true
       fi
       _print_report_saved
-      printf 'Mục 3 chỉ dọn phần 1 đến 5; phần 6, 7, 8 dọn riêng ở mục 9, 10, 11.\n'
+      printf 'Để dọn, chọn mục 3 cho phần 1 đến 5, hoặc mục 9, 10, 11 cho phần 6, 7, 8.\n'
       wait_enter
       ;;
     2)
@@ -575,7 +598,7 @@ while :; do
         report_write_summary "$(manifest_total)" "${DISK_FREE_BYTES:-0}" 2 3 4 5 6 || true
       fi
       _print_report_saved
-      printf 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).\n'
+      printf 'Cache trình duyệt, dữ liệu lớn và bản cập nhật hệ điều hành được dọn riêng ở mục 9, 10, 11.\n'
       _confirm_and_clean 2 3 4 5 6
       wait_enter
       ;;

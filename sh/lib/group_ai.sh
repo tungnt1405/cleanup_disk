@@ -192,7 +192,7 @@ group_ai_skipped_agents() {
     sf="$CLEANUP_DIR/group_ai.skipped"
     while IFS= read -r agent; do
       [ -n "$agent" ] || continue
-      printf '  %s [ĐANG CHẠY - sẽ bỏ qua]\n' "$(_gai_agent_label "$agent")"
+      printf '  %s đang mở, sẽ được bỏ qua\n' "$(_gai_agent_label "$agent")"
     done < "$sf"
   fi
   return 0
@@ -1583,20 +1583,20 @@ _gai_oc_preflight() {
   fi
   uid=$(id -u 2>/dev/null || printf '0')
   if [ "$uid" = "0" ] || [ "${CLEANUP_ELEVATED:-0}" = "1" ]; then
-    _GAI_OC_SKIP_REASON="đang chạy quyền root"
+    _GAI_OC_SKIP_REASON="không hỗ trợ khi chạy bằng root"
     return 1
   fi
   if [ -L "$db" ] || ! path_no_symlink "$db"; then
-    _GAI_OC_SKIP_REASON="file cơ sở dữ liệu là symlink"
+    _GAI_OC_SKIP_REASON="dữ liệu OpenCode là liên kết"
     return 1
   fi
   if [ ! -f "$db" ]; then
-    _GAI_OC_SKIP_REASON="không phải file thường"
+    _GAI_OC_SKIP_REASON="dữ liệu OpenCode không hợp lệ"
     return 1
   fi
   owner=$(path_owner_uid "$db" 2>/dev/null) || owner=""
   if [ -z "$owner" ] || [ "$owner" != "$uid" ]; then
-    _GAI_OC_SKIP_REASON="file không thuộc chủ sở hữu hiện tại"
+    _GAI_OC_SKIP_REASON="dữ liệu OpenCode thuộc tài khoản khác"
     return 1
   fi
   if _gai_agent_running_cached opencode; then
@@ -1615,21 +1615,21 @@ _gai_oc_preflight() {
   total_b=$(_gai_oc_total_bytes "$db")
   avail_b=$(_gai_oc_avail_bytes "$(dirname "$db")") || avail_b=0
   if [ "$avail_b" -lt "$(( total_b * 2 ))" ]; then
-    _GAI_OC_SKIP_REASON="dung lượng trống nhỏ hơn 2 lần kích thước DB"
+    _GAI_OC_SKIP_REASON="ổ đĩa không đủ chỗ trống để nén"
     return 1
   fi
   ic=$(_gai_oc_sql_ro "$db" "PRAGMA integrity_check;" 2>/dev/null) || ic=""
   if [ "$ic" != "ok" ]; then
-    _GAI_OC_SKIP_REASON="kiểm tra integrity_check không đạt"
+    _GAI_OC_SKIP_REASON="dữ liệu OpenCode bị lỗi"
     return 1
   fi
   if ! _gai_oc_has_cols "$db" "session_v2"; then
-    _GAI_OC_SKIP_REASON="cấu trúc bảng không đúng mong đợi (session_v2)"
+    _GAI_OC_SKIP_REASON="phiên bản OpenCode này chưa được hỗ trợ"
     return 1
   fi
   if _gai_oc_table_exists "$db" "session"; then
     if ! _gai_oc_has_cols "$db" "session"; then
-      _GAI_OC_SKIP_REASON="cấu trúc bảng không đúng mong đợi (session)"
+      _GAI_OC_SKIP_REASON="phiên bản OpenCode này chưa được hỗ trợ"
       return 1
     fi
   fi
@@ -1865,7 +1865,7 @@ _gai_oc_scan() {
     return 0
   fi
   if ! _gai_oc_compute_selection "$db" "$days"; then
-    _gai_oc_write_info "skip" "$db" 0 0 0 "  OpenCode: bỏ qua (không đọc được cơ sở dữ liệu)"
+    _gai_oc_write_info "skip" "$db" 0 0 0 "  OpenCode: bỏ qua (không đọc được dữ liệu)"
     return 0
   fi
   if [ "${_GAI_OC_SEL_COUNT:-0}" -gt 0 ]; then
@@ -1876,7 +1876,7 @@ _gai_oc_scan() {
   elif [ "${_GAI_OC_SEL_FREE:-0}" -ge "$_GAI_OC_COMPACT_MIN_BYTES" ]; then
     free_pretty=$(format_bytes "$_GAI_OC_SEL_FREE")
     _gai_oc_write_info "compact" "$db" 0 "$_GAI_OC_SEL_FREE" "$_GAI_OC_SEL_FREE" \
-      "  OpenCode: không có đoạn chat cũ hơn ${days} ngày, nhưng còn ${free_pretty} trang trống có thể nén (VACUUM)"
+      "  OpenCode: có thể nén dữ liệu để giải phóng khoảng ${free_pretty}"
   else
     _gai_oc_write_info "none" "$db" 0 0 "$_GAI_OC_SEL_FREE" ""
   fi
@@ -1947,13 +1947,13 @@ _gai_oc_clean() {
   rc=$?
   if [ "$rc" -ne 0 ] || ! printf '%s\n' "$help_out" | grep -q -- '--standalone'; then
     CLEAN_SKIP_COUNT=$(( ${CLEAN_SKIP_COUNT:-0} + 1 ))
-    _gai_oc_log "  [BỎ QUA] OpenCode: 'session delete --help' không hỗ trợ --standalone"
+    _gai_oc_log "  [BỎ QUA] OpenCode: cần cập nhật OpenCode"
     return 0
   fi
 
   if ! _gai_oc_compute_selection "$db" "$days"; then
     CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
-    _gai_oc_log "  [LỖI] OpenCode: không đọc lại được cơ sở dữ liệu"
+    _gai_oc_log "  [LỖI] OpenCode: không đọc lại được dữ liệu"
     return 0
   fi
 
@@ -2049,7 +2049,7 @@ _gai_oc_clean() {
 
   if ! _gai_oc_sql_rw "$db" "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;" >/dev/null 2>&1; then
     CLEAN_ERR_COUNT=$(( ${CLEAN_ERR_COUNT:-0} + 1 ))
-    _gai_oc_log "  [LỖI] OpenCode: lỗi hoặc bị khóa khi nén (VACUUM)"
+    _gai_oc_log "  [LỖI] OpenCode: lỗi hoặc bị khóa khi nén dữ liệu"
     return 0
   fi
 

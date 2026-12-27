@@ -40,7 +40,7 @@ disk_usage_report() {
   local total_count=0 total_bytes=0 wrote_report=0 root_hdr
   local tmp body_file screen_top3 screen_top10 tab
   [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ] || {
-    printf 'Lỗi: phiên làm việc chưa được khởi tạo.\n' >&2
+    printf 'Lỗi: chưa tạo được thư mục làm việc tạm.\n' >&2
     return 1
   }
   tmp="$CLEANUP_DIR/disk_usage.$$"
@@ -111,10 +111,8 @@ disk_usage_report() {
   done < <(_disk_usage_roots)
   rm -f -- "$tmp"
   if [ "$unreadable" -eq 1 ]; then
-    printf '%s\n' 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.' >> "$body_file"
-    if [ "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" = "Darwin" ]; then
-      printf '%s\n' 'Hãy cấp Full Disk Access cho Terminal để xem đầy đủ.' >> "$body_file"
-    fi
+    printf '%s\n' 'Một số thư mục không đọc được vì chưa đủ quyền, nên dung lượng có thể thấp hơn thực tế.' >> "$body_file"
+    print_permission_help >> "$body_file"
   fi
   if [ "$total_count" -gt 0 ] || [ "$unreadable" -eq 1 ]; then
     if report_begin; then
@@ -131,10 +129,8 @@ disk_usage_report() {
   fi
   rm -f -- "$body_file" "$screen_top3" "$screen_top10"
   if [ "$unreadable" -eq 1 ]; then
-    printf '%s\n' 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.'
-    if [ "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" = "Darwin" ]; then
-      printf '%s\n' 'Hãy cấp Full Disk Access cho Terminal để xem đầy đủ.'
-    fi
+    printf '%s\n' 'Một số thư mục không đọc được vì chưa đủ quyền, nên dung lượng có thể thấp hơn thực tế.'
+    print_permission_help
   fi
   return 0
 }

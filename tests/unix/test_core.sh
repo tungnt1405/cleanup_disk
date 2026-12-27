@@ -191,8 +191,8 @@ EOF
 ) || return 1
     contains "$output" 'Lựa chọn không hợp lệ.' || return 1
     if [ "$bad" = '1 abc' ]; then
-      contains "$output" 'Đang quét dữ liệu lớn...' || return 1
-      contains "$output" '[1/1] Dữ liệu lớn (chọn từng mục để xóa)' || return 1
+      contains "$output" 'Đang tìm dữ liệu lớn...' || return 1
+      contains "$output" '[1/1] Dữ liệu lớn' || return 1
     fi
   done
   [ -d "$HOME/.cache/puppeteer" ] && [ -d "$CYPRESS_ITEM" ]
@@ -216,7 +216,7 @@ EOF
 ) || return 1
   contains "$output" "$HOME/.cache/puppeteer" || return 1
   contains "$output" 'CẢNH BÁO: dữ liệu bị xóa vĩnh viễn, không vào thùng rác.' || return 1
-  contains "$output" 'Đang dọn 1/1: Dữ liệu lớn (chọn từng mục để xóa)...' || return 1
+  contains "$output" 'Đang dọn 1/1: Dữ liệu lớn...' || return 1
   [ "$(printf '%s\n' "$output" | grep -Fo "$HOME/.cache/puppeteer" | wc -l | tr -d ' ')" = "2" ] || return 1
   contains "$output" 'Kết quả xóa đã lưu tại:' || return 1
   find "$SANDBOX/reports" -name ket-qua-xoa.txt -exec grep -Fq "[ĐÃ XÓA] $HOME/.cache/puppeteer" {} + || return 1
@@ -333,7 +333,15 @@ test_group_headings_numbered_by_position() {
   for position in 1 2 3 4 5 6 7 8; do
     grep -Fq "[$position/8]" "$output" || return 1
   done
+  if grep -Fq '....' "$output"; then
+    return 1
+  fi
   if grep -Eq '([Nn]hóm|NHÓM|nhóm)[[:space:]]+[0-9]' "$output"; then
+    return 1
+  fi
+  local m3_out="$SANDBOX/menu-three-dots.out"
+  printf '3\nn\n\n12\n' | "$APP_COPY/cleanup.sh" > "$m3_out" 2>&1 || return 1
+  if grep -Fq '....' "$m3_out"; then
     return 1
   fi
 
@@ -364,7 +372,7 @@ test_analysis_does_not_delete() {
   grep -Fq "$HOME/.cache" "$SANDBOX/disk-usage.out" || return 1
   find "$SANDBOX/reports" -name xem-thu-muc-lon.txt -exec grep -Fq "$HOME/controlname" {} + || return 1
   grep -Fq "$unreadable" "$SANDBOX/disk-usage.out" || return 1
-  grep -Fq 'Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.' "$SANDBOX/disk-usage.out" || return 1
+  grep -Fq 'Một số thư mục không đọc được vì chưa đủ quyền, nên dung lượng có thể thấp hơn thực tế.' "$SANDBOX/disk-usage.out" || return 1
   [ -f "$marker" ] || return 1
   printf '2\n\n12\n' | "$APP_COPY/cleanup.sh" > "$SANDBOX/menu-nine.out" 2>&1 || return 1
   grep -Fq 'Đang phân tích dung lượng, có thể mất vài phút...' "$SANDBOX/menu-nine.out" || return 1
@@ -410,8 +418,8 @@ test_menu_three_sandbox_excludes_special_paths() {
   [ -d "$browser" ] || return 1
   [ -d "$large" ] || return 1
   [ -d "$project" ] || return 1
-  grep -Fq 'Xóa ' "$output" || return 1
-  grep -Fq 'thư mục dự án' "$output" && grep -Fq 'chỉ xóa được ở mục 8' "$output" || return 1
+  grep -Fq 'Xóa vĩnh viễn ' "$output" || return 1
+  grep -Fq 'thư mục dự án' "$output" && grep -Fq 'Muốn xóa, hãy vào mục 8.' "$output" || return 1
   return 0
 }
 
@@ -480,13 +488,13 @@ if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
     sys.exit(1)
 
 output = b"".join(chunks).decode("utf-8", errors="replace")
-scan_count = output.count("Đang quét 2/5")
-done_count = output.count("[✓] Đã quét 2/5")
+scan_count = output.count("Đang tìm 2/5")
+done_count = output.count("[✓] Đã tìm xong 2/5")
 frame_count = sum(output.count(f"\r  [{ch}") for ch in ("|", "/", "-", "\\"))
 distinct_glyphs = sum(1 for ch in ("|", "/", "-", "\\") if f"\r  [{ch}" in output)
 
 if scan_count != 1:
-    sys.stderr.write(f"expected 'Đang quét 2/5' once, got {scan_count}\n")
+    sys.stderr.write(f"expected 'Đang tìm 2/5' once, got {scan_count}\n")
     sys.exit(1)
 if frame_count < 3 or distinct_glyphs < 2:
     sys.stderr.write(
@@ -494,7 +502,7 @@ if frame_count < 3 or distinct_glyphs < 2:
     )
     sys.exit(1)
 if done_count != 1:
-    sys.stderr.write(f"expected '[✓] Đã quét 2/5' once, got {done_count}\n")
+    sys.stderr.write(f"expected '[✓] Đã tìm xong 2/5' once, got {done_count}\n")
     sys.exit(1)
 PY
 }

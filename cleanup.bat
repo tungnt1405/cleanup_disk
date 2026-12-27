@@ -3,6 +3,7 @@ chcp 65001 >nul
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "SCRIPT_DIR=%~dp0"
+set "CLEANUP_SCRIPT_PATH=%~f0"
 set "LIB=%SCRIPT_DIR%windows\lib"
 set "CLEANUP_COMMON=%LIB%\common.bat"
 set "EXIT_CODE=0"
@@ -61,26 +62,26 @@ call "%LIB%\common.bat" :detect_elevated
 echo ============================================================
 echo   DỌN DẸP Ổ ĐĨA - DISK CLEANUP
 echo ============================================================
-if "%CLEANUP_ELEVATED%"=="1" echo [!] ĐANG CHẠY QUYỀN ROOT/ADMIN - quét sâu hệ thống và tất cả user local.
+if "%CLEANUP_ELEVATED%"=="1" echo [!] ĐANG CHẠY BẰNG QUYỀN ROOT/ADMIN: sẽ quét cả hệ thống và mọi tài khoản trên máy.
 echo Hệ điều hành : Windows
 echo Thư mục nhà : "%USERPROFILE%"
 call "%LIB%\disk_info.bat" :refresh
 call "%LIB%\disk_info.bat" :print
 echo ------------------------------------------------------------
 echo MENU CHÍNH
-echo   1. Xem trước những gì có thể dọn (chỉ xem, không xóa)
-echo   2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)
-echo   3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)
-echo   4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất
-echo   5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log ^> %CLEANUP_AI_DAYS% ngày)
-echo   6. Chỉ dọn dẹp thư mục và file thừa (0 KB)
-echo   7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)
-echo   8. Chỉ dọn dẹp thùng rác
-echo   9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng
-echo   10. Tìm dữ liệu lớn và chọn từng mục để xóa
-echo   11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng
-echo   R. Xóa các báo cáo đối soát đã lưu
-echo   12. Thoát ứng dụng (Q - quit)
+echo   1. Xem trước dung lượng có thể dọn
+echo   2. Xem thư mục chiếm nhiều dung lượng
+echo   3. Dọn tất cả phần an toàn (mục 4 đến 8)
+echo   4. Dọn log hệ thống, file tạm và danh sách mở gần đây
+echo   5. Dọn cache, log và đoạn chat cũ của ứng dụng AI
+echo   6. Dọn file rỗng và thư mục trống
+echo   7. Dọn cache của npm, Python, Go, Rust...
+echo   8. Dọn thùng rác
+echo   9. Dọn cache trình duyệt
+echo   10. Tìm và dọn dữ liệu lớn
+echo   11. Dọn bản cập nhật hệ điều hành
+echo   R. Xóa báo cáo đã lưu
+echo   12. Thoát (Q)
 echo ------------------------------------------------------------
 set "CLEANUP_CHOICE="
 set /p "CLEANUP_CHOICE=Chọn [1-12, R]: "
@@ -131,7 +132,7 @@ set "CLEANUP_PREVIEW_EXTENDED=1"
 call "%LIB%\report.bat" :write_summary "2 3 4 5 6 9 8 10"
 set "CLEANUP_PREVIEW_EXTENDED=0"
 call :_print_report_saved
-echo Mục 3 chỉ dọn phần 1 đến 5; phần 6, 7, 8 dọn riêng ở mục 9, 10, 11.
+echo Để dọn, chọn mục 3 cho phần 1 đến 5, hoặc mục 9, 10, 11 cho phần 6, 7, 8.
 call "%CLEANUP_COMMON%" :wait_enter
 goto :menu
 
@@ -268,6 +269,8 @@ set "CLEANUP_SPIN_SG=%_sg%"
 set "CLEANUP_SPIN_POS=%_pos%"
 set "CLEANUP_SPIN_TOT=%_tot%"
 set "CLEANUP_SPIN_NM=%_nm%"
+set "CLEANUP_SPIN_ELL=..."
+if "%_nm:~-3%"=="..." set "CLEANUP_SPIN_ELL="
 set "_has_ps=0"
 if defined CLEANUP_DIR (
   where powershell >nul 2>nul
@@ -276,12 +279,12 @@ if defined CLEANUP_DIR (
 if "%_has_ps%"=="1" (
   set "CLEANUP_SPIN_DONE=%CLEANUP_DIR%\spin.done"
   set "CLEANUP_SPIN_PID=%CLEANUP_DIR%\spin.pid"
-  set "CLEANUP_SPIN_LABEL=Đang quét %_pos%/%_tot%: %_nm%"
+  set "CLEANUP_SPIN_LABEL=Đang tìm %_pos%/%_tot%: %_nm%"
   if exist "%CLEANUP_SPIN_DONE%" del /f /q "%CLEANUP_SPIN_DONE%" >nul 2>nul
   if exist "%CLEANUP_SPIN_PID%" del /f /q "%CLEANUP_SPIN_PID%" >nul 2>nul
-  start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE; $pf=$env:CLEANUP_SPIN_PID; $lbl=$env:CLEANUP_SPIN_LABEL; $sp=@('|','/','-','\'); $i=0; Set-Content -LiteralPath $pf -Value $PID; if(-not [Console]::IsOutputRedirected){ $w=0; try{ $w=[Console]::WindowWidth - 1 }catch{}; $line='  [|] ' + $lbl + '...'; if($w -gt 0 -and $line.Length -gt $w){ $line=$line.Substring(0, $w) }; [Console]::Write([string][char]13 + $line) }; $t0=Get-Date; while(-not (Test-Path -LiteralPath $f) -and ((Get-Date)-$t0).TotalSeconds -lt 600){ if(-not [Console]::IsOutputRedirected){ [Console]::Write([string][char]13 + '  [' + $sp[$i %% 4]) }; Start-Sleep -Milliseconds 150; $i++ }; Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue"
+  start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE; $pf=$env:CLEANUP_SPIN_PID; $lbl=$env:CLEANUP_SPIN_LABEL; $sp=@('|','/','-','\'); $i=0; Set-Content -LiteralPath $pf -Value $PID; if(-not [Console]::IsOutputRedirected){ $w=0; try{ $w=[Console]::WindowWidth - 1 }catch{}; $line='  [|] ' + $lbl + $env:CLEANUP_SPIN_ELL; if($w -gt 0 -and $line.Length -gt $w){ $line=$line.Substring(0, $w) }; [Console]::Write([string][char]13 + $line) }; $t0=Get-Date; while(-not (Test-Path -LiteralPath $f) -and ((Get-Date)-$t0).TotalSeconds -lt 600){ if(-not [Console]::IsOutputRedirected){ [Console]::Write([string][char]13 + '  [' + $sp[$i %% 4]) }; Start-Sleep -Milliseconds 150; $i++ }; Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue"
 ) else (
-  echo   [...] Đang quét %_pos%/%_tot%: %_nm%...
+  echo   [...] Đang tìm %_pos%/%_tot%: %_nm%%CLEANUP_SPIN_ELL%
 )
 if "%_sg%"=="2" call "%LIB%\group_system.bat" scan
 if "%_sg%"=="3" call "%LIB%\group_ai.bat" scan
@@ -293,9 +296,9 @@ if "%_sg%"=="9" call "%LIB%\group_browser.bat" scan
 if "%_sg%"=="10" call "%LIB%\group_os_update.bat" scan
 if "%_has_ps%"=="1" (
   type nul > "%CLEANUP_SPIN_DONE%" 2>nul
-  powershell -NoProfile -NonInteractive -Command "$pf=$env:CLEANUP_SPIN_PID; $n=0; while(-not (Test-Path -LiteralPath $pf) -and $n -lt 20){ Start-Sleep -Milliseconds 100; $n++ }; if(Test-Path -LiteralPath $pf){ $spid=[int](Get-Content -LiteralPath $pf | Select-Object -First 1); try{ Wait-Process -Id $spid -Timeout 3 -ErrorAction Stop }catch{}; if(Get-Process -Id $spid -ErrorAction SilentlyContinue){ try{ Stop-Process -Id $spid -Force -ErrorAction Stop }catch{} } }; $done='  [✓] Đã quét ' + $env:CLEANUP_SPIN_POS + '/' + $env:CLEANUP_SPIN_TOT + ': ' + $env:CLEANUP_SPIN_NM; $pad=[Math]::Max(0, $env:CLEANUP_SPIN_LABEL.Length + 12 - $done.Length); if(-not [Console]::IsOutputRedirected){ try{ $w=[Console]::WindowWidth - 1; if($w -gt 0){ $pad=[Math]::Min($pad, [Math]::Max(0, $w - $done.Length)) } }catch{} }; [Console]::Write([string][char]13 + $done + (' ' * $pad) + [Environment]::NewLine)" 2>nul
+  powershell -NoProfile -NonInteractive -Command "$pf=$env:CLEANUP_SPIN_PID; $n=0; while(-not (Test-Path -LiteralPath $pf) -and $n -lt 20){ Start-Sleep -Milliseconds 100; $n++ }; if(Test-Path -LiteralPath $pf){ $spid=[int](Get-Content -LiteralPath $pf | Select-Object -First 1); try{ Wait-Process -Id $spid -Timeout 3 -ErrorAction Stop }catch{}; if(Get-Process -Id $spid -ErrorAction SilentlyContinue){ try{ Stop-Process -Id $spid -Force -ErrorAction Stop }catch{} } }; $done='  [✓] Đã tìm xong ' + $env:CLEANUP_SPIN_POS + '/' + $env:CLEANUP_SPIN_TOT + ': ' + $env:CLEANUP_SPIN_NM; $pad=[Math]::Max(0, $env:CLEANUP_SPIN_LABEL.Length + 12 - $done.Length); if(-not [Console]::IsOutputRedirected){ try{ $w=[Console]::WindowWidth - 1; if($w -gt 0){ $pad=[Math]::Min($pad, [Math]::Max(0, $w - $done.Length)) } }catch{} }; [Console]::Write([string][char]13 + $done + (' ' * $pad) + [Environment]::NewLine)" 2>nul
 ) else (
-  echo   [✓] Đã quét %_pos%/%_tot%: %_nm%
+  echo   [✓] Đã tìm xong %_pos%/%_tot%: %_nm%
 )
 exit /b 0
 
@@ -326,10 +329,10 @@ call "%CLEANUP_COMMON%" :manifest_finalize
 exit /b 0
 
 :_group_name
-if "%_g%"=="2" set "_nm=Log hệ thống, file tạm, file mở gần nhất và cache an toàn"
-if "%_g%"=="3" set "_nm=Ứng dụng AI: Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log quá %CLEANUP_AI_DAYS% ngày"
-if "%_g%"=="4" set "_nm=File và thư mục thừa 0 KB"
-if "%_g%"=="5" set "_nm=Package cache: npm, Python, Go, Rust, ..."
+if "%_g%"=="2" set "_nm=Log hệ thống, file tạm và danh sách mở gần đây"
+if "%_g%"=="3" set "_nm=Ứng dụng AI: cache, log và đoạn chat cũ hơn %CLEANUP_AI_DAYS% ngày"
+if "%_g%"=="4" set "_nm=File rỗng và thư mục trống"
+if "%_g%"=="5" set "_nm=Cache của npm, Python, Go, Rust..."
 if "%_g%"=="6" set "_nm=Thùng rác"
 if "%_g%"=="8" set "_nm=Dữ liệu lớn"
 if "%_g%"=="9" set "_nm=Cache trình duyệt"
@@ -359,19 +362,19 @@ if not errorlevel 1 set "_wrote_rep=1"
 :_pg_no_write
 if "%_wrote_rep%"=="0" call "%CLEANUP_COMMON%" :manifest_print_group "%_pg%"
 if "%_pg%"=="6" goto :_pg_trash
-echo   Tổng phần %_pos%/%_tot%: %_gtf% (%_gc% mục)
+echo   Có thể dọn: %_gtf% (%_gc% mục)
 goto :_pg_detail
 :_pg_trash
 if not "%CLEANUP_TRASH_UNREADABLE%"=="1" goto :_pg_trash_ok
 if "%_gt%"=="0" goto :_pg_trash_only_unr
-echo   Tổng phần %_pos%/%_tot%: %_gtf% (%_gc% mục)
-echo   Thùng rác: không đọc được
+echo   Có thể dọn: %_gtf% (%_gc% mục)
+echo   Không đọc được thùng rác.
 goto :_pg_trash_detail
 :_pg_trash_only_unr
-echo   Thùng rác: không đọc được
+echo   Không đọc được thùng rác.
 goto :_pg_trash_detail
 :_pg_trash_ok
-echo   Tổng phần %_pos%/%_tot%: %_gtf% (%_gc% mục)
+echo   Có thể dọn: %_gtf% (%_gc% mục)
 :_pg_trash_detail
 if not "%_wrote_rep%"=="1" goto :_pg_trash_notice
 call "%LIB%\report.bat" :group_filename "%_pg%"
@@ -384,7 +387,7 @@ if "%_pg%"=="3" (
   call "%LIB%\group_ai.bat" skipped_agents
   if exist "%USERPROFILE%\.local\share\opencode\opencode.db" echo   OpenCode: chưa hỗ trợ dọn chat trên Windows
   call "%LIB%\group_ai.bat" has_chats
-  if not errorlevel 1 echo   Lưu ý: gồm đoạn chat AI cũ hơn %CLEANUP_AI_DAYS% ngày, xóa là không khôi phục được.
+  if not errorlevel 1 echo   Lưu ý: các đoạn chat cũ hơn %CLEANUP_AI_DAYS% ngày sẽ bị xóa vĩnh viễn.
 )
 if not "%_wrote_rep%"=="1" exit /b 0
 call "%LIB%\report.bat" :group_filename "%_pg%"
@@ -452,11 +455,12 @@ call :_add64 "%DISK_FREE_BYTES%" "%_total%"
 set "_expected=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_expected%"
 set "_expf=%CLEANUP_RESULT%"
-echo Phần an toàn ^(mục 3 dọn được^): %_safef%
-echo Phần chọn riêng ^(mục 9, 10^): %_optf%
+echo Dọn được ở mục 3: %_safef%
+echo Dọn riêng ở mục 9 và 10: %_optf%
 echo Tổng dung lượng có thể giải phóng: %_totalf%
-echo Dung lượng còn trống hiện tại: %_freef%
-echo Dung lượng còn trống dự kiến sau khi dọn: %_expf%
+echo Ổ đĩa đang trống: %_freef%
+echo Ước tính còn trống sau khi dọn: %_expf%
+if "%CLEANUP_TRASH_UNREADABLE%"=="1" call "%CLEANUP_COMMON%" :print_permission_help
 exit /b 0
 
 :_print_summary
@@ -471,12 +475,13 @@ set "_expected=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_expected%"
 set "_expf=%CLEANUP_RESULT%"
 echo Tổng dung lượng có thể giải phóng: %_totalf%
-echo Dung lượng còn trống hiện tại: %_freef%
-echo Dung lượng còn trống dự kiến sau khi dọn: %_expf%
+echo Ổ đĩa đang trống: %_freef%
+echo Ước tính còn trống sau khi dọn: %_expf%
+if "%CLEANUP_TRASH_UNREADABLE%"=="1" call "%CLEANUP_COMMON%" :print_permission_help
 exit /b 0
 
 :_print_excluded
-echo Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).
+echo Cache trình duyệt, dữ liệu lớn và bản cập nhật hệ điều hành được dọn riêng ở mục 9, 10, 11.
 exit /b 0
 
 :_add64
@@ -504,8 +509,8 @@ call "%CLEANUP_COMMON%" :manifest_total
 set "_mt=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_mt%"
 set "_mtf=%CLEANUP_RESULT%"
-if "%CLEANUP_ELEVATED%"=="1" echo [!] ĐANG CHẠY QUYỀN ROOT/ADMIN - quét sâu hệ thống và tất cả user local.
-call "%CLEANUP_COMMON%" :ask_confirm "Xóa %_cnt% mục (%_mtf%)? [y/N]: "
+if "%CLEANUP_ELEVATED%"=="1" echo [!] ĐANG CHẠY BẰNG QUYỀN ROOT/ADMIN: sẽ quét cả hệ thống và mọi tài khoản trên máy.
+call "%CLEANUP_COMMON%" :ask_confirm "Xóa vĩnh viễn %_cnt% mục (%_mtf%)? [y/N]: "
 if "%CLEANUP_CONFIRMED%"=="1" goto :_confirm_all_yes
 echo Đã hủy xóa.
 exit /b 0
@@ -521,8 +526,8 @@ call "%CLEANUP_COMMON%" :manifest_total
 set "_mt=%CLEANUP_RESULT%"
 call "%CLEANUP_COMMON%" :format_bytes "%_mt%"
 set "_mtf=%CLEANUP_RESULT%"
-if "%CLEANUP_ELEVATED%"=="1" echo [!] ĐANG CHẠY QUYỀN ROOT/ADMIN - quét sâu hệ thống và tất cả user local.
-call "%CLEANUP_COMMON%" :ask_confirm "Xóa %_cnt% mục (%_mtf%)? [y/N]: "
+if "%CLEANUP_ELEVATED%"=="1" echo [!] ĐANG CHẠY BẰNG QUYỀN ROOT/ADMIN: sẽ quét cả hệ thống và mọi tài khoản trên máy.
+call "%CLEANUP_COMMON%" :ask_confirm "Xóa vĩnh viễn %_cnt% mục (%_mtf%)? [y/N]: "
 if "%CLEANUP_CONFIRMED%"=="1" goto :_confirm_one_yes
 echo Đã hủy xóa.
 exit /b 0
@@ -538,7 +543,9 @@ if not defined _pos set "_pos=1"
 if not defined _tot set "_tot=1"
 set "_g=%_dg_ui%"
 call :_group_name
-echo Đang dọn %_pos%/%_tot%: %_nm%...
+set "_cell=..."
+if "%_nm:~-3%"=="..." set "_cell="
+echo Đang dọn %_pos%/%_tot%: %_nm%%_cell%
 set "CLEANUP_DEL_COUNT=0"
 set "CLEANUP_SKIP_COUNT=0"
 set "CLEANUP_ERR_COUNT=0"
@@ -583,5 +590,5 @@ call "%LIB%\report.bat" :result_finish "%_freed%"
 call "%LIB%\disk_info.bat" :refresh
 call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
 set "_freef=%CLEANUP_RESULT%"
-echo Còn trống hiện tại: %_freef%
+echo Ổ đĩa đang trống: %_freef%
 exit /b 0
