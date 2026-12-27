@@ -209,6 +209,66 @@ make_sandbox_app() {
   chmod +x "$root/app/cleanup.sh"
 }
 
+setup_plutil_stub() {
+  if command -v plutil >/dev/null 2>&1; then
+    HAS_PLUTIL=1
+    return 0
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    HAS_PLUTIL=0
+    return 0
+  fi
+  local stub_dir="$SANDBOX/bin"
+  local stub="$stub_dir/plutil"
+  mkdir -p "$stub_dir" || {
+    HAS_PLUTIL=0
+    return 0
+  }
+  cat > "$stub" <<'EOF'
+#!/usr/bin/env python3
+import plistlib
+import sys
+
+if (
+    len(sys.argv) != 7
+    or sys.argv[1] != "-extract"
+    or sys.argv[2] != "CFBundleIdentifier"
+    or sys.argv[3] != "raw"
+    or sys.argv[4] != "-o"
+    or sys.argv[5] != "-"
+):
+    sys.exit(1)
+
+plist_path = sys.argv[6]
+try:
+    with open(plist_path, "rb") as f:
+        data = plistlib.load(f)
+except Exception:
+    sys.exit(1)
+
+if not isinstance(data, dict) or "CFBundleIdentifier" not in data:
+    sys.exit(1)
+
+value = data["CFBundleIdentifier"]
+if not isinstance(value, str):
+    sys.exit(1)
+
+print(value)
+EOF
+  chmod +x "$stub" || {
+    HAS_PLUTIL=0
+    return 0
+  }
+  PATH="$stub_dir:$PATH"
+  export PATH
+  HAS_PLUTIL=1
+}
+
+HAS_PLUTIL=0
+setup_plutil_stub
+
+if [ "$HAS_PLUTIL" -eq 1 ]; then
+
 # =========================================================================
 # 1. Uninstalled app listed with Vietnamese note (spaces in path)
 # =========================================================================
@@ -576,6 +636,10 @@ else
   fail "e2e menu 10: TFT container was harmed or NoBackup survived"
 fi
 
+else
+  skip "Darwin leftover cases 1-14 (neither plutil nor python3 is available)"
+fi
+
 # =========================================================================
 # 15. Linux => no change (leftover data dirs ignored)
 # =========================================================================
@@ -589,6 +653,22 @@ if group_large_allowed "$CURSOR_DATA"; then
 else
   pass "Linux: group_large_allowed rejects leftover path"
 fi
+
+# =========================================================================
+# 16. plutil missing => fail closed (nothing listed)
+# =========================================================================
+new_env "plutil_missing" "Darwin"
+CURSOR_DATA="$HOME/Library/Application Support/Cursor"
+make_file_kb "$CURSOR_DATA/data.bin" 64
+command() {
+  if [ "${1:-}" = "-v" ] && [ "${2:-}" = "plutil" ]; then
+    return 1
+  fi
+  builtin command "$@"
+}
+group_large_scan
+unset -f command
+assert_eq "plutil missing: fail closed (nothing listed)" "$(manifest_count)" "0"
 
 printf '\nSummary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
