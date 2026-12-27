@@ -319,20 +319,31 @@ _gou_build_report() {
   report_count=0
   case "$os" in
     Darwin)
+      local has_assets=0 has_updates=0
       assets_size=$(_gou_macos_assets_size) || assets_size=unreadable
       updates_size=$(_gou_macos_updates_size) || updates_size=unreadable
       if [ -n "$(_gou_macos_assets_root)" ] && { [ -d "$(_gou_macos_assets_root)" ] || [ -d "$(_gou_macos_assets_download_root)" ]; }; then
+        has_assets=1
         report_count=$((report_count + 1))
         case "$assets_size" in unreadable) assets_display='không đọc được' ;; *) assets_display=$(format_bytes "$assets_size") ;; esac
-        printf 'Chỉ xem, không xóa:\n' >> "$body_file"
-        printf '  %s  /System/Library/AssetsV2  macOS tự quản lý; dùng Cài đặt hệ thống > Cập nhật phần mềm.\n' "$assets_display" >> "$body_file"
       fi
       updates_root=$(_gou_macos_updates_root)
       if [ -d "$updates_root" ] || [ -f "$updates_root" ]; then
+        has_updates=1
         report_count=$((report_count + 1))
-        if [ "$report_count" -eq 1 ]; then printf 'Chỉ xem, không xóa:\n' >> "$body_file"; fi
         case "$updates_size" in unreadable) updates_display='không đọc được' ;; *) updates_display=$(format_bytes "$updates_size") ;; esac
-        printf '  %s  /Library/Updates  macOS tự quản lý; dùng Cài đặt hệ thống > Cập nhật phần mềm.\n' "$updates_display" >> "$body_file"
+      fi
+      if [ "$report_count" -gt 0 ]; then
+        if [ "$count" -eq 0 ] && [ "$assets_size" != "unreadable" ] && [ "$updates_size" != "unreadable" ] && ! group_os_update_busy; then
+          printf 'Không có bản cập nhật cũ nào cần dọn.\n' >> "$body_file"
+        fi
+        printf 'Các thư mục dưới đây do macOS tự quản lý, không cần xóa:\n' >> "$body_file"
+        if [ "$has_assets" -eq 1 ]; then
+          printf '  %s  /System/Library/AssetsV2\n' "$assets_display" >> "$body_file"
+        fi
+        if [ "$has_updates" -eq 1 ]; then
+          printf '  %s  /Library/Updates\n' "$updates_display" >> "$body_file"
+        fi
       fi
       ;;
     Linux)

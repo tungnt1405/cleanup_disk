@@ -240,7 +240,7 @@ Hiển thị dung lượng và ghi chú cho từng mục cập nhật. Không n�
 
 Trong mục `11`, các mục dưới đây **chỉ hiển thị thông tin/dung lượng, không bao giờ bị xóa** vì do hệ điều hành hoặc trình quản lý gói tự quản lý và việc xóa trực tiếp dễ gây hỏng trạng thái cập nhật:
 
-- **macOS:** `/System/Library/AssetsV2` (chỉ đo `downloadDir` và `*SoftwareUpdate*`) và `/Library/Updates` — lý do: macOS tự quản lý; nên dùng *Cài đặt hệ thống > Cập nhật phần mềm*.
+- **macOS:** `/System/Library/AssetsV2` (chỉ đo `downloadDir` và `*SoftwareUpdate*`) và `/Library/Updates` — hiển thị dưới tiêu đề *Các thư mục dưới đây do macOS tự quản lý, không cần xóa:* (khi không có mục nào dọn được, đọc đủ hai dung lượng và máy không bận cập nhật, công cụ in thêm `Không có bản cập nhật cũ nào cần dọn.`).
 - **Linux:** gợi ý lệnh tham khảo khi có công cụ tương ứng: `dnf remove --oldinstallonly` (dnf), `paccache -r` (pacman), `flatpak uninstall --unused` (flatpak).
 - **Windows:** `$WINDOWS.~BT` và `$Windows.~WS` — lý do: Windows tự quản lý; nên dùng *Cài đặt > Hệ thống > Bộ nhớ*.
 
