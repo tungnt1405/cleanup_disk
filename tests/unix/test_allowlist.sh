@@ -196,6 +196,29 @@ assert_neither "g2 linux bare -updater" group_system_allowed "$HOME/.cache/-upda
 assert_neither "g2 linux symlinked Code Cache" group_system_allowed "$HOME/.cache/google-chrome/SymProf/Code Cache"
 assert_no_dupes "g2 linux no dupes"
 
+# Linux KDE RecentDocuments (*.desktop directly inside, no age limit)
+new_home "g2_linux_kde"
+mkdir -p "$HOME/.local/share/RecentDocuments/subdir"
+mkdir -p "$HOME/.local/share/RecentDocuments/dir.desktop"
+mk_fresh_file "$HOME/.local/share/RecentDocuments/doc1.desktop"
+mk_fresh_file "$HOME/.local/share/RecentDocuments/note.txt"
+mk_fresh_file "$HOME/.local/share/RecentDocuments/.hidden.desktop"
+mk_fresh_file "$HOME/.local/share/RecentDocuments/subdir/nested.desktop"
+mk_fresh_file "$HOME/.local/share/RecentDocuments/dir.desktop/inside"
+
+group_system_scan
+
+assert_listed_and_allowed "g2 linux KDE fresh *.desktop" group_system_allowed "$HOME/.local/share/RecentDocuments/doc1.desktop"
+assert_neither "g2 linux KDE non-desktop file" group_system_allowed "$HOME/.local/share/RecentDocuments/note.txt"
+assert_neither "g2 linux KDE hidden .desktop" group_system_allowed "$HOME/.local/share/RecentDocuments/.hidden.desktop"
+assert_neither "g2 linux KDE nested desktop" group_system_allowed "$HOME/.local/share/RecentDocuments/subdir/nested.desktop"
+assert_neither "g2 linux KDE dir named *.desktop" group_system_allowed "$HOME/.local/share/RecentDocuments/dir.desktop"
+if group_system_zero_roots | grep -Fq "RecentDocuments"; then
+  fail "g2 linux group 6 must not reach RecentDocuments"
+else
+  pass "g2 linux group 6 cannot reach RecentDocuments"
+fi
+
 # =========================================================================
 # Group 2: macOS (Darwin)
 # =========================================================================
@@ -252,6 +275,98 @@ assert_neither "g2 darwin pending dir" group_system_allowed "$HOME/Library/Cache
 assert_neither "g2 darwin excludes Antigravity Cache" group_system_allowed "$HOME/Library/Application Support/Antigravity/Cache"
 assert_neither "g2 darwin excludes antigravity Code Cache" group_system_allowed "$HOME/Library/Application Support/antigravity/Code Cache"
 assert_no_dupes "g2 darwin no dupes"
+
+# macOS com.apple.sharedfilelist: only Recent*.sfl{,2,3,4} and ApplicationRecentDocuments dir
+new_home "g2_darwin_sfl"
+SFL_DIR="$HOME/Library/Application Support/com.apple.sharedfilelist"
+mkdir -p "$SFL_DIR"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.RecentApplications.sfl"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.RecentDocuments.sfl2"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.RecentServers.sfl3"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.RecentHosts.sfl4"
+mk_dir_item "$SFL_DIR/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.FavoriteItems.sfl2"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.FavoriteVolumes.sfl3"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.FavoriteServers.sfl4"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.ProjectsItems.sfl2"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.iCloudItems.sfl3"
+mk_fresh_file "$SFL_DIR/com.apple.LSSharedFileList.RecentFoo.plist"
+mk_fresh_file "$SFL_DIR/other.sfl2"
+mk_dir_item "$SFL_DIR/com.apple.LSSharedFileList.RecentBadDir.sfl2"
+
+group_system_scan
+
+assert_listed_and_allowed "g2 darwin SFL Recent*.sfl" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.RecentApplications.sfl"
+assert_listed_and_allowed "g2 darwin SFL Recent*.sfl2" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.RecentDocuments.sfl2"
+assert_listed_and_allowed "g2 darwin SFL Recent*.sfl3" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.RecentServers.sfl3"
+assert_listed_and_allowed "g2 darwin SFL Recent*.sfl4" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.RecentHosts.sfl4"
+assert_listed_and_allowed "g2 darwin SFL ApplicationRecentDocuments dir" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+assert_neither "g2 darwin SFL keeps FavoriteItems.sfl2" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.FavoriteItems.sfl2"
+assert_neither "g2 darwin SFL keeps FavoriteVolumes.sfl3" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.FavoriteVolumes.sfl3"
+assert_neither "g2 darwin SFL keeps FavoriteServers.sfl4" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.FavoriteServers.sfl4"
+assert_neither "g2 darwin SFL keeps ProjectsItems.sfl2" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.ProjectsItems.sfl2"
+assert_neither "g2 darwin SFL keeps iCloudItems.sfl3" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.iCloudItems.sfl3"
+assert_neither "g2 darwin SFL refuses RecentFoo.plist" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.RecentFoo.plist"
+assert_neither "g2 darwin SFL refuses other.sfl2" group_system_allowed "$SFL_DIR/other.sfl2"
+assert_neither "g2 darwin SFL refuses dir named Recent*.sfl2" group_system_allowed "$SFL_DIR/com.apple.LSSharedFileList.RecentBadDir.sfl2"
+
+if group_system_zero_roots | grep -Fq "com.apple.sharedfilelist"; then
+  fail "g2 darwin group 6 must not reach com.apple.sharedfilelist"
+else
+  pass "g2 darwin group 6 cannot reach com.apple.sharedfilelist"
+fi
+
+# End-to-end clean: favorites survive while recents are deleted
+group_system_clean >/dev/null
+if [ ! -e "$SFL_DIR/com.apple.LSSharedFileList.RecentDocuments.sfl2" ] && [ ! -e "$SFL_DIR/com.apple.LSSharedFileList.ApplicationRecentDocuments" ]; then
+  pass "g2 darwin SFL clean deletes recents"
+else
+  fail "g2 darwin SFL clean did not delete recents"
+fi
+if [ -f "$SFL_DIR/com.apple.LSSharedFileList.FavoriteItems.sfl2" ] \
+  && [ -f "$SFL_DIR/com.apple.LSSharedFileList.FavoriteVolumes.sfl3" ] \
+  && [ -f "$SFL_DIR/com.apple.LSSharedFileList.FavoriteServers.sfl4" ] \
+  && [ -f "$SFL_DIR/com.apple.LSSharedFileList.ProjectsItems.sfl2" ] \
+  && [ -f "$SFL_DIR/com.apple.LSSharedFileList.iCloudItems.sfl3" ]; then
+  pass "g2 darwin SFL clean preserves all favorites"
+else
+  fail "g2 darwin SFL clean deleted favorites!"
+fi
+
+# ApplicationRecentDocuments as a file (wrong kind) must be refused
+new_home "g2_darwin_sfl_kind"
+SFL_KIND_DIR="$HOME/Library/Application Support/com.apple.sharedfilelist"
+mkdir -p "$SFL_KIND_DIR"
+mk_fresh_file "$SFL_KIND_DIR/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+group_system_scan
+assert_neither "g2 darwin SFL refuses ApplicationRecentDocuments file" group_system_allowed "$SFL_KIND_DIR/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+
+# Absent sharedfilelist is NOT unreadable
+new_home "g2_darwin_sfl_absent"
+group_system_scan
+if group_system_unreadable; then
+  fail "g2 darwin absent sharedfilelist must not be unreadable"
+else
+  pass "g2 darwin absent sharedfilelist is not unreadable"
+fi
+
+# Unreadable sharedfilelist sets flag silently
+if [ "$(id -u)" -eq 0 ]; then
+  skip "g2 darwin unreadable sharedfilelist (running as root)"
+else
+  new_home "g2_darwin_sfl_unr"
+  SFL_UNR="$HOME/Library/Application Support/com.apple.sharedfilelist"
+  mkdir -p "$SFL_UNR"
+  chmod 000 "$SFL_UNR"
+  ERR_SFL="$SANDBOX/g2_sfl_stderr"
+  group_system_scan 2>"$ERR_SFL"
+  if [ ! -s "$ERR_SFL" ] && group_system_unreadable; then
+    pass "g2 darwin unreadable sharedfilelist sets flag silently"
+  else
+    fail "g2 darwin unreadable sharedfilelist expected empty stderr and flag=1"
+  fi
+  chmod 700 "$SFL_UNR"
+fi
 
 # =========================================================================
 # Group 3: Linux & Darwin

@@ -1,6 +1,62 @@
 # shellcheck shell=bash
 # Nhóm 2: log hệ thống, file tạm, file mở gần nhất và cache an toàn (Unix).
 
+GROUP_SYSTEM_UNREADABLE=0
+
+group_system_unreadable() {
+  [ "${GROUP_SYSTEM_UNREADABLE:-0}" = "1" ]
+}
+
+_gs_sharedfilelist_recent_ok() {
+  local name="${1:-}"
+  local kind="${2:-}"
+  if [ "$kind" = "file" ]; then
+    case "$name" in
+      com.apple.LSSharedFileList.Recent*.sfl|com.apple.LSSharedFileList.Recent*.sfl2|com.apple.LSSharedFileList.Recent*.sfl3|com.apple.LSSharedFileList.Recent*.sfl4)
+        return 0
+        ;;
+    esac
+    return 1
+  fi
+  if [ "$kind" = "dir" ] && [ "$name" = "com.apple.LSSharedFileList.ApplicationRecentDocuments" ]; then
+    return 0
+  fi
+  return 1
+}
+
+_gs_scan_sharedfilelist_recents() {
+  local root="$1"
+  [ -e "$root" ] || [ -L "$root" ] || return 0
+  [ -d "$root" ] || return 0
+  [ -L "$root" ] && return 0
+  is_bad_path "$root" && return 0
+  path_no_symlink "$root" || return 0
+  is_project_dir "$root" && return 0
+  if ! ls -A "$root" >/dev/null 2>&1; then
+    GROUP_SYSTEM_UNREADABLE=1
+    return 0
+  fi
+  local croot p kind name
+  croot=$(safe_root_dir "$root") || return 0
+  for p in "$croot"/* "$croot"/.[!.]* "$croot"/..?*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    is_bad_path "$p" && continue
+    [ -L "$p" ] && continue
+    if [ -d "$p" ]; then
+      kind="dir"
+      is_project_dir "$p" && continue
+    elif [ -f "$p" ]; then
+      kind="file"
+    else
+      continue
+    fi
+    name=$(basename "$p")
+    _gs_sharedfilelist_recent_ok "$name" "$kind" || continue
+    _gs_add_item "$p" "$kind" 0
+  done
+  return 0
+}
+
 _gs_excluded_tmp_name() {
   case "${1:-}" in
     systemd-private-*|snap-private-tmp|.X11-unix|.XIM-unix|.ICE-unix|.font-unix|.Test-unix|tmux-*|com.apple.*|launchd-*)
@@ -285,6 +341,7 @@ _gs_scan_user_home() {
     _gs_scan_dir_glob_files "$home/.local/share/xorg" 7 '*.log'
     _gs_add_item "$home/.local/share/recently-used.xbel" file 0
     _gs_add_item "$home/.recently-used.xbel" file 0
+    _gs_scan_dir_glob_files "$home/.local/share/RecentDocuments" 0 '*.desktop'
     _gs_scan_dir_children "$home/.cache/thumbnails" 0 ""
     _gs_scan_updater_zip "$home/.cache"
     for app in Code Cursor; do
@@ -300,7 +357,7 @@ _gs_scan_user_home() {
     _gs_scan_nested_children "$home/.local/share/JetBrains" "log" 7 ""
   else
     _gs_scan_dir_children "$home/Library/Logs" 7 ""
-    _gs_scan_dir_children "$home/Library/Application Support/com.apple.sharedfilelist" 0 ""
+    _gs_scan_sharedfilelist_recents "$home/Library/Application Support/com.apple.sharedfilelist"
     _gs_add_item "$home/Library/Preferences/com.apple.recentitems.plist" file 0
     _gs_scan_dir_children "$home/Library/Caches/com.apple.QuickLook.thumbnailcache" 0 ""
     _gs_scan_updater_zip "$home/Library/Caches"
@@ -385,6 +442,7 @@ _gs_scan_system_elevated() {
 }
 
 group_system_scan() {
+  GROUP_SYSTEM_UNREADABLE=0
   local os cur h
   os=$(uname -s)
   case "$os" in
@@ -548,6 +606,16 @@ _gs_allowed_in_home() {
         fi
       fi
     fi
+    if [ "$kind" = "file" ] && _gs_parent_is "$p" "$home/.local/share/RecentDocuments"; then
+      case "$(basename "$p")" in
+        .*) ;;
+        *.desktop)
+          if path_same_fs "$home/.local/share/RecentDocuments" "$p"; then
+            return 0
+          fi
+          ;;
+      esac
+    fi
     if _gs_parent_is "$p" "$home/.cache/thumbnails"; then
       if path_same_fs "$home/.cache/thumbnails" "$p"; then
         return 0
@@ -584,7 +652,7 @@ _gs_allowed_in_home() {
     fi
   fi
   if _gs_parent_is "$p" "$home/Library/Application Support/com.apple.sharedfilelist"; then
-    if path_same_fs "$home/Library/Application Support/com.apple.sharedfilelist" "$p"; then
+    if _gs_sharedfilelist_recent_ok "$(basename "$p")" "$kind" && path_same_fs "$home/Library/Application Support/com.apple.sharedfilelist" "$p"; then
       return 0
     fi
   fi

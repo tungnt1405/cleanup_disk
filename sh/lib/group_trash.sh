@@ -2,6 +2,7 @@
 # Nhóm 6 & 7: thùng rác (Unix). Nhóm 7 chứa thư mục dự án trong thùng rác.
 
 GROUP_TRASH_UNREADABLE=0
+GROUP_TRASH_FINDER_EMPTIED=0
 
 group_trash_unreadable() {
   [ "${GROUP_TRASH_UNREADABLE:-0}" = "1" ]
@@ -323,6 +324,7 @@ _gt_order_roots_files_first() {
 
 group_trash_scan() {
   GROUP_TRASH_UNREADABLE=0
+  GROUP_TRASH_FINDER_EMPTIED=0
   local os
   os=$(uname -s)
   case "$os" in
@@ -553,5 +555,131 @@ group_trash_projects_menu() {
   done < "$MANIFEST"
   printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "$CLEAN_DEL_COUNT" "$CLEAN_SKIP_COUNT" "$CLEAN_ERR_COUNT"
   report_result_finish "$proj_freed"
+  return 0
+}
+
+_gt_finder_osascript() {
+  local script="${1:-}"
+  osascript -e 'with timeout of 300 seconds' -e "$script" -e 'end timeout' </dev/null 2>&1
+}
+
+_gt_finder_can_offer() {
+  [ "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" = "Darwin" ] || return 1
+  [ "${CLEANUP_ELEVATED:-0}" != "1" ] || return 1
+  group_trash_unreadable || return 1
+  command -v osascript >/dev/null 2>&1 || return 1
+  return 0
+}
+
+group_trash_finder_menu() {
+  GROUP_TRASH_FINDER_EMPTIED=0
+  _gt_finder_can_offer || return 0
+  local ans="" empty_out="" empty_rc=0 count_out="" count_rc=0 count_val=""
+  local msg="" status_line="" free=""
+  printf '\nDọn toàn bộ thùng rác bằng Finder:\n'
+  printf '  Finder có thể dọn thùng rác mà không cần cấp Quyền truy cập đầy đủ vào ổ đĩa.\n'
+  printf '  macOS có thể hỏi quyền cho phép điều khiển Finder.\n'
+  printf '  Thao tác này xóa vĩnh viễn TOÀN BỘ thùng rác, gồm cả thư mục dự án và thùng rác\n'
+  printf '  của các ổ đĩa đang kết nối; không thể chọn riêng từng mục.\n'
+  printf '%s' 'Gõ XOA để dọn toàn bộ thùng rác bằng Finder: '
+  if ! IFS= read -r ans; then
+    printf '\nĐã hủy dọn thùng rác bằng Finder.\n'
+    return 0
+  fi
+  ans="${ans%$'\r'}"
+  if [ "$ans" != "XOA" ]; then
+    printf 'Đã hủy dọn thùng rác bằng Finder.\n'
+    return 0
+  fi
+
+  printf 'Đang nhờ Finder dọn thùng rác, việc này có thể mất vài phút...\n'
+  empty_out=$(_gt_finder_osascript 'tell application "Finder" to empty trash' 2>&1)
+  empty_rc=$?
+
+  report_result_begin append || true
+  if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+    report_result_append "Thùng rác (Finder)" || true
+  fi
+
+  if [ "$empty_rc" -ne 0 ]; then
+    case "$empty_out" in
+      *-1743*)
+        msg="Không có quyền điều khiển Finder (mã lỗi -1743). Hãy vào Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Tự động hóa (System Settings > Privacy & Security > Automation) để bật quyền cho ứng dụng Terminal đang dùng."
+        status_line="  [LỖI -1743] Không có quyền điều khiển Finder."
+        ;;
+      *-1712*)
+        msg="Finder chưa phản hồi kịp và có thể vẫn đang dọn thùng rác (mã lỗi -1712). Hãy mở Finder để kiểm tra."
+        status_line="  [CHƯA XÁC NHẬN] Finder chưa phản hồi kịp (mã lỗi -1712); có thể vẫn đang dọn thùng rác."
+        ;;
+      *)
+        msg="Không dọn được thùng rác bằng Finder."
+        status_line="  [LỖI] Không dọn được thùng rác bằng Finder."
+        ;;
+    esac
+    printf '%s\n' "$msg"
+    if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+      report_result_append "$status_line" || true
+      report_result_append "  $msg" || true
+    fi
+    report_result_finish_note "Dung lượng giải phóng bởi Finder: không đo được."
+    return 0
+  fi
+
+  count_out=$(_gt_finder_osascript 'tell application "Finder" to count items of trash' 2>&1)
+  count_rc=$?
+  count_val=$(printf '%s' "$count_out" | tr -d '[:space:]')
+
+  if [ "$count_rc" -ne 0 ]; then
+    case "$count_out" in
+      *-1743*)
+        msg="Không có quyền điều khiển Finder để kiểm tra lại thùng rác (mã lỗi -1743). Hãy vào Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Tự động hóa (System Settings > Privacy & Security > Automation) để bật quyền cho ứng dụng Terminal đang dùng."
+        status_line="  [LỖI -1743] Không kiểm tra được thùng rác sau khi dọn."
+        ;;
+      *)
+        msg="Chưa xác nhận được thùng rác đã trống sau khi gọi Finder. Hãy mở Finder để kiểm tra."
+        status_line="  [CHƯA XÁC NHẬN] Không đếm được số mục còn lại trong thùng rác."
+        ;;
+    esac
+    printf '%s\n' "$msg"
+    if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+      report_result_append "$status_line" || true
+      report_result_append "  $msg" || true
+    fi
+  else
+    case "$count_val" in
+      0)
+        GROUP_TRASH_FINDER_EMPTIED=1
+        msg="Đã dọn sạch toàn bộ thùng rác bằng Finder (còn 0 mục)."
+        status_line="  [ĐÃ XÓA] Toàn bộ thùng rác đã được dọn bằng Finder (còn 0 mục)."
+        printf '%s\n' "$msg"
+        if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+          report_result_append "$status_line" || true
+        fi
+        ;;
+      *[!0-9]*|'')
+        msg="Chưa xác nhận được thùng rác đã trống sau khi gọi Finder. Hãy mở Finder để kiểm tra."
+        status_line="  [CHƯA XÁC NHẬN] Kết quả đếm từ Finder không hợp lệ."
+        printf '%s\n' "$msg"
+        if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+          report_result_append "$status_line" || true
+        fi
+        ;;
+      *)
+        msg="Thùng rác vẫn còn ${count_val} mục (có thể đang được mở hoặc chưa đủ quyền xóa)."
+        status_line="  [CHƯA SẠCH] Thùng rác vẫn còn ${count_val} mục sau khi dọn bằng Finder."
+        printf '%s\n' "$msg"
+        if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+          report_result_append "$status_line" || true
+        fi
+        ;;
+    esac
+  fi
+
+  report_result_finish_note "Dung lượng giải phóng bởi Finder: không đo được (xem dung lượng trống của ổ đĩa)."
+  if command -v disk_info_refresh >/dev/null 2>&1; then
+    disk_info_refresh
+    free="${DISK_FREE_BYTES:-0}"
+    printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
+  fi
   return 0
 }
