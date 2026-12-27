@@ -54,7 +54,7 @@ Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`)
   ```bat
   md "%USERPROFILE%\cleanup-disk" 2>nul & curl.exe -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar.exe -xzf - --strip-components=1 -C "%USERPROFILE%\cleanup-disk" && "%USERPROFILE%\cleanup-disk\cleanup.bat"
   ```
-  Nếu `curl.exe` báo lỗi, hãy dừng lại và không tiếp tục chạy lệnh.
+  Nếu `curl.exe` báo lỗi mà menu vẫn hiện ra thì đó là bản cũ đã tải trước đó: hãy chọn `12` để thoát, kiểm tra mạng rồi chạy lại lệnh.
 
 - **Đọc mã nguồn trước khi chạy (khuyến nghị):** bỏ phần `&& ...` cuối cùng để chỉ tải về, đọc qua mã nguồn trong thư mục `cleanup-disk`, rồi tự chạy `bash ~/cleanup-disk/cleanup.sh` (Linux/macOS) hoặc `"%USERPROFILE%\cleanup-disk\cleanup.bat"` (Windows).
 - **Truyền tùy chọn:** nối thêm vào cuối lệnh, ví dụ `--ai-days 30`.
