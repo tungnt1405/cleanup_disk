@@ -20,7 +20,7 @@ Cả `cleanup.sh` và `cleanup.bat` hỗ trợ `--ai-days N` (hoặc `--ai-days=
 
 Ví dụ:
 - Chạy cục bộ (Linux/macOS): `./cleanup.sh --ai-days 30` hoặc `./cleanup.sh --ai-days=30`
-- Tải bằng `curl` (Linux/macOS): `bash cleanup-disk/cleanup.sh --ai-days 30`
+- Tải bằng `curl` (Linux/macOS): `bash ~/cleanup-disk/cleanup.sh --ai-days 30`
 - Windows (`cmd.exe`): `cleanup.bat --ai-days 30` hoặc `cleanup.bat --ai-days=30`
 
 ### Linux / macOS
@@ -43,25 +43,24 @@ chmod +x cleanup.sh
 
 ### Chạy không cần git clone (tải bằng curl)
 
-Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`), nên **`curl ... | bash` một file đơn lẻ sẽ không hoạt động**. Hãy tải toàn bộ bản lưu trữ (archive) về một thư mục rồi chạy:
+Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`), nên **`curl ... | bash` một file đơn lẻ sẽ không hoạt động**. Mỗi lệnh dưới đây sẽ tải toàn bộ mã nguồn vào thư mục `cleanup-disk` trong thư mục người dùng và chạy ngay.
 
 - **Linux / macOS:**
   ```bash
-  mkdir -p cleanup-disk
-  curl -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C cleanup-disk
-  bash cleanup-disk/cleanup.sh
+  mkdir -p ~/cleanup-disk && curl -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/cleanup-disk && bash ~/cleanup-disk/cleanup.sh
   ```
-  Khuyến nghị đọc qua mã nguồn trong thư mục `cleanup-disk` trước khi chạy.
 
-- **Windows (`cmd.exe`, Windows 10 1803+ có sẵn `curl.exe` và `tar.exe`):**
+- **Windows (dùng Command Prompt `cmd.exe`, không phải PowerShell; Windows 10 1803+ có sẵn `curl.exe` và `tar.exe`):**
   ```bat
-  curl.exe -fsSL -o cleanup-disk.zip https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.zip
-  tar.exe -xf cleanup-disk.zip
-  cleanup_disk-main\cleanup.bat
+  md "%USERPROFILE%\cleanup-disk" 2>nul & curl.exe -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar.exe -xzf - --strip-components=1 -C "%USERPROFILE%\cleanup-disk" && "%USERPROFILE%\cleanup-disk\cleanup.bat"
   ```
+  Nếu `curl.exe` báo lỗi, hãy dừng lại và không tiếp tục chạy lệnh.
 
-- **Cập nhật:** tải lại archive mới đè lên hoặc vào thư mục mới.
-- **Gỡ bỏ:** xóa thư mục chứa công cụ (`cleanup-disk` hoặc `cleanup_disk-main`) và xóa thư mục báo cáo đã lưu (bằng phím `R` trong menu hoặc xóa thủ công theo bảng bên dưới).
+- **Đọc mã nguồn trước khi chạy (khuyến nghị):** bỏ phần `&& ...` cuối cùng để chỉ tải về, đọc qua mã nguồn trong thư mục `cleanup-disk`, rồi tự chạy `bash ~/cleanup-disk/cleanup.sh` (Linux/macOS) hoặc `"%USERPROFILE%\cleanup-disk\cleanup.bat"` (Windows).
+- **Truyền tùy chọn:** nối thêm vào cuối lệnh, ví dụ `--ai-days 30`.
+- **Quyền Administrator (Windows):** với các mục cần quyền quản trị, hãy mở Command Prompt bằng "Run as administrator" trước khi dán lệnh.
+- **Cập nhật:** chạy lại lệnh trên để tải bản mới nhất đè lên bản cũ.
+- **Gỡ bỏ:** xóa thư mục `~/cleanup-disk` (Linux/macOS) hoặc `%USERPROFILE%\cleanup-disk` (Windows) và xóa thư mục báo cáo đã lưu (bằng phím `R` trong menu hoặc xóa thủ công theo bảng bên dưới).
 
 ### Chạy quyền root / Administrator (tự nguyện)
 
