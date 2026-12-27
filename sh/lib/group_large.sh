@@ -2,6 +2,7 @@
 # Nhóm 8: liệt kê dữ liệu lớn đã định danh; chỉ xóa mục người dùng chọn.
 
 _GL_HOMES_CACHE=""
+_GL_INSTALLED_CACHE=""
 GROUP_LARGE_UNREADABLE=0
 GROUP_LARGE_UNREADABLE_PATHS=""
 
@@ -135,6 +136,381 @@ _group_large_emit_children() {
   done
 }
 
+_group_large_leftover_table() {
+  cat <<'EOF'
+cursor|Cursor|com.todesktop.230313mzl4w4u92|Library/Application Support/Cursor
+chatgpt-atlas|ChatGPT Atlas|com.openai.atlas|Library/Application Support/com.openai.atlas;Library/Caches/com.openai.atlas
+messenger|Messenger|com.facebook.archon.developerID,com.facebook.archon|Library/Application Support/Messenger
+zalo|Zalo|com.vng.zalo|Library/Application Support/ZaloData
+vscode|Visual Studio Code|com.microsoft.VSCode|Library/Application Support/Code
+antigravity|Antigravity|com.google.antigravity|Library/Application Support/Antigravity
+discord|Discord|com.hnc.Discord|Library/Application Support/discord
+slack|Slack|com.tinyspeck.slackmacgap|Library/Application Support/Slack
+tft|Teamfight Tactics|com.riotgames.league.teamfighttactics,com.riotgames.league.teamfighttacticsvn|@tft-containers
+EOF
+}
+
+_group_large_lower() {
+  printf '%s' "${1:-}" | LC_ALL=C tr 'A-Z' 'a-z'
+}
+
+_group_large_leftover_name() {
+  local target="${1:-}"
+  local key name ids rels
+  [ -n "$target" ] || return 1
+  while IFS='|' read -r key name ids rels; do
+    if [ "$key" = "$target" ]; then
+      printf '%s\n' "$name"
+      return 0
+    fi
+  done <<EOF
+$(_group_large_leftover_table)
+EOF
+  return 1
+}
+
+_group_large_app_dirs() {
+  local home
+  printf '%s\n' '/Applications'
+  while IFS= read -r home; do
+    [ -n "$home" ] || continue
+    printf '%s/Applications\n' "$home"
+  done <<EOF
+$(_group_large_homes)
+EOF
+}
+
+_group_large_mdfind_query() {
+  local query="${1:-}"
+  [ -n "$query" ] || return 1
+  command -v mdfind >/dev/null 2>&1 || return 1
+  mdfind "$query"
+}
+
+_group_large_plutil_bundle_id() {
+  local plist="${1:-}"
+  [ -n "$plist" ] || return 1
+  command -v plutil >/dev/null 2>&1 || return 1
+  plutil -extract CFBundleIdentifier raw -o - "$plist" 2>/dev/null
+}
+
+_group_large_tft_has_marker() {
+  local container="${1:-}"
+  local pf
+  [ -d "$container" ] && [ ! -L "$container" ] || return 1
+  [ -d "$container/Data/Library/Preferences" ] && [ ! -L "$container/Data/Library/Preferences" ] || return 1
+  for pf in "$container/Data/Library/Preferences/"com.riotgames.league.teamfighttactics*.plist; do
+    [ -f "$pf" ] && [ ! -L "$pf" ] && return 0
+  done
+  return 1
+}
+
+_group_large_read_app_bundle_ids() {
+  local app_path="${1:-}"
+  local bid wapp found_wrapper=0
+  if [ -f "$app_path/Contents/Info.plist" ]; then
+    bid=$(_group_large_plutil_bundle_id "$app_path/Contents/Info.plist") || return 1
+    [ -n "$bid" ] || return 1
+    printf '%s\n' "$(_group_large_lower "$bid")"
+    return 0
+  fi
+  if [ -d "$app_path/Wrapper" ]; then
+    ls -A "$app_path/Wrapper" >/dev/null 2>&1 || return 1
+    for wapp in "$app_path/Wrapper/"*.app; do
+      [ -e "$wapp" ] || [ -L "$wapp" ] || continue
+      [ -d "$wapp" ] || continue
+      found_wrapper=1
+      if [ -f "$wapp/Info.plist" ]; then
+        bid=$(_group_large_plutil_bundle_id "$wapp/Info.plist") || return 1
+        [ -n "$bid" ] || return 1
+        printf '%s\n' "$(_group_large_lower "$bid")"
+      else
+        return 1
+      fi
+    done
+    [ "$found_wrapper" -eq 1 ] && return 0
+    return 1
+  fi
+  return 1
+}
+
+_group_large_leftover_state_compute() {
+  local target_key="${1:-}"
+  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  local nl=$'\n'
+  local app_dir entry sub app_path base name_l ids_out bid_l
+  local seen_names="$nl" seen_ids="$nl"
+  local canary_out mout installed_keys=""
+  local key name ids rels id_rest cur_id is_inst
+
+  [ "$os" = "Darwin" ] || { printf 'unknown\n'; return 0; }
+  command -v plutil >/dev/null 2>&1 || { printf 'unknown\n'; return 0; }
+
+  while IFS= read -r app_dir; do
+    [ -n "$app_dir" ] || continue
+    if [ ! -e "$app_dir" ] && [ ! -L "$app_dir" ]; then
+      if [ "$app_dir" = "/Applications" ]; then
+        printf 'unknown\n'
+        return 0
+      fi
+      continue
+    fi
+    if [ ! -d "$app_dir" ]; then
+      printf 'unknown\n'
+      return 0
+    fi
+    if ! ls -A "$app_dir" >/dev/null 2>&1; then
+      printf 'unknown\n'
+      return 0
+    fi
+    for entry in "$app_dir/"*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      case "$entry" in
+        *.app)
+          if [ -L "$entry" ] && [ ! -e "$entry" ]; then
+            base=$(basename "$entry")
+            name_l=$(_group_large_lower "${base%.app}")
+            seen_names="${seen_names}${name_l}${nl}"
+            printf 'unknown\n'
+            return 0
+          fi
+          [ -d "$entry" ] || continue
+          base=$(basename "$entry")
+          name_l=$(_group_large_lower "${base%.app}")
+          seen_names="${seen_names}${name_l}${nl}"
+          ids_out=$(_group_large_read_app_bundle_ids "$entry") || {
+            printf 'unknown\n'
+            return 0
+          }
+          while IFS= read -r bid_l; do
+            [ -n "$bid_l" ] || continue
+            seen_ids="${seen_ids}${bid_l}${nl}"
+          done <<EOF
+$ids_out
+EOF
+          ;;
+        *)
+          if [ -L "$entry" ] && [ ! -e "$entry" ]; then
+            printf 'unknown\n'
+            return 0
+          fi
+          [ -d "$entry" ] || continue
+          if ! ls -A "$entry" >/dev/null 2>&1; then
+            printf 'unknown\n'
+            return 0
+          fi
+          for sub in "$entry/"*.app; do
+            [ -e "$sub" ] || [ -L "$sub" ] || continue
+            if [ -L "$sub" ] && [ ! -e "$sub" ]; then
+              base=$(basename "$sub")
+              name_l=$(_group_large_lower "${base%.app}")
+              seen_names="${seen_names}${name_l}${nl}"
+              printf 'unknown\n'
+              return 0
+            fi
+            [ -d "$sub" ] || continue
+            base=$(basename "$sub")
+            name_l=$(_group_large_lower "${base%.app}")
+            seen_names="${seen_names}${name_l}${nl}"
+            ids_out=$(_group_large_read_app_bundle_ids "$sub") || {
+              printf 'unknown\n'
+              return 0
+            }
+            while IFS= read -r bid_l; do
+              [ -n "$bid_l" ] || continue
+              seen_ids="${seen_ids}${bid_l}${nl}"
+            done <<EOF
+$ids_out
+EOF
+          done
+          ;;
+      esac
+    done
+  done <<EOF
+$(_group_large_app_dirs)
+EOF
+
+  canary_out=$(_group_large_mdfind_query 'kMDItemCFBundleIdentifier == "com.apple.finder"' 2>/dev/null) || {
+    printf 'unknown\n'
+    return 0
+  }
+  [ -n "$canary_out" ] || {
+    printf 'unknown\n'
+    return 0
+  }
+
+  while IFS='|' read -r key name ids rels; do
+    [ -n "$key" ] || continue
+    if [ -n "$target_key" ] && [ "$key" != "$target_key" ]; then
+      continue
+    fi
+    is_inst=0
+    name_l=$(_group_large_lower "$name")
+    case "$seen_names" in
+      *"${nl}${name_l}${nl}"*) is_inst=1 ;;
+    esac
+    if [ "$is_inst" -eq 0 ]; then
+      id_rest="$ids"
+      while [ -n "$id_rest" ]; do
+        case "$id_rest" in
+          *,*)
+            cur_id="${id_rest%%,*}"
+            id_rest="${id_rest#*,}"
+            ;;
+          *)
+            cur_id="$id_rest"
+            id_rest=""
+            ;;
+        esac
+        bid_l=$(_group_large_lower "$cur_id")
+        case "$seen_ids" in
+          *"${nl}${bid_l}${nl}"*)
+            is_inst=1
+            break
+            ;;
+        esac
+      done
+    fi
+    if [ "$is_inst" -eq 0 ]; then
+      id_rest="$ids"
+      while [ -n "$id_rest" ]; do
+        case "$id_rest" in
+          *,*)
+            cur_id="${id_rest%%,*}"
+            id_rest="${id_rest#*,}"
+            ;;
+          *)
+            cur_id="$id_rest"
+            id_rest=""
+            ;;
+        esac
+        mout=$(_group_large_mdfind_query "kMDItemCFBundleIdentifier == \"$cur_id\"" 2>/dev/null) || {
+          printf 'unknown\n'
+          return 0
+        }
+        if [ -n "$mout" ]; then
+          is_inst=1
+          break
+        fi
+      done
+    fi
+    if [ "$is_inst" -eq 1 ]; then
+      installed_keys="${installed_keys}${key}${nl}"
+    fi
+  done <<EOF
+$(_group_large_leftover_table)
+EOF
+
+  printf 'ok\n%s' "$installed_keys"
+}
+
+_group_large_leftover_app_absent() {
+  local target_key="${1:-}"
+  local nl=$'\n'
+  local state first_line
+  [ -n "$target_key" ] || return 1
+  if [ -n "${_GL_INSTALLED_CACHE:-}" ]; then
+    state="$_GL_INSTALLED_CACHE"
+  else
+    state=$(_group_large_leftover_state_compute "$target_key") || return 1
+  fi
+  first_line="${state%%$nl*}"
+  [ "$first_line" = "ok" ] || return 1
+  case "${state}${nl}" in
+    *"${nl}${target_key}${nl}"*) return 1 ;;
+  esac
+  return 0
+}
+
+_group_large_leftover_candidates_for_home() {
+  local home="${1:-}"
+  local key name ids rels rest rel container nb
+  [ -n "$home" ] || return 0
+  while IFS='|' read -r key name ids rels; do
+    [ -n "$key" ] || continue
+    _group_large_leftover_app_absent "$key" || continue
+    if [ "$rels" = "@tft-containers" ]; then
+      if [ -d "$home/Library/Containers" ] && [ ! -L "$home/Library/Containers" ]; then
+        for container in "$home/Library/Containers/"*; do
+          [ -e "$container" ] || [ -L "$container" ] || continue
+          [ -d "$container" ] && [ ! -L "$container" ] || continue
+          nb="$container/Data/Library/Application Support/NoBackup"
+          [ -e "$nb" ] || [ -L "$nb" ] || continue
+          _group_large_tft_has_marker "$container" || continue
+          _group_large_emit "$nb"
+        done
+      fi
+    else
+      rest="$rels"
+      while [ -n "$rest" ]; do
+        case "$rest" in
+          *\;*)
+            rel="${rest%%;*}"
+            rest="${rest#*;}"
+            ;;
+          *)
+            rel="$rest"
+            rest=""
+            ;;
+        esac
+        [ -n "$rel" ] || continue
+        _group_large_emit "$home/$rel"
+      done
+    fi
+  done <<EOF
+$(_group_large_leftover_table)
+EOF
+}
+
+_group_large_leftover_category_in_home() {
+  local home="${1:-}"
+  local p="${2:-}"
+  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  local key name ids rels rest rel cid
+  [ "$os" = "Darwin" ] || return 1
+  [ -n "$home" ] && [ -n "$p" ] || return 1
+  while IFS='|' read -r key name ids rels; do
+    [ -n "$key" ] || continue
+    if [ "$rels" = "@tft-containers" ]; then
+      case "$p" in
+        "$home/Library/Containers/"*"/Data/Library/Application Support/NoBackup")
+          cid="${p#"$home/Library/Containers/"}"
+          cid="${cid%"/Data/Library/Application Support/NoBackup"}"
+          case "$cid" in
+            ''|*/*|.|..) continue ;;
+          esac
+          if _group_large_tft_has_marker "$home/Library/Containers/$cid"; then
+            printf 'leftover:%s\n' "$key"
+            return 0
+          fi
+          ;;
+      esac
+    else
+      rest="$rels"
+      while [ -n "$rest" ]; do
+        case "$rest" in
+          *\;*)
+            rel="${rest%%;*}"
+            rest="${rest#*;}"
+            ;;
+          *)
+            rel="$rest"
+            rest=""
+            ;;
+        esac
+        [ -n "$rel" ] || continue
+        if [ "$p" = "$home/$rel" ]; then
+          printf 'leftover:%s\n' "$key"
+          return 0
+        fi
+      done
+    fi
+  done <<EOF
+$(_group_large_leftover_table)
+EOF
+  return 1
+}
+
 _group_large_candidates_for_home() {
   local home="${1:-}"
   local os
@@ -150,6 +526,7 @@ _group_large_candidates_for_home() {
       _group_large_emit "$home/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel"
       _group_large_emit "$home/.cache/huggingface/hub" "$home/.ollama/models"
       _group_large_emit "$home/Library/Developer/Xcode/DerivedData" "$home/Library/Developer/Xcode/iOS DeviceSupport" "$home/Library/Developer/CoreSimulator/Caches"
+      _group_large_leftover_candidates_for_home "$home"
       ;;
     Linux)
       _group_large_emit "$home/.docker/desktop/vms/0/data/Docker.raw"
@@ -175,8 +552,18 @@ EOF
 _group_large_is_candidate_in_home() {
   local home="${1:-}"
   local p="${2:-}"
-  local candidate
+  local candidate cat
   [ -n "$home" ] && [ -n "$p" ] || return 1
+  if cat=$(_group_large_leftover_category_in_home "$home" "$p"); then
+    case "$cat" in
+      leftover:*)
+        _group_large_leftover_app_absent "${cat#leftover:}" || return 1
+        [ -e "$p" ] || [ -L "$p" ] || return 1
+        is_bad_path "$p" && return 1
+        return 0
+        ;;
+    esac
+  fi
   while IFS= read -r candidate; do
     [ "$candidate" = "$p" ] && return 0
   done <<EOF
@@ -233,7 +620,9 @@ _group_large_category_in_home() {
     "$home/Library/Developer/Xcode/DerivedData"|"$home/Library/Developer/Xcode/iOS DeviceSupport"|"$home/Library/Developer/CoreSimulator/Caches")
       printf 'xcode\n'
       ;;
-    *) return 1 ;;
+    *)
+      _group_large_leftover_category_in_home "$home" "$p"
+      ;;
   esac
 }
 
@@ -287,7 +676,7 @@ group_large_allowed() {
 }
 
 group_large_note() {
-  local category
+  local category app_name
   category=$(_group_large_category "${1:-}") || return 1
   case "$category" in
     docker) printf 'Mất VĨNH VIỄN mọi image, container và volume (kể cả database) của Docker Desktop\n' ;;
@@ -297,6 +686,10 @@ group_large_note() {
     chrome-model) printf 'Model AI trong Chrome, Chrome có thể tự tải lại\n' ;;
     ai-models|ollama-models) printf 'Model AI đã tải, phải tải lại; model tự tạo sẽ mất\n' ;;
     xcode) printf 'Dữ liệu build của Xcode, tự tạo lại khi build\n' ;;
+    leftover:*)
+      app_name=$(_group_large_leftover_name "${category#leftover:}") || return 1
+      printf '%s đã gỡ cài đặt; dữ liệu cục bộ như cài đặt, lịch sử, tin nhắn hoặc file chưa lưu sẽ mất vĩnh viễn\n' "$app_name"
+      ;;
     *) return 1 ;;
   esac
 }
@@ -316,7 +709,7 @@ _group_large_pgrep() {
 
 group_large_blocked() {
   local p="${1:-}"
-  local category os
+  local category os app_name
   category=$(_group_large_category "$p") || return 1
   os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
   case "$category:$os" in
@@ -333,6 +726,10 @@ group_large_blocked() {
       return 1
       ;;
     ollama-models:Linux) _group_large_pgrep -x ollama ;;
+    leftover:*:Darwin)
+      app_name=$(_group_large_leftover_name "${category#leftover:}") || return 0
+      _group_large_pgrep -f "${app_name}\\.app/Contents/"
+      ;;
     *) return 1 ;;
   esac
 }
@@ -427,11 +824,15 @@ _group_large_du_only_vanished() {
 }
 
 group_large_scan() {
-  local _GL_HOMES_CACHE="" min_bytes raw sorted du_err tab p kind size du_out du_rc
+  local _GL_HOMES_CACHE="" _GL_INSTALLED_CACHE="" os min_bytes raw sorted du_err tab p kind size du_out du_rc
   group_large_unreadable_reset
   [ -d "${CLEANUP_DIR:-}" ] || return 1
   [ -f "${MANIFEST:-}" ] && [ -f "${PATHS:-}" ] || return 1
   _GL_HOMES_CACHE=$(_group_large_homes) || return 0
+  os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  if [ "$os" = "Darwin" ]; then
+    _GL_INSTALLED_CACHE=$(_group_large_leftover_state_compute)
+  fi
   _group_large_check_glob_parents
   min_bytes=$(_group_large_min_bytes)
   raw="$CLEANUP_DIR/group_large.raw.$$"
@@ -533,6 +934,7 @@ _group_large_confirm_allowed() {
 
 _group_large_clean_selected() {
   local selected="$1"
+  local _GL_INSTALLED_CACHE=""
   local saved_manifest="$MANIFEST"
   MANIFEST="$selected"
   _clean_group_kind 8 _group_large_confirm_allowed "" "" group_large_blocked
