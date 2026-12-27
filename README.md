@@ -223,7 +223,7 @@ Hiển thị dung lượng và ghi chú cho từng mục cập nhật. Không n�
   - **macOS:** có mục `*MacSoftwareUpdate*` trong `/System/Library/AssetsV2/downloadDir`, hoặc gói `*.asset` đang chờ cài trong `/System/Library/AssetsV2/com_apple_MobileAsset_MacSoftwareUpdate` (đọc `Info.plist`, so sánh phiên bản/build với hệ thống; thông tin không đọc được sẽ chặn dọn); tồn tại `/macOS Install Data` hoặc có tiến trình `InstallAssistant`.
   - **Linux:** tồn tại `/var/run/reboot-required`, hoặc có tiến trình `apt`, `apt-get`, `dpkg`, `dnf`, `yum`, `zypper`, `pacman`, `snap` đang chạy (không tính daemon nhàn rỗi `unattended-upgrade-shutdown` hay `snapd`).
   - **Windows:** tồn tại registry `RebootPending` (`Component Based Servicing`) hoặc `RebootRequired` (`WindowsUpdate\Auto Update`), hoặc tiến trình `TiWorker`, `SetupHost`, `Dism`.
-- **Dung lượng giải phóng:** đo bằng khoảng trống ổ đĩa trước và sau khi chạy các lệnh hệ thống (không ước đoán). Dung lượng không rõ in `chưa rõ`; không đọc được in `không đọc được`.
+- **Dung lượng giải phóng:** trên Windows, dung lượng ước tính hiển thị trước khi xóa là phần dung lượng trên đĩa dự kiến sẽ được giải phóng (có tính file sparse/nén và hard link). Sau khi xóa, dung lượng đã giải phóng luôn đo bằng khoảng trống ổ đĩa trước và sau khi chạy các lệnh hệ thống. Dung lượng không rõ in `chưa rõ`; không đọc được in `không đọc được`.
 
 | Nền tảng | Mục có thể dọn | Cách thực hiện | Lưu ý |
 |---|---|---|---|

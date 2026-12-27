@@ -396,6 +396,7 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
     if path.name.lower() == "group_os_update.bat":
         errors.extend(_check_os_update_finally(text))
         errors.extend(_check_os_update_long_path(text))
+        errors.extend(_check_os_update_real_size(text))
         if path.parent.name.lower() == "lib" and ":print_permission_help dọn" not in text:
             errors.append("group_os_update.bat must call ':print_permission_help dọn' when not elevated")
 
@@ -616,6 +617,24 @@ def _check_os_update_long_path(text: str) -> list[str]:
     sw_body = _powershell_body_for_label(text, "_act_swdist")
     if sw_body and ("\\\\?\\" not in sw_body or "SafeDel" not in sw_body or "$tp=LongP $target" not in sw_body):
         errs.append("group_os_update.bat :_act_swdist SafeDel must use the \\\\?\\ long-path prefix")
+    return errs
+
+
+def _check_os_update_real_size(text: str) -> list[str]:
+    errs: list[str] = []
+    scan_body = _powershell_body_for_label(text, "scan")
+    if not scan_body:
+        return errs
+    for needle, desc in (
+        ("GetCompressedFileSizeW", "Win32 GetCompressedFileSizeW"),
+        ("GetFileInformationByHandle", "Win32 GetFileInformationByHandle"),
+        ("Add-Type", "Add-Type native helper loader"),
+        ("0xFFFFFFFF", "GetCompressedFileSizeW invalid-low check"),
+        ("GetLastWin32Error", "GetCompressedFileSizeW last-error check"),
+        ("$c.Length", "logical-length fallback"),
+    ):
+        if needle not in scan_body:
+            errs.append(f"group_os_update.bat :scan must include {desc} ({needle})")
     return errs
 
 
@@ -1168,6 +1187,40 @@ def run_self_test() -> list[str]:
         errs_osu_scan = check_file(f_osu_scan, common_dispatch)
         if not any("DirSizeSafe" in e and "\\\\?\\" in e for e in errs_osu_scan):
             failures.append(f"self-test 'osu_scan_no_longpath' expected DirSizeSafe long-path error, got {errs_osu_scan}")
+
+        # Negative self-test: group_os_update.bat :scan missing real-size helper or fallback must fail
+        for st_name, ps_body, expected in (
+            (
+                "osu_scan_no_gcfs",
+                "function DirSizeSafe($p){ $lp=LongP $p; GetFileInformationByHandle; Add-Type; 0xFFFFFFFF; GetLastWin32Error; $c.Length; '\\\\?\\' }",
+                "GetCompressedFileSizeW",
+            ),
+            (
+                "osu_scan_no_gfih",
+                "function DirSizeSafe($p){ $lp=LongP $p; GetCompressedFileSizeW; Add-Type; 0xFFFFFFFF; GetLastWin32Error; $c.Length; '\\\\?\\' }",
+                "GetFileInformationByHandle",
+            ),
+            (
+                "osu_scan_no_fallback",
+                "function DirSizeSafe($p){ $lp=LongP $p; GetCompressedFileSizeW; GetFileInformationByHandle; Add-Type; 0xFFFFFFFF; GetLastWin32Error; '\\\\?\\' }",
+                "$c.Length",
+            ),
+        ):
+            sub_osu_rs = tmp_path / f"sub_{st_name}"
+            sub_osu_rs.mkdir()
+            f_osu_rs = sub_osu_rs / "group_os_update.bat"
+            f_osu_rs.write_bytes(
+                (
+                    "@echo off\r\n"
+                    ":scan\r\n"
+                    f'powershell -NoProfile -Command "{ps_body}"\r\n'
+                    ":_act_swdist\r\n"
+                    'powershell -NoProfile -Command "try { Stop-Service bits } finally { Start-Service bits }"\r\n'
+                ).encode("utf-8")
+            )
+            errs_osu_rs = check_file(f_osu_rs, common_dispatch)
+            if not any(expected in e for e in errs_osu_rs):
+                failures.append(f"self-test '{st_name}' expected error containing {expected!r}, got {errs_osu_rs}")
 
         # Negative self-test: group_os_update.bat :_act_swdist missing \\?\ prefix in SafeDel must fail
         sub_osu_sw = tmp_path / "sub_osu_sw_nolp"
