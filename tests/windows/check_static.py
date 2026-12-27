@@ -618,21 +618,29 @@ def _check_group_ai_result_log(text: str) -> list[str]:
     errs: list[str] = []
     tag_re = re.compile(r"\[(?:ĐÃ XÓA|BỎ QUA - ĐANG CHẠY|BỎ QUA|LỖI)\]")
     result_labels = ("_coi_do_del", "_coi_run_skip", "_coi_skip", "_coi_err")
-    found_log = False
     for lbl in result_labels:
         block = _extract_label_block(text, lbl)
         if not block:
+            errs.append(f"group_ai.bat missing required result label ':{lbl}'")
             continue
-        if re.search(r':result_log\b', block, re.IGNORECASE):
-            found_log = True
+        if not re.search(r'\bcall\s+"[^"]*report\.bat"\s+:result_log\b', block, re.IGNORECASE):
+            errs.append(f"label ':{lbl}' must call report.bat ':result_log'")
         for line in block.splitlines():
             code = _strip_bat_comment(line)
             if not code:
                 continue
             if re.search(r"\becho\b", code, re.IGNORECASE) and tag_re.search(code):
                 errs.append(f"label ':{lbl}': must not print result tag with direct echo; use :result_log")
-    if not found_log or not re.search(r'\bcall\s+"[^"]*report\.bat"\s+:result_log\b', text, re.IGNORECASE):
-        errs.append("group_ai.bat must call report.bat ':result_log' for per-item results")
+            if re.search(r"\becho\s*\(\s*%~3(?:\s|$)", code, re.IGNORECASE):
+                errs.append(f"label ':{lbl}': must not use unquoted 'echo(%~3'; write CLEANUP_CANDIDATE without cmd parsing")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        code = _strip_bat_comment(line)
+        if not code:
+            continue
+        if re.search(r"\becho\s*\(\s*%~3(?:\s|$)", code, re.IGNORECASE):
+            msg = f"line {lineno}: unquoted 'echo(%~3' is unsafe for paths containing '&'"
+            if not any("echo(%~3" in e for e in errs):
+                errs.append(msg)
     return errs
 
 
@@ -1001,7 +1009,7 @@ def run_self_test() -> list[str]:
         if not any("CLEANUP_TRASH_UNREADABLE" in e for e in errs_rtr):
             failures.append(f"self-test 'report_trash_unreadable' expected CLEANUP_TRASH_UNREADABLE error, got {errs_rtr}")
 
-        # Negative self-test: group_ai.bat without :result_log must fail
+        # Negative self-test: group_ai.bat with one label missing :result_log must fail
         sub_gai = tmp_path / "sub_group_ai_nolog"
         sub_gai.mkdir()
         f_gai = sub_gai / "group_ai.bat"
@@ -1010,12 +1018,72 @@ def run_self_test() -> list[str]:
                 "@echo off\r\n"
                 ":_coi_do_del\r\n"
                 'set "CLEANUP_MSG_LINE=  [ĐÃ XÓA] %~3"\r\n'
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+                ":_coi_run_skip\r\n"
+                'set "CLEANUP_MSG_LINE=  [BỎ QUA - ĐANG CHẠY] %~3"\r\n'
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+                ":_coi_skip\r\n"
+                'set "CLEANUP_MSG_LINE=  [BỎ QUA] %~3"\r\n'
+                "exit /b 0\r\n"
+                ":_coi_err\r\n"
+                'set "CLEANUP_MSG_LINE=  [LỖI] %~3"\r\n'
+                'call "%~dp0report.bat" :result_log\r\n'
                 "exit /b 0\r\n"
             ).encode("utf-8")
         )
         errs_gai = check_file(f_gai, common_dispatch)
-        if not any(":result_log" in e for e in errs_gai):
-            failures.append(f"self-test 'group_ai_no_result_log' expected :result_log error, got {errs_gai}")
+        if not any("_coi_skip" in e and ":result_log" in e for e in errs_gai):
+            failures.append(f"self-test 'group_ai_one_label_no_result_log' expected _coi_skip :result_log error, got {errs_gai}")
+
+        # Negative self-test: group_ai.bat missing a required result label must fail
+        sub_gai_miss = tmp_path / "sub_group_ai_missing_label"
+        sub_gai_miss.mkdir()
+        f_gai_miss = sub_gai_miss / "group_ai.bat"
+        f_gai_miss.write_bytes(
+            (
+                "@echo off\r\n"
+                ":_coi_do_del\r\n"
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+                ":_coi_run_skip\r\n"
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+                ":_coi_skip\r\n"
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+            ).encode("utf-8")
+        )
+        errs_gai_miss = check_file(f_gai_miss, common_dispatch)
+        if not any("_coi_err" in e and "missing" in e for e in errs_gai_miss):
+            failures.append(f"self-test 'group_ai_missing_label' expected missing _coi_err error, got {errs_gai_miss}")
+
+        # Negative self-test: group_ai.bat using unquoted echo(%~3 must fail
+        sub_gai_eq = tmp_path / "sub_group_ai_echo_unquoted"
+        sub_gai_eq.mkdir()
+        f_gai_eq = sub_gai_eq / "group_ai.bat"
+        f_gai_eq.write_bytes(
+            (
+                "@echo off\r\n"
+                ":_coi_do_del\r\n"
+                'if /i "%_kd%"=="file" >>"%CLEANUP_AI_DEL_MAINS%" echo(%~3\r\n'
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+                ":_coi_run_skip\r\n"
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+                ":_coi_skip\r\n"
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+                ":_coi_err\r\n"
+                'call "%~dp0report.bat" :result_log\r\n'
+                "exit /b 0\r\n"
+            ).encode("utf-8")
+        )
+        errs_gai_eq = check_file(f_gai_eq, common_dispatch)
+        if not any("echo(%~3" in e for e in errs_gai_eq):
+            failures.append(f"self-test 'group_ai_echo_unquoted' expected echo(%~3 error, got {errs_gai_eq}")
 
         # Positive self-test: escaped ^) and quoted ")" inside a block must pass
         pos_paren = tmp_path / "pos_echo_paren.bat"

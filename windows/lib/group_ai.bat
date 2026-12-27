@@ -128,7 +128,7 @@ if errorlevel 1 goto :_coi_skip
 set "CLEANUP_DELETE_KIND=%_kd%"
 call "%CLEANUP_COMMON%" :delete_record
 if errorlevel 1 goto :_coi_err
-if /i "%_kd%"=="file" >>"%CLEANUP_AI_DEL_MAINS%" echo(%~3
+if /i "%_kd%"=="file" powershell -NoProfile -NonInteractive -Command "$enc=New-Object Text.UTF8Encoding($false); if($env:CLEANUP_AI_DEL_MAINS){[IO.File]::AppendAllText($env:CLEANUP_AI_DEL_MAINS,$env:CLEANUP_CANDIDATE+[Environment]::NewLine,$enc)}" >nul 2>nul
 >>"%CLEANUP_FREED_FILE%" echo(%_sz%
 set /a "CLEANUP_DEL_COUNT+=1" >nul
 set "CLEANUP_MSG_LINE=  [ĐÃ XÓA] %~3"
