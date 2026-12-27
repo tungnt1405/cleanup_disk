@@ -1044,6 +1044,149 @@ test_env_homes_cache_ignored() {
   return 0
 }
 
+test_os_macos_wording_and_menu1_report() {
+  local original_os="${CLEANUP_OS:-}"
+  local original_elev="${CLEANUP_ELEVATED:-0}"
+  local root="$SANDBOX/macos-wording"
+  local assets="$root/assets"
+  local updates="$root/updates"
+  local absent="$root/absent"
+  local out header_count failed=0
+  local old_suffix='macOS tự quản lý; dùng Cài đặt hệ thống > Cập nhật phần mềm.'
+  local new_header='Các thư mục dưới đây do macOS tự quản lý, không cần xóa:'
+  local no_old_msg='Không có bản cập nhật cũ nào cần dọn.'
+  local not_found_msg='Không tìm thấy bản cập nhật hệ điều hành nào để dọn.'
+  local busy_msg='Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.'
+  mkdir -p "$assets" "$updates" || return 1
+
+  CLEANUP_OS=Darwin
+  CLEANUP_ELEVATED=0
+  _gou_macos_assets_root() { printf '%s\n' "$TEST_W_ASSETS"; }
+  _gou_macos_assets_download_root() { printf '%s\n' "$TEST_W_DOWNLOAD"; }
+  _gou_macos_updates_root() { printf '%s\n' "$TEST_W_UPDATES"; }
+  _gou_macos_assets_size() { [ "$TEST_W_ASSETS_OK" = 1 ] && printf '1024\n'; }
+  _gou_macos_updates_size() { [ "$TEST_W_UPDATES_OK" = 1 ] && printf '2048\n'; }
+  group_os_update_actions() { [ -n "${TEST_W_ACTION:-}" ] && printf '%s\n' "$TEST_W_ACTION"; return 0; }
+  group_os_update_busy() { [ "$TEST_W_BUSY" = 1 ]; }
+
+  # 1. Không có mục nào dọn được, cả hai thư mục đọc được, không bận
+  TEST_W_ASSETS="$assets"; TEST_W_DOWNLOAD="$absent"; TEST_W_UPDATES="$updates"
+  TEST_W_ASSETS_OK=1; TEST_W_UPDATES_OK=1; TEST_W_ACTION=""; TEST_W_BUSY=0
+  out=$(group_os_update_menu 2>&1) || failed=1
+  contains "$out" "$no_old_msg" || failed=1
+  contains "$out" "$new_header" || failed=1
+  contains "$out" '  1.00 KB  /System/Library/AssetsV2' || failed=1
+  contains "$out" '  2.00 KB  /Library/Updates' || failed=1
+  if contains "$out" 'Chỉ xem, không xóa:'; then failed=1; fi
+  if contains "$out" "$old_suffix"; then failed=1; fi
+  header_count=$(printf '%s\n' "$out" | grep -Fc "$new_header")
+  [ "$header_count" -eq 1 ] || failed=1
+
+  # 2. Có mục dọn được -> không in câu "Không có bản cập nhật cũ nào cần dọn."
+  TEST_W_ACTION='macapp:/Applications/Install macOS Test.app	1.00 GB	/Applications/Install macOS Test.app	Bộ cài macOS, cần thì phải tải lại'
+  out=$(group_os_update_menu 2>&1) || failed=1
+  if contains "$out" "$no_old_msg"; then failed=1; fi
+  contains "$out" "$new_header" || failed=1
+  if contains "$out" "$old_suffix"; then failed=1; fi
+  if contains "$out" 'Chỉ xem, không xóa:'; then failed=1; fi
+  header_count=$(printf '%s\n' "$out" | grep -Fc "$new_header")
+  [ "$header_count" -eq 1 ] || failed=1
+
+  # 3. Có thư mục không đọc được -> không in câu "Không có bản cập nhật cũ nào cần dọn."
+  TEST_W_ACTION=""; TEST_W_ASSETS_OK=0; TEST_W_UPDATES_OK=1; TEST_W_BUSY=0
+  out=$(group_os_update_menu 2>&1) || failed=1
+  if contains "$out" "$no_old_msg"; then failed=1; fi
+  contains "$out" "$new_header" || failed=1
+  contains "$out" '  không đọc được  /System/Library/AssetsV2' || failed=1
+  if contains "$out" "$old_suffix"; then failed=1; fi
+
+  # 4. Đang bận -> không in câu "Không có bản cập nhật cũ nào cần dọn.", giữ câu đang bận
+  TEST_W_ASSETS_OK=1; TEST_W_UPDATES_OK=1; TEST_W_BUSY=1
+  out=$(group_os_update_menu 2>&1) || failed=1
+  if contains "$out" "$no_old_msg"; then failed=1; fi
+  contains "$out" "$new_header" || failed=1
+  contains "$out" "$busy_msg" || failed=1
+  if contains "$out" "$old_suffix"; then failed=1; fi
+
+  # 5. Chỉ có /Library/Updates -> tiêu đề mới in đúng 1 lần, không in đuôi cũ, không in câu không cần dọn
+  TEST_W_ASSETS="$absent"; TEST_W_DOWNLOAD="$absent"; TEST_W_UPDATES="$updates"
+  TEST_W_ASSETS_OK=0; TEST_W_UPDATES_OK=1; TEST_W_ACTION=""; TEST_W_BUSY=0
+  out=$(group_os_update_menu 2>&1) || failed=1
+  if contains "$out" "$no_old_msg"; then failed=1; fi
+  contains "$out" "$new_header" || failed=1
+  contains "$out" '  2.00 KB  /Library/Updates' || failed=1
+  if contains "$out" '/System/Library/AssetsV2'; then failed=1; fi
+  if contains "$out" 'Chỉ xem, không xóa:'; then failed=1; fi
+  if contains "$out" "$old_suffix"; then failed=1; fi
+  header_count=$(printf '%s\n' "$out" | grep -Fc "$new_header")
+  [ "$header_count" -eq 1 ] || failed=1
+
+  # 6. count = 0 và report_count = 0 -> giữ nguyên câu không tìm thấy, không in trùng
+  TEST_W_ASSETS="$absent"; TEST_W_DOWNLOAD="$absent"; TEST_W_UPDATES="$absent"
+  TEST_W_ASSETS_OK=0; TEST_W_UPDATES_OK=0; TEST_W_ACTION=""; TEST_W_BUSY=0
+  out=$(group_os_update_menu 2>&1) || failed=1
+  contains "$out" "$not_found_msg" || failed=1
+  if contains "$out" "$no_old_msg"; then failed=1; fi
+  if contains "$out" "$new_header"; then failed=1; fi
+
+  # 7. Linux giữ nguyên "Chỉ xem, không xóa:"
+  CLEANUP_OS=Linux
+  dnf() { return 0; }
+  pacman() { return 0; }
+  flatpak() { return 0; }
+  TEST_W_ACTION=""; TEST_W_BUSY=0
+  out=$(group_os_update_menu 2>&1) || failed=1
+  unset -f dnf pacman flatpak
+  contains "$out" 'Chỉ xem, không xóa:' || failed=1
+  if contains "$out" "$new_header"; then failed=1; fi
+  if contains "$out" "$no_old_msg"; then failed=1; fi
+
+  unset -f _gou_macos_assets_root _gou_macos_assets_download_root _gou_macos_updates_root \
+    _gou_macos_assets_size _gou_macos_updates_size group_os_update_actions group_os_update_busy
+  . "$SCRIPT_DIR/sh/lib/group_os_update.sh"
+
+  # 8. Báo cáo cap-nhat-he-dieu-hanh.txt của mục 1 trên macOS
+  local app="$root/app"
+  local reports="$root/reports"
+  local report_file
+  mkdir -p "$app/sh" "$root/home" "$root/tmp" "$reports" || return 1
+  cp "$SCRIPT_DIR/cleanup.sh" "$app/cleanup.sh"
+  cp -R "$SCRIPT_DIR/sh/"* "$app/sh/"
+  chmod +x "$app/cleanup.sh"
+  awk -v assets_dir="$assets" -v absent_dir="$absent" -v updates_dir="$updates" -v reports_dir="$reports" '
+    /^BANNER=/ {
+      print "CLEANUP_OS=Darwin"
+      print "CLEANUP_ELEVATED=0"
+      print "report_root() { printf \"%s\\n\" \"" reports_dir "\"; }"
+      print "_gou_macos_assets_root() { printf \"%s\\n\" \"" assets_dir "\"; }"
+      print "_gou_macos_assets_download_root() { printf \"%s\\n\" \"" absent_dir "\"; }"
+      print "_gou_macos_updates_root() { printf \"%s\\n\" \"" updates_dir "\"; }"
+      print "_gou_macos_assets_size() { printf \"1024\\n\"; }"
+      print "_gou_macos_updates_size() { printf \"2048\\n\"; }"
+      print "group_os_update_actions() { :; }"
+      print "group_os_update_busy() { return 1; }"
+    }
+    { print }
+  ' "$app/cleanup.sh" > "$app/cleanup.sh.tmp" && mv "$app/cleanup.sh.tmp" "$app/cleanup.sh"
+  chmod +x "$app/cleanup.sh"
+  HOME="$root/home" TMPDIR="$root/tmp" sh -c 'printf "1\n\n12\n" | "$1"' _ "$app/cleanup.sh" >/dev/null 2>&1 || failed=1
+  report_file=$(find "$reports" -type f -name 'cap-nhat-he-dieu-hanh.txt' 2>/dev/null | head -n 1)
+  if [ -z "$report_file" ] || [ ! -f "$report_file" ]; then
+    failed=1
+  else
+    grep -Fq "$no_old_msg" "$report_file" || failed=1
+    grep -Fq "$new_header" "$report_file" || failed=1
+    grep -Fq '  1.00 KB  /System/Library/AssetsV2' "$report_file" || failed=1
+    grep -Fq '  2.00 KB  /Library/Updates' "$report_file" || failed=1
+    if grep -Fq 'Chỉ xem, không xóa:' "$report_file"; then failed=1; fi
+    if grep -Fq "$old_suffix" "$report_file"; then failed=1; fi
+  fi
+
+  CLEANUP_ELEVATED="$original_elev"
+  if [ -n "$original_os" ]; then CLEANUP_OS="$original_os"; else unset CLEANUP_OS; fi
+  [ "$failed" -eq 0 ]
+}
+
 run_case 'menu contract maps and rejects keys' test_menu_contract
 run_case 'browser picker deletes only selected cache leaves' test_browser_picker
 run_case 'browser process detection fails closed' test_browser_process_fail_closed
@@ -1067,6 +1210,7 @@ run_case 'elevated running-app guard skips other user entries' test_elevated_run
 run_case 'elevated current home is not duplicated and keeps label' test_elevated_current_home_not_duplicated
 run_case 'elevated menu 3 after menu 1 excludes groups 8 and 9' test_elevated_menu3_excludes_group8_and_9
 run_case 'exported _GB_HOMES_CACHE and _GL_HOMES_CACHE are ignored' test_env_homes_cache_ignored
+run_case 'macOS update wording and menu 1 report match contract' test_os_macos_wording_and_menu1_report
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'FAIL: %d test case(s)\n' "$FAILURES"
