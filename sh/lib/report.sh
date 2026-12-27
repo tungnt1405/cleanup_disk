@@ -257,7 +257,7 @@ manifest_group_count() {
 report_write_group() {
   local g="${1:-}"
   local gname="${2:-}"
-  local fname fpath cnt gt pretty sz kind grp p ok=1 trash_unr=0 os=""
+  local fname fpath cnt gt pretty sz kind grp p ok=1 trash_unr=0 sys_unr=0 os=""
   [ "${REPORT_ACTIVE:-0}" = "1" ] || return 1
   [ -n "${REPORT_RUN_DIR:-}" ] || return 1
   fname=$(report_group_filename "$g") || return 1
@@ -272,6 +272,9 @@ report_write_group() {
   if [ "$g" = "6" ] && command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
     trash_unr=1
     os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  fi
+  if [ "$g" = "2" ] && command -v group_system_unreadable >/dev/null 2>&1 && group_system_unreadable; then
+    sys_unr=1
   fi
   local ai_skipped="" ai_oc=""
   if [ "$g" = "3" ]; then
@@ -302,8 +305,11 @@ report_write_group() {
       if [ -n "$ai_oc" ]; then
         printf '%s\n' "$ai_oc"
       fi &&
+      if [ "$sys_unr" -eq 1 ]; then
+        printf 'Không đọc được danh sách mở gần đây.\n'
+      fi &&
       if [ "$cnt" -eq 0 ]; then
-        if [ -z "$ai_skipped" ] && [ -z "$ai_oc" ]; then
+        if [ -z "$ai_skipped" ] && [ -z "$ai_oc" ] && [ "$sys_unr" -eq 0 ]; then
           printf 'Không có mục nào.\n'
         fi
       else
@@ -381,6 +387,12 @@ report_write_summary() {
         if [ "$g" = "6" ] && command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
           if [ "$cnt" -eq 0 ]; then
             printf '[%s/%s] %s: không đọc được\n' "$index" "$total_groups" "$gname" || { ok=0; break; }
+          else
+            printf '[%s/%s] %s: %s (%s mục, có phần không đọc được)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
+          fi
+        elif [ "$g" = "2" ] && command -v group_system_unreadable >/dev/null 2>&1 && group_system_unreadable; then
+          if [ "$cnt" -eq 0 ]; then
+            printf '[%s/%s] %s: %s (%s mục, không đọc được danh sách mở gần đây)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
           else
             printf '[%s/%s] %s: %s (%s mục, có phần không đọc được)\n' "$index" "$total_groups" "$gname" "$pretty" "$cnt" || { ok=0; break; }
           fi
@@ -513,14 +525,24 @@ report_result_append() {
 
 report_result_finish() {
   local freed="${1:-0}"
+  report_result_finish_note "Đã giải phóng: $(format_bytes "$freed")"
+  return 0
+}
+
+report_result_finish_note() {
+  local note="${1:-}"
   if [ -n "${REPORT_RESULT_FILE:-}" ]; then
     if [ "${REPORT_RESULT_INCOMPLETE:-0}" = "1" ]; then
       printf 'Kết quả xóa đã lưu tại: %s (không đầy đủ)\n' "$REPORT_RESULT_FILE"
     elif [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
-      if printf '\nĐã giải phóng: %s\n' "$(format_bytes "$freed")" >> "$REPORT_RESULT_FILE" 2>/dev/null; then
-        printf 'Kết quả xóa đã lưu tại: %s\n' "$REPORT_RESULT_FILE"
+      if [ -n "$note" ]; then
+        if printf '\n%s\n' "$note" >> "$REPORT_RESULT_FILE" 2>/dev/null; then
+          printf 'Kết quả xóa đã lưu tại: %s\n' "$REPORT_RESULT_FILE"
+        else
+          printf 'Kết quả xóa đã lưu tại: %s (không đầy đủ)\n' "$REPORT_RESULT_FILE"
+        fi
       else
-        printf 'Kết quả xóa đã lưu tại: %s (không đầy đủ)\n' "$REPORT_RESULT_FILE"
+        printf 'Kết quả xóa đã lưu tại: %s\n' "$REPORT_RESULT_FILE"
       fi
     fi
   fi

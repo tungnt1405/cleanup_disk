@@ -170,7 +170,9 @@ _reset_manifest() {
   : > "$PATHS"
   MANIFEST_COUNT=0
   CLEAN_FREED=0
+  GROUP_SYSTEM_UNREADABLE=0
   GROUP_TRASH_UNREADABLE=0
+  GROUP_TRASH_FINDER_EMPTIED=0
   group_ai_reset
   group_large_unreadable_reset
   report_reset
@@ -374,6 +376,9 @@ _print_group() {
   if [ "$wrote_report" = "0" ]; then
     manifest_print_group "$g"
   fi
+  if [ "$g" = "2" ] && command -v group_system_unreadable >/dev/null 2>&1 && group_system_unreadable; then
+    printf '  Không đọc được danh sách mở gần đây.\n'
+  fi
   if [ "$g" = "6" ] && group_trash_unreadable; then
     if [ "$gt" -gt 0 ]; then
       printf '  Có thể dọn: %s (%s mục)\n' "$pretty" "$cnt"
@@ -381,6 +386,9 @@ _print_group() {
     printf '  Không đọc được thùng rác.\n'
     if [ "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" = "Darwin" ]; then
       printf '  Nếu chỉ muốn dọn thùng rác, mở Finder và chọn Dọn sạch Thùng rác.\n'
+      if [ "${CLEANUP_ELEVATED:-0}" != "1" ] && [ "${_CURRENT_MENU:-}" != "8" ]; then
+        printf '  Hoặc vào mục 8 để dọn toàn bộ thùng rác bằng Finder.\n'
+      fi
     fi
   else
     printf '  Có thể dọn: %s (%s mục)\n' "$pretty" "$cnt"
@@ -431,7 +439,7 @@ _print_opencode_total_note() {
 }
 
 _print_summary() {
-  local total free
+  local total free any_unr=0
   total=$(manifest_total)
   free="${DISK_FREE_BYTES:-0}"
   printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")"
@@ -439,6 +447,12 @@ _print_summary() {
   printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
   printf 'Ước tính còn trống sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
   if command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
+    any_unr=1
+  fi
+  if command -v group_system_unreadable >/dev/null 2>&1 && group_system_unreadable; then
+    any_unr=1
+  fi
+  if [ "$any_unr" -eq 1 ]; then
     print_permission_help
   fi
 }
@@ -467,6 +481,9 @@ _print_preview_summary() {
     any_unr=1
   fi
   if command -v group_trash_unreadable >/dev/null 2>&1 && group_trash_unreadable; then
+    any_unr=1
+  fi
+  if command -v group_system_unreadable >/dev/null 2>&1 && group_system_unreadable; then
     any_unr=1
   fi
   printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
@@ -622,6 +639,7 @@ while :; do
       wait_enter
       ;;
     8)
+      _CURRENT_MENU="8"
       _reset_manifest
       _scan_group_ui 6 1 1
       report_begin || true
@@ -631,8 +649,14 @@ while :; do
         report_write_summary "$(manifest_total)" "${DISK_FREE_BYTES:-0}" 6 || true
       fi
       _print_report_saved
-      _confirm_and_clean 6
-      group_trash_projects_menu
+      if [ "$(manifest_count)" -gt 0 ] || ! group_trash_unreadable; then
+        _confirm_and_clean 6
+      fi
+      group_trash_finder_menu
+      if [ "${GROUP_TRASH_FINDER_EMPTIED:-0}" != "1" ]; then
+        group_trash_projects_menu
+      fi
+      _CURRENT_MENU=""
       wait_enter
       ;;
     9)

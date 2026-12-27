@@ -503,5 +503,285 @@ _gt_other_users() { :; }
 
 assert_eq "sudo elevated: _gt_target_uids includes 0 and HOME owner 501 once" "$UIDS_OUT" "0,501,"
 
+# =========================================================================
+# 9. macOS Finder Trash fallback (menu 8 only, stubbed osascript)
+# =========================================================================
+FINDER_STUB_DIR="$SANDBOX/finder_stub_bin"
+mkdir -p "$FINDER_STUB_DIR"
+FINDER_CALLS="$SANDBOX/finder_calls.log"
+cat > "$FINDER_STUB_DIR/osascript" <<'STUB'
+#!/bin/sh
+printf 'REAL_PATH_STUB:%s\n' "$*" >> "${FINDER_CALLS:-/dev/null}"
+exit 99
+STUB
+chmod +x "$FINDER_STUB_DIR/osascript"
+export FINDER_CALLS
+
+_FINDER_ORIG_PATH="$PATH"
+FINDER_EMPTY_RC=0
+FINDER_EMPTY_OUT=""
+FINDER_COUNT_RC=0
+FINDER_COUNT_OUT="0"
+
+_gt_finder_osascript() {
+  local script="${1:-}"
+  printf '%s\n' "$script" >> "$FINDER_CALLS"
+  case "$script" in
+    *"empty trash"*)
+      printf '%s\n' "$FINDER_EMPTY_OUT"
+      return "$FINDER_EMPTY_RC"
+      ;;
+    *"count items of trash"*)
+      printf '%s\n' "$FINDER_COUNT_OUT"
+      return "$FINDER_COUNT_RC"
+      ;;
+  esac
+  return 1
+}
+
+disk_info_refresh() {
+  DISK_FREE_BYTES=1073741824
+}
+
+reset_finder_test() {
+  : > "$FINDER_CALLS"
+  FINDER_EMPTY_RC=0
+  FINDER_EMPTY_OUT=""
+  FINDER_COUNT_RC=0
+  FINDER_COUNT_OUT="0"
+  GROUP_TRASH_FINDER_EMPTIED=0
+  CLEANUP_ELEVATED=0
+  CLEANUP_OS="Darwin"
+  PATH="$FINDER_STUB_DIR:$_FINDER_ORIG_PATH"
+  export PATH
+  report_begin >/dev/null 2>&1 || true
+}
+
+# 9a. Success: empty rc=0, count=0
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder success: explanation mentions Full Disk Access" "$OUT_F" "Quyền truy cập đầy đủ"
+assert_contains "finder success: explanation mentions whole trash & drives" "$OUT_F" "TOÀN BỘ thùng rác"
+assert_contains "finder success: reports emptied" "$OUT_F" "Đã dọn sạch toàn bộ thùng rác bằng Finder (còn 0 mục)."
+assert_contains "finder success: shows disk free space" "$OUT_F" "Ổ đĩa đang trống:"
+assert_not_contains "finder success: does not claim freed bytes" "$OUT_F" "Đã giải phóng:"
+CALL_COUNT=$(wc -l < "$FINDER_CALLS" | tr -d ' ')
+assert_eq "finder success: called empty then count" "$CALL_COUNT" "2"
+if [ -f "${REPORT_RUN_DIR:-}/ket-qua-xoa.txt" ] && grep -Fq "Toàn bộ thùng rác đã được dọn bằng Finder" "${REPORT_RUN_DIR}/ket-qua-xoa.txt"; then
+  pass "finder success: logged to ket-qua-xoa.txt"
+else
+  fail "finder success: missing log in ket-qua-xoa.txt"
+fi
+
+# 9b. Permission denied (-1743) on empty
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_EMPTY_RC=1
+FINDER_EMPTY_OUT="execution error: Not authorized to send Apple events to Finder. (-1743)"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder -1743: mentions error code" "$OUT_F" "-1743"
+assert_contains "finder -1743: mentions Automation setting" "$OUT_F" "System Settings > Privacy & Security > Automation"
+assert_not_contains "finder -1743: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_eq "finder -1743: emptied flag stays 0" "$GROUP_TRASH_FINDER_EMPTIED" "0"
+
+# 9b2. Timeout (-1712) on empty -> unconfirmed (not success, not failure)
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_EMPTY_RC=1
+FINDER_EMPTY_OUT="execution error: Finder got an error: AppleEvent timed out. (-1712)"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder -1712: says may take a few minutes" "$OUT_F" "có thể mất vài phút"
+assert_contains "finder -1712: mentions error code" "$OUT_F" "-1712"
+assert_contains "finder -1712: says Finder may still be emptying" "$OUT_F" "có thể vẫn đang dọn thùng rác"
+assert_not_contains "finder -1712: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_not_contains "finder -1712: does not claim failure" "$OUT_F" "Không dọn được"
+assert_eq "finder -1712: emptied flag stays 0" "$GROUP_TRASH_FINDER_EMPTIED" "0"
+if [ -f "${REPORT_RUN_DIR:-}/ket-qua-xoa.txt" ] && grep -Fq "[CHƯA XÁC NHẬN]" "${REPORT_RUN_DIR}/ket-qua-xoa.txt"; then
+  pass "finder -1712: logged as unconfirmed in ket-qua-xoa.txt"
+else
+  fail "finder -1712: missing unconfirmed log in ket-qua-xoa.txt"
+fi
+
+# 9c. Permission denied (-1743) on count
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_COUNT_RC=1
+FINDER_COUNT_OUT="execution error: Not authorized (-1743)"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder count -1743: mentions Automation setting" "$OUT_F" "System Settings > Privacy & Security > Automation"
+assert_not_contains "finder count -1743: does not claim success" "$OUT_F" "Đã dọn sạch"
+
+# 9c2. Timeout (-1712) on count -> keeps existing unconfirmed message
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_COUNT_RC=1
+FINDER_COUNT_OUT="execution error: AppleEvent timed out. (-1712)"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder count -1712: unconfirmed message" "$OUT_F" "Chưa xác nhận được thùng rác đã trống"
+assert_not_contains "finder count -1712: does not claim success" "$OUT_F" "Đã dọn sạch"
+
+# 9d. Other failure on empty
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_EMPTY_RC=1
+FINDER_EMPTY_OUT="some random error"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder other fail: generic message" "$OUT_F" "Không dọn được thùng rác bằng Finder."
+assert_not_contains "finder other fail: does not claim success" "$OUT_F" "Đã dọn sạch"
+
+# 9e. Items remain (count > 0)
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_COUNT_OUT="3"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder remaining: reports 3 items left" "$OUT_F" "vẫn còn 3 mục"
+assert_not_contains "finder remaining: does not claim success" "$OUT_F" "Đã dọn sạch"
+
+# 9f. Invalid count output
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_COUNT_OUT="oops"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder bad count: unconfirmed message" "$OUT_F" "Chưa xác nhận được thùng rác đã trống"
+assert_not_contains "finder bad count: does not claim success" "$OUT_F" "Đã dọn sạch"
+
+# 9g. Cancel (y, XOA , no) - must NOT contact Finder before XOA
+for bad_ans in "y" "XOA " "xoa" "n" ""; do
+  reset_finder_test
+  GROUP_TRASH_UNREADABLE=1
+  OUT_F=$(printf '%s\n' "$bad_ans" | group_trash_finder_menu)
+  assert_contains "finder cancel '$bad_ans': cancelled" "$OUT_F" "Đã hủy dọn thùng rác bằng Finder."
+  assert_eq "finder cancel '$bad_ans': never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+done
+
+# 9h. EOF - must NOT contact Finder
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+OUT_F=$(group_trash_finder_menu < /dev/null)
+assert_contains "finder eof: cancelled" "$OUT_F" "Đã hủy dọn thùng rác bằng Finder."
+assert_eq "finder eof: never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+
+# 9i. Readable Trash -> not offered
+reset_finder_test
+GROUP_TRASH_UNREADABLE=0
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_eq "finder readable trash: silent & not offered" "$OUT_F" ""
+assert_eq "finder readable trash: never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+
+# 9j. Linux -> not offered
+reset_finder_test
+CLEANUP_OS="Linux"
+GROUP_TRASH_UNREADABLE=1
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_eq "finder linux: silent & not offered" "$OUT_F" ""
+assert_eq "finder linux: never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+
+# 9k. Elevated -> not offered
+reset_finder_test
+CLEANUP_ELEVATED=1
+GROUP_TRASH_UNREADABLE=1
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_eq "finder elevated: silent & not offered" "$OUT_F" ""
+assert_eq "finder elevated: never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+
+# 9l. osascript missing -> not offered
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+PATH="$SANDBOX/nonexistent_empty_bin"
+export PATH
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+PATH="$_FINDER_ORIG_PATH"
+unset CLEANUP_OS
+export PATH
+assert_eq "finder osascript missing: silent & not offered" "$OUT_F" ""
+assert_eq "finder osascript missing: never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+
+# 9m. End-to-end cleanup.sh: menus 1 and 3 never call osascript, point to menu 8,
+#     and print_permission_help is shown only once when both Trash & recents unreadable
+if [ "$(id -u)" -eq 0 ] || [ "$(command uname -s)" != "Darwin" ]; then
+  skip "e2e cleanup.sh menus 1/3/4 (requires non-root macOS)"
+else
+  E2E_HOME="$SANDBOX/e2e_home"
+  E2E_TMP="$SANDBOX/e2e_tmp"
+  E2E_CALLS="$SANDBOX/e2e_osascript_calls"
+  mkdir -p "$E2E_HOME/.Trash" "$E2E_HOME/Library/Application Support/com.apple.sharedfilelist" "$E2E_TMP"
+  chmod 000 "$E2E_HOME/.Trash" "$E2E_HOME/Library/Application Support/com.apple.sharedfilelist"
+  : > "$E2E_CALLS"
+
+  E2E_OUT1=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$FINDER_STUB_DIR:$_FINDER_ORIG_PATH" \
+    bash "$SCRIPT_DIR/cleanup.sh" <<< $'1\n\n12\n' 2>/dev/null)
+  assert_eq "e2e menu 1: never calls osascript" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
+  assert_contains "e2e menu 1: reports unreadable recents" "$E2E_OUT1" "Không đọc được danh sách mở gần đây."
+  assert_contains "e2e menu 1: points to menu 8" "$E2E_OUT1" "vào mục 8 để dọn toàn bộ thùng rác bằng Finder"
+  HELP_CNT1=$(printf '%s\n' "$E2E_OUT1" | grep -c "Cách cấp quyền để xem đầy đủ:" || true)
+  assert_eq "e2e menu 1: permission help printed once" "$HELP_CNT1" "1"
+
+  E2E_OUT3=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$FINDER_STUB_DIR:$_FINDER_ORIG_PATH" \
+    bash "$SCRIPT_DIR/cleanup.sh" <<< $'3\nn\n\n12\n' 2>/dev/null)
+  assert_eq "e2e menu 3: never calls osascript" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
+  assert_contains "e2e menu 3: reports unreadable recents" "$E2E_OUT3" "Không đọc được danh sách mở gần đây."
+  assert_contains "e2e menu 3: points to menu 8" "$E2E_OUT3" "vào mục 8 để dọn toàn bộ thùng rác bằng Finder"
+  HELP_CNT3=$(printf '%s\n' "$E2E_OUT3" | grep -c "Cách cấp quyền để xem đầy đủ:" || true)
+  assert_eq "e2e menu 3: permission help printed once" "$HELP_CNT3" "1"
+
+  chmod 700 "$E2E_HOME/.Trash" "$E2E_HOME/Library/Application Support/com.apple.sharedfilelist"
+
+  # Menu 4 with unreadable recent list
+  chmod 000 "$E2E_HOME/Library/Application Support/com.apple.sharedfilelist"
+  E2E_OUT4=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$FINDER_STUB_DIR:$_FINDER_ORIG_PATH" \
+    bash "$SCRIPT_DIR/cleanup.sh" <<< $'4\nn\n\n12\n' 2>/dev/null)
+  assert_contains "e2e menu 4: reports unreadable recents" "$E2E_OUT4" "Không đọc được danh sách mở gần đây."
+  HELP_CNT4=$(printf '%s\n' "$E2E_OUT4" | grep -c "Cách cấp quyền để xem đầy đủ:" || true)
+  assert_eq "e2e menu 4: permission help printed once" "$HELP_CNT4" "1"
+  chmod 700 "$E2E_HOME/Library/Application Support/com.apple.sharedfilelist"
+
+  # E2E menu 8 with canned PATH osascript stub (never calls real osascript)
+  E2E_OSA_BIN="$SANDBOX/e2e_osa_bin"
+  mkdir -p "$E2E_OSA_BIN"
+  cat > "$E2E_OSA_BIN/osascript" <<'E2E_STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "${FINDER_CALLS:-/dev/null}"
+case "$*" in
+  *"empty trash"*) exit 0 ;;
+  *"count items of trash"*) printf '0\n'; exit 0 ;;
+esac
+exit 1
+E2E_STUB
+  chmod +x "$E2E_OSA_BIN/osascript"
+
+  # 8a. Unreadable Trash with 0 items + exact XOA -> calls empty then count, reports success
+  chmod 000 "$E2E_HOME/.Trash"
+  : > "$E2E_CALLS"
+  E2E_OUT8_OK=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
+    bash "$SCRIPT_DIR/cleanup.sh" <<< $'8\nXOA\n\n12\n' 2>/dev/null)
+  assert_eq "e2e menu 8 XOA: called empty then count" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "2"
+  assert_contains "e2e menu 8 XOA: first call is empty trash" "$(head -n 1 "$E2E_CALLS")" "empty trash"
+  assert_contains "e2e menu 8 XOA: second call is count items" "$(tail -n 1 "$E2E_CALLS")" "count items of trash"
+  assert_contains "e2e menu 8 XOA: reports success" "$E2E_OUT8_OK" "Đã dọn sạch toàn bộ thùng rác bằng Finder (còn 0 mục)."
+
+  # 8b. Unreadable Trash with 0 items + wrong answer -> makes no call
+  : > "$E2E_CALLS"
+  E2E_OUT8_NO=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
+    bash "$SCRIPT_DIR/cleanup.sh" <<< $'8\nn\n\n12\n' 2>/dev/null)
+  assert_eq "e2e menu 8 wrong answer: makes no osascript call" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
+  assert_contains "e2e menu 8 wrong answer: cancels" "$E2E_OUT8_NO" "Đã hủy dọn thùng rác bằng Finder."
+  chmod 700 "$E2E_HOME/.Trash"
+
+  # 8c. Readable Trash with normal item + project folder -> no Finder offer, y/N and project XOA work
+  E2E_READ_HOME="$SANDBOX/e2e_read_home"
+  mkdir -p "$E2E_READ_HOME/.Trash/myproj/.git"
+  printf 'junk\n' > "$E2E_READ_HOME/.Trash/junk.txt"
+  printf 'code\n' > "$E2E_READ_HOME/.Trash/myproj/main.sh"
+  : > "$E2E_CALLS"
+  E2E_OUT8_R=$(HOME="$E2E_READ_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
+    bash "$SCRIPT_DIR/cleanup.sh" <<< $'8\ny\nXOA\n\n12\n' 2>/dev/null)
+  assert_eq "e2e menu 8 readable: never calls osascript" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
+  assert_not_contains "e2e menu 8 readable: no Finder offer" "$E2E_OUT8_R" "Dọn toàn bộ thùng rác bằng Finder:"
+  assert_contains "e2e menu 8 readable: shows project XOA prompt" "$E2E_OUT8_R" "Gõ XOA để xóa các thư mục dự án này:"
+  assert_gone "e2e menu 8 readable: normal file deleted by y" "$E2E_READ_HOME/.Trash/junk.txt"
+  assert_gone "e2e menu 8 readable: project deleted by XOA" "$E2E_READ_HOME/.Trash/myproj"
+fi
+
 printf '\nSummary: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
