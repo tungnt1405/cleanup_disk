@@ -1,4 +1,4 @@
-﻿# clean_engine.ps1 - Fast single-process cleaning engine for groups 2, 3, 4 and 5 (Windows PowerShell 5.1)
+# clean_engine.ps1 - Fast single-process cleaning engine for groups 2, 3, 4 and 5 (Windows PowerShell 5.1)
 # Invoke from a .bat file with this exact line (reads UTF-8 without BOM and avoids -File execution policy issues):
 #   powershell -NoProfile -NonInteractive -Command "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:CLEANUP_ENGINE,[Text.Encoding]::UTF8)))"
 #
@@ -18,6 +18,7 @@
 #   0  Group processed (even if items were skipped or failed to delete)
 #   2  Missing or invalid environment configuration (nothing was deleted)
 #   3  Failed to read manifest or initialize output files (nothing was deleted)
+#   4  Stopped midway after item processing began (do NOT run fallback)
 
 $ErrorActionPreference = 'Stop'
 
@@ -42,6 +43,8 @@ $script:DelCount = 0
 $script:SkipCount = 0
 $script:ErrCount = 0
 $script:ResultFileFailed = 0
+$script:StartedItems = $false
+$script:CountsWriteFailed = $false
 $script:ResultActive = $false
 $script:ResultFile = ''
 $script:ResultWarned = $false
@@ -333,8 +336,16 @@ function Write-ProgressLine {
 }
 
 function Write-CountsFile {
+    param([switch]$ThrowOnError)
     $line = "$($script:DelCount)|$($script:SkipCount)|$($script:ErrCount)|$($script:ResultFileFailed)$($script:CrLf)"
-    [IO.File]::WriteAllText($script:CountsFile, $line, $script:Utf8NoBom)
+    try {
+        [IO.File]::WriteAllText($script:CountsFile, $line, $script:Utf8NoBom)
+        return $true
+    } catch {
+        $script:CountsWriteFailed = $true
+        if ($ThrowOnError) { throw }
+        return $false
+    }
 }
 
 function Write-ResultLine {
@@ -915,8 +926,8 @@ function Remove-FileNoReadOnly {
     try {
         $origAttr = [IO.File]::GetAttributes($LongPath)
         if (([int]$origAttr -band $script:ReparseFlag) -ne 0) { return $false }
-        # Standalone del /f /q does not delete Hidden files; rd /s /q does.
-        if (-not $AllowHidden -and (([int]$origAttr -band [int][IO.FileAttributes]::Hidden) -ne 0)) {
+        # Standalone del /f /q deletes ReadOnly files, but refuses Hidden or System files; rd /s /q deletes all three.
+        if (-not $AllowHidden -and (([int]$origAttr -band $script:HiddenOrSystemFlag) -ne 0)) {
             return $false
         }
         if (([int]$origAttr -band [int][IO.FileAttributes]::ReadOnly) -ne 0) {
@@ -1037,18 +1048,12 @@ function Remove-SafeItem {
                 return (Remove-FileNoReadOnly $lp)
             } elseif ($Kind -ieq 'dir') {
                 if (-not [IO.Directory]::Exists($lp)) { return $false }
-                $origAttr = $null
+                # Non-recursive rd fails on ReadOnly empty directories (matching cmd's rd behavior).
                 try {
-                    $origAttr = [IO.File]::GetAttributes($lp)
-                    if (([int]$origAttr -band $script:ReparseFlag) -ne 0) { return $false }
-                    if (([int]$origAttr -band [int][IO.FileAttributes]::ReadOnly) -ne 0) {
-                        [IO.File]::SetAttributes($lp, ($origAttr -band (-bnot [IO.FileAttributes]::ReadOnly)))
-                    }
+                    $da = [IO.File]::GetAttributes($lp)
+                    if (([int]$da -band $script:ReparseFlag) -ne 0) { return $false }
                     [IO.Directory]::Delete($lp, $false)
                 } catch {
-                    if ($null -ne $origAttr -and [IO.Directory]::Exists($lp)) {
-                        try { [IO.File]::SetAttributes($lp, $origAttr) } catch { }
-                    }
                     return $false
                 }
                 return (-not [IO.Directory]::Exists($lp))
@@ -1071,6 +1076,8 @@ function Remove-SafeItem {
 
 # ---- Entry point ----
 try {
+    try { [Console]::OutputEncoding = $script:Utf8NoBom } catch { }
+
     $group = [string]$env:CLEANUP_PS_GROUP
     $manifest = [string]$env:CLEANUP_MANIFEST
     $cleanupDir = [string]$env:CLEANUP_DIR
@@ -1084,7 +1091,7 @@ try {
 
     $script:CountsFile = Join-Path $cleanupDir 'clean_counts.txt'
     try {
-        Write-CountsFile
+        [void](Write-CountsFile -ThrowOnError)
     } catch {
         exit 3
     }
@@ -1129,95 +1136,112 @@ try {
 
     $total = $items.Count
     for ($i = 0; $i -lt $total; $i++) {
+        $script:StartedItems = $true
         $item = $items[$i]
         $sz = $item.Size
         $kd = $item.Kind
         $cand = $item.Path
 
-        Write-ProgressLine ($i + 1) $total
+        try {
+            Write-ProgressLine ($i + 1) $total
 
-        if ($group -eq '3') {
-            $agent = Get-AiAgentFromPath $cand
-            if ([string]::IsNullOrEmpty($agent) -or (Test-AiAgentRunning $agent)) {
-                $script:SkipCount++
-                Write-CountsFile
-                Write-ResultLine '  [BỎ QUA - ĐANG CHẠY] ' $cand
-                continue
-            }
-
-            $scStatus = Test-Group3Sidecar $cand
-            if ($scStatus -eq 'skip') {
-                $script:SkipCount++
-                Write-CountsFile
-                Write-ResultLine '  [BỎ QUA] ' $cand
-                continue
-            }
-            if ($scStatus -ne 'allow') {
-                if (-not (Test-Group3Allowed $cand)) {
+            if ($group -eq '3') {
+                $agent = Get-AiAgentFromPath $cand
+                if ([string]::IsNullOrEmpty($agent) -or (Test-AiAgentRunning $agent)) {
                     $script:SkipCount++
-                    Write-CountsFile
+                    [void](Write-CountsFile)
+                    Write-ResultLine '  [BỎ QUA - ĐANG CHẠY] ' $cand
+                    continue
+                }
+
+                $scStatus = Test-Group3Sidecar $cand
+                if ($scStatus -eq 'skip') {
+                    $script:SkipCount++
+                    [void](Write-CountsFile)
                     Write-ResultLine '  [BỎ QUA] ' $cand
                     continue
                 }
+                if ($scStatus -ne 'allow') {
+                    if (-not (Test-Group3Allowed $cand)) {
+                        $script:SkipCount++
+                        [void](Write-CountsFile)
+                        Write-ResultLine '  [BỎ QUA] ' $cand
+                        continue
+                    }
+                }
+
+                if (-not (Remove-SafeItem $group $kd $cand)) {
+                    $script:ErrCount++
+                    [void](Write-CountsFile)
+                    Write-ResultLine '  [LỖI] ' $cand
+                    continue
+                }
+
+                if ($kd -ieq 'file') {
+                    [void]$script:AiDeletedMains.Add($cand)
+                    try {
+                        [IO.File]::AppendAllText($script:AiDeletedMainsFile, $cand + $script:CrLf, $script:Utf8NoBom)
+                    } catch { }
+                }
+                try {
+                    [IO.File]::AppendAllText($script:FreedFile, $sz + $script:CrLf, $script:Utf8NoBom)
+                } catch { }
+                $script:DelCount++
+                [void](Write-CountsFile)
+                Write-ResultLine '  [ĐÃ XÓA] ' $cand
+                continue
+            }
+
+            $allowed = $false
+            switch ($group) {
+                '2' { $allowed = Test-Group2Allowed $cand }
+                '4' { $allowed = Test-Group4Allowed $cand }
+                '5' { $allowed = Test-Group5Allowed $cand }
+            }
+            if (-not $allowed) {
+                $script:SkipCount++
+                [void](Write-CountsFile)
+                Write-ResultLine '  [BỎ QUA] ' $cand
+                continue
             }
 
             if (-not (Remove-SafeItem $group $kd $cand)) {
                 $script:ErrCount++
-                Write-CountsFile
+                [void](Write-CountsFile)
                 Write-ResultLine '  [LỖI] ' $cand
                 continue
             }
 
-            if ($kd -ieq 'file') {
-                [void]$script:AiDeletedMains.Add($cand)
-                try {
-                    [IO.File]::AppendAllText($script:AiDeletedMainsFile, $cand + $script:CrLf, $script:Utf8NoBom)
-                } catch { }
-            }
             try {
                 [IO.File]::AppendAllText($script:FreedFile, $sz + $script:CrLf, $script:Utf8NoBom)
             } catch { }
             $script:DelCount++
-            Write-CountsFile
+            [void](Write-CountsFile)
             Write-ResultLine '  [ĐÃ XÓA] ' $cand
-            continue
-        }
-
-        $allowed = $false
-        switch ($group) {
-            '2' { $allowed = Test-Group2Allowed $cand }
-            '4' { $allowed = Test-Group4Allowed $cand }
-            '5' { $allowed = Test-Group5Allowed $cand }
-        }
-        if (-not $allowed) {
-            $script:SkipCount++
-            Write-CountsFile
-            Write-ResultLine '  [BỎ QUA] ' $cand
-            continue
-        }
-
-        if (-not (Remove-SafeItem $group $kd $cand)) {
+        } catch {
             $script:ErrCount++
-            Write-CountsFile
-            Write-ResultLine '  [LỖI] ' $cand
-            continue
+            [void](Write-CountsFile)
+            try { Write-ResultLine '  [LỖI] ' $cand } catch { }
         }
-
-        try {
-            [IO.File]::AppendAllText($script:FreedFile, $sz + $script:CrLf, $script:Utf8NoBom)
-        } catch { }
-        $script:DelCount++
-        Write-CountsFile
-        Write-ResultLine '  [ĐÃ XÓA] ' $cand
     }
 
     Clear-ProgressLine
-    Write-CountsFile
+    if (Write-CountsFile) {
+        $script:CountsWriteFailed = $false
+    }
+    if ($script:CountsWriteFailed) {
+        [Console]::Error.WriteLine("CLEANUP_COUNTS=$($script:DelCount)|$($script:SkipCount)|$($script:ErrCount)|$($script:ResultFileFailed)")
+        exit 4
+    }
     exit 0
 } catch {
     Clear-ProgressLine
-    if (-not [string]::IsNullOrEmpty($script:CountsFile)) {
-        try { Write-CountsFile } catch { }
+    if ($script:StartedItems) {
+        if (-not [string]::IsNullOrEmpty($script:CountsFile)) {
+            [void](Write-CountsFile)
+        }
+        [Console]::Error.WriteLine("CLEANUP_COUNTS=$($script:DelCount)|$($script:SkipCount)|$($script:ErrCount)|$($script:ResultFileFailed)")
+        exit 4
     }
     exit 3
 }
