@@ -7,12 +7,13 @@ a generated .bat, and compares exactly what changed.
 
 Usage:
     python tests/windows/compare_clean.py --old <lib dir> --new <lib dir>
-        [--case NAME] [--keep]
+        [--case NAME] [--keep] [--force-fallback]
     python tests/windows/compare_clean.py --old-ref <git ref> --new <lib dir>
-        [--case NAME] [--keep]
+        [--case NAME] [--keep] [--force-fallback]
 
-Exit status is 0 only when every selected case matches (and no safety problem
-was found).  Python 3 standard library only.
+Exit status is 0 only when every selected case really ran and matched (no
+skips, missing outcomes, safety problems or errors).  Python 3 standard library
+only.
 """
 
 from __future__ import annotations
@@ -89,18 +90,29 @@ class NotCovered(Exception):
 # Low-level Windows helpers
 
 
+def _needs_ext_path(p: str) -> bool:
+    if len(p) >= 240 or any(ord(c) < 32 or ord(c) == 127 for c in p):
+        return True
+    core = p[4:] if p.startswith("\\\\?\\") else p
+    if core.startswith("\\\\"):
+        core = core[2:]
+    for seg in core.replace("/", "\\").split("\\"):
+        if seg and (seg.endswith(".") or seg.endswith(" ")):
+            return True
+    return False
+
+
 def win_ext(path: str) -> str:
     p = os.fspath(path)
     if p.startswith(EXT):
         return p
-    p = os.path.abspath(p)
-    if p.startswith("\\\\"):
-        if len(p) >= 240 or any(ord(c) < 32 or ord(c) == 127 for c in p):
-            return EXT + "UNC\\" + p[2:]
+    if not os.path.isabs(p):
+        p = os.path.abspath(p)
+    if not _needs_ext_path(p):
         return p
-    if len(p) >= 240 or any(ord(c) < 32 or ord(c) == 127 for c in p):
-        return EXT + p
-    return p
+    if p.startswith("\\\\"):
+        return EXT + "UNC\\" + p[2:]
+    return EXT + p
 
 
 def _clear_ro_hs(path: str) -> None:
@@ -1052,11 +1064,100 @@ def build_drive_root(b: Builder) -> dict:
     return {}
 
 
+ATTR_COMBOS: list[tuple[str, dict]] = [
+    ("R", {"readonly": True}),
+    ("H", {"hidden": True}),
+    ("S", {"system": True}),
+    ("RH", {"readonly": True, "hidden": True}),
+    ("RS", {"readonly": True, "system": True}),
+    ("HS", {"hidden": True, "system": True}),
+    ("RHS", {"readonly": True, "hidden": True, "system": True}),
+]
+
+
+def build_g2_attributes(b: Builder) -> dict:
+    g = "2"
+    old = b.age_old(7)
+    for tag, kw in ATTR_COMBOS:
+        f = b.temp / f"attr_{tag}_file.bin"
+        b.write_file(f, b"attr file", mtime=old, **kw)
+        b.add(f, "file", g)
+        d = b.temp / f"attr_{tag}_dir"
+        b.make_dir(d, mtime=old)
+        b.set_attrs(d, **kw)
+        b.add(d, "dir", g)
+    return {}
+
+
+def build_g4_attributes(b: Builder) -> dict:
+    g = "4"
+    old = b.age_old(1)
+    cache = b.user / ".claude" / "cache"
+    b.make_dir(cache)
+    for tag, kw in ATTR_COMBOS:
+        f = cache / f"attr_{tag}_empty.tmp"
+        b.write_file(f, b"", mtime=old, **kw)
+        b.add(f, "file", g)
+        d = cache / f"attr_{tag}_edir"
+        b.make_dir(d, mtime=old)
+        b.set_attrs(d, **kw)
+        b.add(d, "dir", g)
+    return {"roots": [str(cache)]}
+
+
+def build_g2_trailing_names(b: Builder) -> dict:
+    g = "2"
+    old = b.age_old(7)
+    for suffix in (".", " "):
+        f = b.temp / f"trail_file{suffix}"
+        b.write_file(f, b"trailing file", mtime=old)
+        b.add(f, "file", g)
+        d = b.temp / f"trail_dir{suffix}"
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+    return {}
+
+
+def build_g4_trailing_names(b: Builder) -> dict:
+    g = "4"
+    old = b.age_old(1)
+    cache = b.user / ".claude" / "cache"
+    b.make_dir(cache)
+    for suffix in (".", " "):
+        f = cache / f"trail_empty{suffix}"
+        b.write_file(f, b"", mtime=old)
+        b.add(f, "file", g)
+        d = cache / f"trail_edir{suffix}"
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+    return {"roots": [str(cache)]}
+
+
+def build_g3_many_items(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    new = b.age_new(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    for i in range(4):
+        f = root / f"many_allowed_{i:02d}.log"
+        b.write_file(f, b"many allowed", mtime=old)
+        b.add(f, "file", g)
+    for i in range(56):
+        f = root / f"many_blocked_{i:02d}.log"
+        b.write_file(f, b"many blocked", mtime=new)
+        b.add(f, "file", g)
+    return {}
+
+
 CASES: list[CaseDef] = [
+    CaseDef("g3_many_items", "3", "group_ai.bat", build_g3_many_items),
     CaseDef("g2_allowed_temp", "2", "group_system.bat", build_g2_allowed_temp),
     CaseDef("g2_allowed_apps", "2", "group_system.bat", build_g2_allowed_apps),
     CaseDef("g2_refused", "2", "group_system.bat", build_g2_refused),
     CaseDef("g2_long_paths", "2", "group_system.bat", build_g2_long_paths),
+    CaseDef("g2_attributes", "2", "group_system.bat", build_g2_attributes),
+    CaseDef("g2_trailing_names", "2", "group_system.bat", build_g2_trailing_names),
     CaseDef("g3_allowed_home", "3", "group_ai.bat", _build_g3_allowed_location("home")),
     CaseDef("g3_allowed_local", "3", "group_ai.bat", _build_g3_allowed_location("local")),
     CaseDef("g3_allowed_roaming", "3", "group_ai.bat", _build_g3_allowed_location("roaming")),
@@ -1068,6 +1169,8 @@ CASES: list[CaseDef] = [
     CaseDef("reparse_g3", "3", "group_ai.bat", build_reparse_g3),
     CaseDef("g4_allowed", "4", "group_zero.bat", build_g4_allowed),
     CaseDef("g4_refused", "4", "group_zero.bat", build_g4_refused),
+    CaseDef("g4_attributes", "4", "group_zero.bat", build_g4_attributes),
+    CaseDef("g4_trailing_names", "4", "group_zero.bat", build_g4_trailing_names),
     CaseDef("g5_allowed_a", "5", "group_packages.bat", _build_g5_allowed_slice(0, 11)),
     CaseDef("g5_allowed_b", "5", "group_packages.bat", _build_g5_allowed_slice(11, 21)),
     CaseDef("g5_refused", "5", "group_packages.bat", build_g5_refused),
@@ -1112,6 +1215,33 @@ FAKE_PROC_EXPR = (
 
 def _patch_ps1_process_queries(text: str) -> tuple[str, int]:
     """Wrap Get-Process / Get-CimInstance Win32_Process calls in .ps1 files."""
+    # Prefer wrapping a complete @(...) process-query pipeline (the clean engine's
+    # pattern), so that "running" really is an array of process objects and "not
+    # running" really is an empty array for the engine's own matching code.
+    paren_re = re.compile(
+        r"(?is)@\([ \t]*((?:Get-CimInstance|Get-WmiObject|Get-Process)\b[^\r\n]*?)\)"
+    )
+    replaced = 0
+
+    def repl_paren(m: re.Match) -> str:
+        nonlocal replaced
+        inner = m.group(1)
+        head = inner.lstrip().split(None, 1)[0].lower()
+        if head in ("get-ciminstance", "get-wmiobject") and "win32_process" not in inner.lower():
+            return m.group(0)
+        replaced += 1
+        return (
+            "@(if($env:CLEANUP_TEST_FORCE_RUNNING -eq '1'){"
+            + FAKE_PROC_EXPR
+            + "}elseif($env:CLEANUP_TEST_FORCE_RUNNING -eq '0'){@()}else{"
+            + inner
+            + "})"
+        )
+
+    new_text = paren_re.sub(repl_paren, text)
+    if replaced:
+        return new_text, replaced
+
     out: list[str] = []
     i = 0
     n = len(text)
@@ -1414,7 +1544,7 @@ def abort_all_procs() -> None:
             pass
 
 
-def run_bat(bat: Path, workdir: Path, env: dict, timeout: int = 180) -> tuple[int, bytes, bytes]:
+def run_bat(bat: Path, workdir: Path, env: dict, timeout: int = 300) -> tuple[int, bytes, bytes]:
     if _STOP_EVENT.is_set():
         raise StopRun("run aborted")
     flags = 0x08000000  # CREATE_NO_WINDOW
@@ -1583,21 +1713,44 @@ def parse_counts(stdout_norm: str) -> dict[str, str]:
     return found
 
 
-def find_freed_file(b: Builder) -> tuple[str, list[str]]:
+def find_cleanup_dir(b: Builder) -> tuple[str, str | None]:
     try:
-        names = os.listdir(win_ext(b.temp))
+        names = os.listdir(win_ext(str(b.temp)))
     except OSError:
-        return "missing", []
+        return "missing", None
     dirs = [
-        os.path.join(b.temp, n)
+        os.path.join(str(b.temp), n)
         for n in names
-        if n.lower().startswith("cleanup_disk_") and os.path.isdir(win_ext(os.path.join(b.temp, n)))
+        if n.lower().startswith("cleanup_disk_")
+        and os.path.isdir(win_ext(os.path.join(str(b.temp), n)))
     ]
     if not dirs:
-        return "missing", []
+        return "missing", None
     if len(dirs) > 1:
-        return "multiple", sorted(os.path.basename(d) for d in dirs)
-    fp = os.path.join(dirs[0], "freed.txt")
+        return "multiple", None
+    return "ok", dirs[0]
+
+
+def lib_has_engine(lib_dir: Path) -> bool:
+    for p in lib_dir.rglob("*"):
+        if p.is_file() and p.name.lower() == "clean_engine.ps1":
+            return True
+    return False
+
+
+def find_freed_file(b: Builder) -> tuple[str, list[str]]:
+    status, cdir = find_cleanup_dir(b)
+    if status != "ok" or not cdir:
+        if status == "multiple":
+            try:
+                names = os.listdir(win_ext(str(b.temp)))
+                return "multiple", sorted(
+                    n for n in names if n.lower().startswith("cleanup_disk_")
+                )
+            except OSError:
+                pass
+        return "missing", []
+    fp = os.path.join(cdir, "freed.txt")
     if not os.path.isfile(win_ext(fp)):
         return "missing-file", []
     try:
@@ -1651,6 +1804,7 @@ class SideResult:
     result_status: str
     result_norm: str
     tree: dict[str, tuple]
+    engine_error: str | None = None
 
 
 def build_side(
@@ -1711,6 +1865,34 @@ def execute_side(
     stdout_norm = normalize_text(stdout, b.sb, subst_prefix)
     stderr_norm = normalize_text(stderr, b.sb, subst_prefix)
     counts = parse_counts(stdout_norm)
+    engine_error = None
+    manifest_path = workdir / "manifest.tsv"
+    if lib_has_engine(lib_dir) and manifest_path.is_file():
+        cstat, cdir = find_cleanup_dir(b)
+        if cstat != "ok" or not cdir:
+            engine_error = (
+                f"engine did not run: CLEANUP_DIR missing or ambiguous ({cstat})"
+            )
+        else:
+            cf = os.path.join(cdir, "clean_counts.txt")
+            if not os.path.isfile(win_ext(cf)):
+                engine_error = "engine did not run: clean_counts.txt missing in CLEANUP_DIR"
+            else:
+                try:
+                    raw = read_bytes(cf).decode("utf-8", errors="replace")
+                    first = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")[0].strip()
+                    parts = first.split("|")
+                    vals = []
+                    for part in parts[:3]:
+                        vals.append(str(int(part)) if part.strip().isdigit() else part.strip())
+                    expected = [counts.get("DEL", "0"), counts.get("SKIP", "0"), counts.get("ERR", "0")]
+                    if len(parts) < 3 or vals != expected:
+                        engine_error = (
+                            "engine did not run: clean_counts.txt "
+                            f"{first!r} does not match reported counts {expected!r}"
+                        )
+                except Exception as e:
+                    engine_error = f"engine did not run: invalid clean_counts.txt ({e})"
     freed_status, freed_lines = find_freed_file(b)
     if freed_status not in ("file",):
         raise RuntimeError(f"freed file not found after clean: {freed_status} {freed_lines}")
@@ -1727,6 +1909,7 @@ def execute_side(
         result_status,
         result_norm,
         tree,
+        engine_error,
     )
 
 
@@ -1765,6 +1948,10 @@ def diff_text(label: str, a: str, b: str, limit: int = 30) -> list[str]:
 
 def compare_side_results(old: SideResult, new: SideResult) -> list[str]:
     diffs: list[str] = []
+    if old.engine_error or new.engine_error:
+        diffs.append(
+            f"engine check: old={old.engine_error or 'ok'} new={new.engine_error or 'ok'}"
+        )
     if old.returncode != new.returncode:
         diffs.append(f"returncode: old={old.returncode} new={new.returncode}")
     td = diff_tree(old.tree, new.tree)
@@ -1971,12 +2158,22 @@ NOT_COVERED_STATIC = [
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--old", help="old windows/lib directory")
     parser.add_argument("--old-ref", help="git ref to extract instead of --old")
     parser.add_argument("--new", required=True, help="new windows/lib directory")
     parser.add_argument("--case", help="run only this case")
     parser.add_argument("--keep", action="store_true", help="keep temporary sandboxes")
+    parser.add_argument(
+        "--force-fallback",
+        action="store_true",
+        help="remove clean_engine.ps1 from the new lib copy to compare the fallback path",
+    )
     args = parser.parse_args(argv)
 
     if bool(args.old) == bool(args.old_ref):
@@ -1988,7 +2185,15 @@ def main(argv: list[str] | None = None) -> int:
     base_str = str(base)
     libs: dict[str, Path] = {}
     not_covered: list[str] = list(NOT_COVERED_STATIC)
-    exit_code = 0
+    exit_code = 2
+    fatal_reason = ""
+    selected: list[CaseDef] = []
+    outcomes: dict[str, CaseOutcome] = {}
+    errors: list[tuple[str, Exception]] = []
+    passed: list[str] = []
+    failed: list[str] = []
+    skipped: list[str] = []
+    missing: list[str] = []
     try:
         libs["old"] = base / "l" / "old"
         libs["new"] = base / "l" / "new"
@@ -1999,13 +2204,26 @@ def main(argv: list[str] | None = None) -> int:
         else:
             copy_lib(Path(args.old), libs["old"])
         copy_lib(Path(args.new), libs["new"])
+        if args.force_fallback:
+            removed = []
+            for eng in sorted(libs["new"].rglob("clean_engine.ps1")):
+                if eng.is_file():
+                    removed.append(str(eng.relative_to(libs["new"])))
+                    eng.unlink()
+            print(
+                f"Force fallback on new side: removed {len(removed)} clean_engine.ps1 "
+                f"from the copy ({removed})",
+                flush=True,
+            )
 
         patches = {}
         for side in ("old", "new"):
             try:
                 patches[side] = patch_lib(libs[side])
             except Exception as e:
-                print(f"ERROR: running-app patch failed for --{side}: {e}", flush=True)
+                fatal_reason = f"running-app patch failed for --{side}: {e}"
+                print(f"ERROR: {fatal_reason}", flush=True)
+                exit_code = 2
                 return 2
         print(f"Patched running-app controls: old({patches['old']}); new({patches['new']})", flush=True)
 
@@ -2014,16 +2232,14 @@ def main(argv: list[str] | None = None) -> int:
             selected = [c for c in CASES if c.name == args.case]
             if not selected:
                 names = ", ".join(c.name for c in CASES)
+                fatal_reason = f"unknown case {args.case!r}"
                 print(f"ERROR: unknown case {args.case!r}. Available: {names}", file=sys.stderr)
+                exit_code = 2
                 return 2
         print(f"Running {len(selected)} case(s)...", flush=True)
 
-        outcomes: dict[str, CaseOutcome] = {}
-        errors: list[tuple[str, Exception]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-            futures = {
-                ex.submit(run_case, c, base, libs): c for c in selected
-            }
+            futures = {ex.submit(run_case, c, base, libs): c for c in selected}
             try:
                 for fut in concurrent.futures.as_completed(futures):
                     c = futures[fut]
@@ -2051,27 +2267,55 @@ def main(argv: list[str] | None = None) -> int:
             for cname, e in errors:
                 print(f"STOPPED in case {cname}: {type(e).__name__}: {e}", flush=True)
             exit_code = 2
+            fatal_reason = "run stopped with error"
         else:
+            exit_code = 0
             for c in selected:
                 oc = outcomes.get(c.name)
                 if oc is None:
+                    print(f"FAIL {c.name}: missing outcome (case did not run)", flush=True)
+                    missing.append(c.name)
                     continue
                 if oc.skipped:
                     not_covered.append(f"{c.name}: {oc.skip_reason}")
                     print(f"NOT COVERED: {c.name} ({oc.skip_reason})", flush=True)
+                    skipped.append(c.name)
                 elif oc.diffs:
                     print(f"FAIL {c.name}: {len(oc.diffs)} difference(s)", flush=True)
                     for d in oc.diffs:
                         print(f"  {d}", flush=True)
-                    exit_code = 1
+                    failed.append(c.name)
                 else:
                     print(f"PASS {c.name}", flush=True)
+                    passed.append(c.name)
+            if failed:
+                exit_code = 1
+                fatal_reason = "differences found"
+            elif missing:
+                exit_code = 2
+                fatal_reason = "missing case outcome"
+            elif not selected:
+                exit_code = 2
+                fatal_reason = "zero selected cases"
+            elif not passed:
+                exit_code = 2
+                fatal_reason = "zero executed cases"
+            elif skipped:
+                exit_code = 2
+                fatal_reason = "skipped cases were not executed"
+            elif len(passed) != len(selected):
+                exit_code = 2
+                fatal_reason = "not every selected case matched"
+            else:
+                exit_code = 0
     except StopRun as e:
         print(f"STOPPED: safety check failed: {e}", flush=True)
         exit_code = 2
+        fatal_reason = f"safety check failed: {e}"
     except Exception as e:
         print(f"ERROR: {type(e).__name__}: {e}", flush=True)
         exit_code = 2
+        fatal_reason = f"{type(e).__name__}: {e}"
     finally:
         elapsed = time.monotonic() - start
         print(f"\nElapsed: {elapsed:.1f}s", flush=True)
@@ -2081,12 +2325,29 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Kept sandboxes at: {base_str}", flush=True)
         else:
             remove_tree(base_str)
-        if exit_code == 0:
-            print("RESULT: ALL SELECTED CASES MATCH", flush=True)
-        elif exit_code == 1:
-            print("RESULT: DIFFERENCES FOUND", flush=True)
+        summary = (
+            f"{len(passed)} matched, {len(failed)} failed, "
+            f"{len(skipped)} skipped, {len(missing)} missing "
+            f"({len(selected)} selected)"
+        )
+        if (
+            exit_code == 0
+            and len(selected) > 0
+            and len(passed) == len(selected)
+            and not failed
+            and not skipped
+            and not missing
+            and not errors
+        ):
+            print(
+                f"RESULT: ALL {len(passed)} EXECUTED CASES MATCHED ({len(skipped)} skipped)",
+                flush=True,
+            )
         else:
-            print("RESULT: RUN STOPPED WITH ERROR", flush=True)
+            if exit_code == 0:
+                exit_code = 2
+            reason = fatal_reason or "run did not complete cleanly"
+            print(f"RESULT: FAILED - {summary} [{reason}]", flush=True)
     return exit_code
 
 
