@@ -42,6 +42,9 @@ if not defined CLEANUP_MANIFEST exit /b 1
 if not defined CLEANUP_FREED_FILE exit /b 1
 if not exist "%CLEANUP_MANIFEST%" exit /b 0
 set "CLEANUP_PS_GROUP=6"
+set "CLEANUP_TRASH_PROJ_CONFIRMED="
+call "%CLEANUP_COMMON%" :run_clean_engine
+if not "%CLEANUP_ENGINE_FALLBACK%"=="1" exit /b 0
 call "%CLEANUP_COMMON%" :progress_init 6
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="6" (
@@ -216,6 +219,10 @@ if "%CLEANUP_RESULT_ACTIVE%"=="1" (
   call "%~dp0report.bat" :result_append
 )
 set "CLEANUP_PS_GROUP=7"
+set "CLEANUP_TRASH_PROJ_CONFIRMED=1"
+call "%CLEANUP_COMMON%" :run_clean_engine
+set "CLEANUP_TRASH_PROJ_CONFIRMED="
+if not "%CLEANUP_ENGINE_FALLBACK%"=="1" goto :pm_after_clean
 call "%CLEANUP_COMMON%" :progress_init 7
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="7" (
@@ -227,6 +234,7 @@ for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   )
 )
 call "%CLEANUP_COMMON%" :progress_clear
+:pm_after_clean
 echo   Đã xóa %CLEANUP_DEL_COUNT%, bỏ qua %CLEANUP_SKIP_COUNT%, lỗi %CLEANUP_ERR_COUNT%
 call "%CLEANUP_COMMON%" :sum_freed
 set "_freed=%CLEANUP_RESULT%"
