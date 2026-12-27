@@ -1129,17 +1129,60 @@ test_os_macos_wording_and_menu1_report() {
   if contains "$out" "$no_old_msg"; then failed=1; fi
   if contains "$out" "$new_header"; then failed=1; fi
 
-  # 7. Linux giữ nguyên "Chỉ xem, không xóa:"
+  # 7. Linux dùng tiêu đề và câu lệnh mới, in tiêu đề đúng 1 lần
   CLEANUP_OS=Linux
+  local linux_new_header='Bạn có thể tự chạy các lệnh sau để dọn thêm:'
+  local linux_dnf_line='  sudo dnf remove --oldinstallonly  (xóa các bản kernel cũ)'
+  local linux_pac_line='  sudo paccache -r  (xóa gói cũ đã tải về, cần cài pacman-contrib)'
+  local linux_fp_line='  flatpak uninstall --unused  (xóa thành phần Flatpak không còn dùng)'
   dnf() { return 0; }
   pacman() { return 0; }
   flatpak() { return 0; }
   TEST_W_ACTION=""; TEST_W_BUSY=0
   out=$(group_os_update_menu 2>&1) || failed=1
   unset -f dnf pacman flatpak
-  contains "$out" 'Chỉ xem, không xóa:' || failed=1
+  contains "$out" "$linux_new_header" || failed=1
+  contains "$out" "$linux_dnf_line" || failed=1
+  contains "$out" "$linux_pac_line" || failed=1
+  contains "$out" "$linux_fp_line" || failed=1
+  if contains "$out" 'Chỉ xem, không xóa:'; then failed=1; fi
   if contains "$out" "$new_header"; then failed=1; fi
   if contains "$out" "$no_old_msg"; then failed=1; fi
+  header_count=$(printf '%s\n' "$out" | grep -Fc "$linux_new_header")
+  [ "$header_count" -eq 1 ] || failed=1
+
+  # 7b. Linux chỉ có một công cụ -> tiêu đề 1 lần, chỉ hiện dòng tương ứng
+  dnf() { return 0; }
+  out=$(group_os_update_menu 2>&1) || failed=1
+  unset -f dnf
+  contains "$out" "$linux_new_header" || failed=1
+  contains "$out" "$linux_dnf_line" || failed=1
+  if contains "$out" "$linux_pac_line"; then failed=1; fi
+  if contains "$out" "$linux_fp_line"; then failed=1; fi
+  header_count=$(printf '%s\n' "$out" | grep -Fc "$linux_new_header")
+  [ "$header_count" -eq 1 ] || failed=1
+
+  # 7c. Linux chỉ có pacman
+  pacman() { return 0; }
+  out=$(group_os_update_menu 2>&1) || failed=1
+  unset -f pacman
+  contains "$out" "$linux_new_header" || failed=1
+  contains "$out" "$linux_pac_line" || failed=1
+  if contains "$out" "$linux_dnf_line"; then failed=1; fi
+  if contains "$out" "$linux_fp_line"; then failed=1; fi
+  header_count=$(printf '%s\n' "$out" | grep -Fc "$linux_new_header")
+  [ "$header_count" -eq 1 ] || failed=1
+
+  # 7d. Linux chỉ có flatpak
+  flatpak() { return 0; }
+  out=$(group_os_update_menu 2>&1) || failed=1
+  unset -f flatpak
+  contains "$out" "$linux_new_header" || failed=1
+  contains "$out" "$linux_fp_line" || failed=1
+  if contains "$out" "$linux_dnf_line"; then failed=1; fi
+  if contains "$out" "$linux_pac_line"; then failed=1; fi
+  header_count=$(printf '%s\n' "$out" | grep -Fc "$linux_new_header")
+  [ "$header_count" -eq 1 ] || failed=1
 
   unset -f _gou_macos_assets_root _gou_macos_assets_download_root _gou_macos_updates_root \
     _gou_macos_assets_size _gou_macos_updates_size group_os_update_actions group_os_update_busy
