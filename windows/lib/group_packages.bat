@@ -29,12 +29,7 @@ if exist "%_out%" del /f /q "%_out%"
 powershell -NoProfile -NonInteractive -Command "$rf=$env:CLEANUP_PKG_ROOTS; if(-not (Test-Path -LiteralPath $rf)){exit 0}; function NoRep($x){ $full=[IO.Path]::GetFullPath($x); $cur=[IO.Path]::GetPathRoot($full); if($cur -ieq $full){return $true}; $rel=$full.Substring($cur.Length); while($rel.StartsWith([char]92)){$rel=$rel.Substring(1)}; $c=$cur; foreach($seg in ($rel -split '\\')){ if($seg -eq ''){continue}; $c=Join-Path $c $seg; $it=Get-Item -Force -LiteralPath $c -ErrorAction SilentlyContinue; if($null -eq $it){return $false}; if(($it.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false} }; return $true }; function IsProj($p){ if(-not (Test-Path -LiteralPath $p -PathType Container)){return $false}; foreach($m in @('.git','.svn','.hg','package.json','pyproject.toml','Cargo.toml','go.mod','pom.xml','build.gradle','build.gradle.kts','composer.json')){ if(Test-Path -LiteralPath (Join-Path $p $m)){return $true} }; return $false }; function BadName($n){ if($n -ieq 'lock' -or $n -like '*.lock' -or $n -like '*.lck' -or $n -ieq '_locks'){return $true}; return $false }; foreach($root in [IO.File]::ReadAllLines($rf,[Text.Encoding]::UTF8)){ if([string]::IsNullOrEmpty($root)){continue}; $ri=Get-Item -Force -LiteralPath $root -ErrorAction SilentlyContinue; if($null -eq $ri){continue}; if(-not $ri.PSIsContainer){continue}; if(($ri.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; if(-not (NoRep $ri.FullName)){continue}; foreach($c in (Get-ChildItem -Force -LiteralPath $root -ErrorAction SilentlyContinue)){ if(($c.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){continue}; if($c.FullName -match '[\x00-\x1F\x7F]'){continue}; if(BadName $c.Name){continue}; if($c.PSIsContainer){ if(IsProj $c.FullName){continue}; $k='dir' } else { $k='file' }; Write-Output ($k+[char]9+$c.FullName) } }" > "%_out%" 2>nul
 if errorlevel 1 goto :scan_nops
 if not exist "%_out%" exit /b 0
-for /f "usebackq tokens=1,* delims=	" %%A in ("%_out%") do (
-  set "CLEANUP_ADD_GROUP=5"
-  set "CLEANUP_ADD_KIND=%%A"
-  set "CLEANUP_ADD_PATH=%%B"
-  call "%CLEANUP_COMMON%" :manifest_add_env
-)
+call "%CLEANUP_COMMON%" :manifest_add_list 5 "%_out%"
 exit /b 0
 :scan_noinit
 echo [LỖI] Chưa khởi tạo common.bat.

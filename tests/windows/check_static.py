@@ -380,6 +380,9 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
 
     if path.name.lower() == "cleanup.bat":
         errors.extend(_check_cleanup_menu(text))
+        if path.parent.name.lower() != "sub_k1" and "_scan_group_ui" in text:
+            errors.extend(_check_cleanup_spinner(text))
+            errors.extend(_check_cleanup_restore_mode(text))
 
     if path.name.lower() == "common.bat" and path.parent.name.lower() == "lib":
         for needle in (
@@ -393,6 +396,7 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
                 errors.append(f"common.bat missing expected permission help text: {needle!r}")
         errors.extend(_check_common_long_path(text))
         errors.extend(_check_fix_console_font(text))
+        errors.extend(_check_common_progress_and_batch_manifest(text))
 
     if path.name.lower() == "group_os_update.bat":
         errors.extend(_check_os_update_finally(text))
@@ -406,6 +410,15 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
 
     if path.name.lower() == "group_ai.bat":
         errors.extend(_check_group_ai_result_log(text))
+        if path.parent.name.lower() == "lib":
+            errors.extend(_check_clean_loop_progress(text, "clean", "group_ai.bat"))
+
+    if path.name.lower() == "group_trash.bat" and path.parent.name.lower() == "lib":
+        errors.extend(_check_clean_loop_progress(text, "clean", "group_trash.bat"))
+        errors.extend(_check_clean_loop_progress(text, "pm_after_report", "group_trash.bat"))
+
+    if path.name.lower() in {"group_system.bat", "group_ai.bat", "group_zero.bat", "group_packages.bat", "group_trash.bat"} and path.parent.name.lower() == "lib":
+        errors.extend(_check_group_scan_uses_batch_manifest(text, path.name))
 
     if path.name.lower() == "report.bat":
         for lineno, line in enumerate(lines, start=1):
@@ -552,6 +565,81 @@ def _check_fix_console_font(text: str) -> list[str]:
     for line in block.splitlines():
         if re.match(r"^\s*if\b.*\becho\b", line, re.IGNORECASE) and re.search(r"\bConsolas\b", line, re.IGNORECASE):
             errs.append("common.bat :fix_console_font fallback message must not recommend Consolas")
+    return errs
+
+
+def _check_cleanup_spinner(text: str) -> list[str]:
+    errs: list[str] = []
+    block = _extract_label_block(text, "_scan_group_ui")
+    if not block:
+        return ["cleanup.bat missing required label ':_scan_group_ui'"]
+    if re.search(r"TotalSeconds\s*-lt\s*\d+", block, re.IGNORECASE):
+        errs.append("cleanup.bat :_scan_group_ui spinner must not have a fixed time limit")
+    if "HasExited" not in block:
+        errs.append("cleanup.bat :_scan_group_ui spinner must exit when parent process exits (HasExited)")
+    if "Elapsed.TotalSeconds" not in block:
+        errs.append("cleanup.bat :_scan_group_ui spinner must display elapsed time")
+    return errs
+
+
+def _check_cleanup_restore_mode(text: str) -> list[str]:
+    errs: list[str] = []
+    for lbl in ("finish", "_arg_aidays_usage"):
+        block = _extract_label_block(text, lbl)
+        if not block:
+            errs.append(f"cleanup.bat missing label ':{lbl}'")
+        elif not re.search(r":restore_console_mode\b", block, re.IGNORECASE):
+            errs.append(f"cleanup.bat :{lbl} must call ':restore_console_mode' before exit")
+    return errs
+
+
+def _check_common_progress_and_batch_manifest(text: str) -> list[str]:
+    errs: list[str] = []
+    for lbl in ("restore_console_mode", "manifest_add_list", "progress_init", "progress_tick", "progress_clear"):
+        if not re.search(rf'if\s+/i\s+"%_CL%"==":{lbl}"', text, re.IGNORECASE):
+            errs.append(f"common.bat dispatch table missing ':{lbl}'")
+        if not _extract_label_block(text, lbl):
+            errs.append(f"common.bat missing required label ':{lbl}'")
+    fcf = _extract_label_block(text, "fix_console_font")
+    for needle in ("CONIN$", "GetConsoleMode", "SetConsoleMode", "0x0080", "0xFFFFFFBF"):
+        if fcf and needle not in fcf:
+            errs.append(f"common.bat :fix_console_font must disable QuickEdit via {needle}")
+    pt = _extract_label_block(text, "progress_tick")
+    if pt and re.search(r"\bpowershell\b", pt, re.IGNORECASE):
+        errs.append("common.bat :progress_tick must not launch PowerShell per item")
+    pi = _extract_label_block(text, "progress_init")
+    if pi:
+        if "IsOutputRedirected" not in pi:
+            errs.append("common.bat :progress_init must check IsOutputRedirected")
+        if "CLEANUP_RESULT_ACTIVE" not in pi:
+            errs.append("common.bat :progress_init must check CLEANUP_RESULT_ACTIVE")
+    cg = _extract_label_block(text, "cg_ok")
+    for needle in (":progress_init", ":progress_tick", ":progress_clear"):
+        if cg and needle not in cg:
+            errs.append(f"common.bat :clean_group (:cg_ok) must call '{needle}'")
+    return errs
+
+
+def _check_clean_loop_progress(text: str, label: str, fname: str) -> list[str]:
+    errs: list[str] = []
+    block = _extract_label_block(text, label)
+    if not block:
+        return [f"{fname} missing label ':{label}'"]
+    for needle in (":progress_init", ":progress_tick", ":progress_clear"):
+        if needle not in block:
+            errs.append(f"{fname} :{label} must call '{needle}'")
+    return errs
+
+
+def _check_group_scan_uses_batch_manifest(text: str, fname: str) -> list[str]:
+    errs: list[str] = []
+    block = _extract_label_block(text, "scan")
+    if not block:
+        return [f"{fname} missing label ':scan'"]
+    if ":manifest_add_list" not in block:
+        errs.append(f"{fname} :scan must use ':manifest_add_list'")
+    if ":manifest_add_env" in block:
+        errs.append(f"{fname} :scan must not call ':manifest_add_env' in a loop")
     return errs
 
 
@@ -1390,6 +1478,34 @@ def run_self_test() -> list[str]:
             failures.append(f"positive self-test 'pos_echo_paren' unexpectedly failed: {pos_errs}")
 
     failures.extend(_self_test_group_system_contract())
+
+    # Negative self-tests for progress, spinner, batch manifest, and QuickEdit restore
+    if not any("fixed time limit" in e for e in _check_cleanup_spinner(":_scan_group_ui\nwhile($true -and ((Get-Date)-$t0).TotalSeconds -lt 600){ $parent.HasExited; $sw.Elapsed.TotalSeconds }\n:other\n")):
+        failures.append("self-test 'spinner_limit' expected fixed time limit error")
+    if not any("HasExited" in e for e in _check_cleanup_spinner(":_scan_group_ui\n$sw.Elapsed.TotalSeconds\n:other\n")):
+        failures.append("self-test 'spinner_parent' expected HasExited error")
+    if not any(":restore_console_mode" in e for e in _check_cleanup_restore_mode(":finish\nexit /b 0\n:_arg_aidays_usage\nexit /b 2\n")):
+        failures.append("self-test 'restore_console_mode' expected restore error")
+    if not any("must use ':manifest_add_list'" in e for e in _check_group_scan_uses_batch_manifest(":scan\ncall x :manifest_add_env\n:other\n", "group_x.bat")):
+        failures.append("self-test 'batch_manifest' expected manifest_add_list error")
+    if not any("progress_tick" in e for e in _check_clean_loop_progress(":clean\ncall :progress_init 3\ncall :progress_clear\n:other\n", "clean", "group_ai.bat")):
+        failures.append("self-test 'clean_progress' expected progress_tick error")
+    if not any("must not launch PowerShell" in e for e in _check_common_progress_and_batch_manifest(
+        'if /i "%_CL%"==":restore_console_mode"\r\n'
+        'if /i "%_CL%"==":manifest_add_list"\r\n'
+        'if /i "%_CL%"==":progress_init"\r\n'
+        'if /i "%_CL%"==":progress_tick"\r\n'
+        'if /i "%_CL%"==":progress_clear"\r\n'
+        ":restore_console_mode\r\nexit /b 0\r\n"
+        ":manifest_add_list\r\nexit /b 0\r\n"
+        ":progress_init\r\nIsOutputRedirected CLEANUP_RESULT_ACTIVE\r\n"
+        ":progress_tick\r\npowershell -Command 1\r\n"
+        ":progress_clear\r\nexit /b 0\r\n"
+        ":fix_console_font\r\nCONIN$ GetConsoleMode SetConsoleMode 0x0080 0xFFFFFFBF\r\n"
+        ":clean_group\r\n:cg_ok\r\n:progress_init :progress_tick :progress_clear\r\n"
+    )):
+        failures.append("self-test 'progress_tick_no_ps' expected no-powershell error")
+
     return failures
 
 

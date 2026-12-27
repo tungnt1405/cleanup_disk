@@ -5,6 +5,7 @@ rem Không thay đổi phạm vi biến vì các biến CLEANUP_* phải giữ n
 set "_CL=%~1"
 if /i "%_CL%"==":init" (shift & goto :init)
 if /i "%_CL%"==":fix_console_font" (shift & goto :fix_console_font)
+if /i "%_CL%"==":restore_console_mode" (shift & goto :restore_console_mode)
 if /i "%_CL%"==":detect_elevated" (shift & goto :detect_elevated)
 if /i "%_CL%"==":cleanup_session" (shift & goto :cleanup_session)
 if /i "%_CL%"==":format_bytes" (shift & goto :format_bytes)
@@ -19,6 +20,7 @@ if /i "%_CL%"==":is_project_dir" (shift & goto :is_project_dir)
 if /i "%_CL%"==":is_under_root" (shift & goto :is_under_root)
 if /i "%_CL%"==":manifest_add" (shift & goto :manifest_add)
 if /i "%_CL%"==":manifest_add_env" (shift & goto :manifest_add_env)
+if /i "%_CL%"==":manifest_add_list" (shift & goto :manifest_add_list)
 if /i "%_CL%"==":manifest_finalize" (shift & goto :manifest_finalize)
 if /i "%_CL%"==":manifest_print_group" (shift & goto :manifest_print_group)
 if /i "%_CL%"==":manifest_group_total" (shift & goto :manifest_group_total)
@@ -30,16 +32,41 @@ if /i "%_CL%"==":parse_selection" (shift & goto :parse_selection)
 if /i "%_CL%"==":wait_enter" (shift & goto :wait_enter)
 if /i "%_CL%"==":print_permission_help" (shift & goto :print_permission_help)
 if /i "%_CL%"==":clean_group" (shift & goto :clean_group)
+if /i "%_CL%"==":progress_init" (shift & goto :progress_init)
+if /i "%_CL%"==":progress_tick" (shift & goto :progress_tick)
+if /i "%_CL%"==":progress_clear" (shift & goto :progress_clear)
 if /i "%_CL%"==":delete_record" (shift & goto :delete_record)
 if /i "%_CL%"==":sum_freed" (shift & goto :sum_freed)
 echo Cách dùng: call "%~f0" :label [args]
 exit /b 2
 
 :fix_console_font
+set "CLEANUP_ORIG_CONSOLE_MODE="
 where powershell >nul 2>nul
 if errorlevel 1 exit /b 0
-powershell -NoProfile -NonInteractive -Command "$rc=0; try { $cs='using System;using System.Runtime.InteropServices;public static class Cff{[StructLayout(LayoutKind.Sequential)]public struct COORD{public short X;public short Y;}[StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]public struct CFIEX{public uint cbSize;public uint nFont;public COORD dwFontSize;public int FontFamily;public int FontWeight;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string FaceName;}[DllImport(~kernel32.dll~,CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr CreateFileW(string n,uint a,uint s,IntPtr sec,uint d,uint f,IntPtr t);[DllImport(~kernel32.dll~)]static extern bool CloseHandle(IntPtr h);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool GetCurrentConsoleFontEx(IntPtr h,bool max,ref CFIEX info);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool SetCurrentConsoleFontEx(IntPtr h,bool max,ref CFIEX info);static readonly IntPtr INV=new IntPtr(-1);public static int Fix(){IntPtr h=CreateFileW(~CONOUT$~,0xC0000000u,3u,IntPtr.Zero,3u,0u,IntPtr.Zero);if(h==INV||h==IntPtr.Zero)return 0;try{CFIEX cur=new CFIEX();cur.cbSize=(uint)Marshal.SizeOf(cur);if(!GetCurrentConsoleFontEx(h,false,ref cur))return 0;bool wasTT=(cur.FontFamily&4)!=0;if(wasTT&&!string.Equals(cur.FaceName,~Consolas~,StringComparison.OrdinalIgnoreCase))return 0;short hy=cur.dwFontSize.Y>16?cur.dwFontSize.Y:(short)16;string[] names=new string[]{~Cascadia Mono~,~Courier New~};for(int i=0;i<names.Length;i++){CFIEX nf=new CFIEX();nf.cbSize=(uint)Marshal.SizeOf(nf);nf.nFont=0;nf.dwFontSize.X=0;nf.dwFontSize.Y=hy;nf.FontFamily=54;nf.FontWeight=400;nf.FaceName=names[i];SetCurrentConsoleFontEx(h,false,ref nf);CFIEX chk=new CFIEX();chk.cbSize=(uint)Marshal.SizeOf(chk);if(GetCurrentConsoleFontEx(h,false,ref chk)&&(chk.FontFamily&4)!=0&&string.Equals(chk.FaceName,names[i],StringComparison.OrdinalIgnoreCase))return 0;}return wasTT?0:2;}finally{CloseHandle(h);}}}'.Replace('~',[string][char]34); Add-Type -TypeDefinition $cs -ErrorAction Stop; $rc=[Cff]::Fix() } catch { $rc=0 }; exit $rc" >nul 2>nul
-if "%errorlevel%"=="2" echo [!] Console font cannot display Vietnamese. Use Windows Terminal or Properties ^> Font ^> Cascadia Mono or Courier New.
+set "_fcf_tmp=%TEMP%\cleanup_fcf_%RANDOM%_%RANDOM%.tmp"
+if not defined TEMP set "_fcf_tmp=%~dp0cleanup_fcf_%RANDOM%.tmp"
+set "_fcf_warn=0"
+powershell -NoProfile -NonInteractive -Command "try { $cs='using System;using System.Runtime.InteropServices;public static class Cff{[StructLayout(LayoutKind.Sequential)]public struct COORD{public short X;public short Y;}[StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]public struct CFIEX{public uint cbSize;public uint nFont;public COORD dwFontSize;public int FontFamily;public int FontWeight;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string FaceName;}[DllImport(~kernel32.dll~,CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr CreateFileW(string n,uint a,uint s,IntPtr sec,uint d,uint f,IntPtr t);[DllImport(~kernel32.dll~)]static extern bool CloseHandle(IntPtr h);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool GetCurrentConsoleFontEx(IntPtr h,bool max,ref CFIEX info);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool SetCurrentConsoleFontEx(IntPtr h,bool max,ref CFIEX info);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool GetConsoleMode(IntPtr h,out uint m);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool SetConsoleMode(IntPtr h,uint m);static readonly IntPtr INV=new IntPtr(-1);public static uint DisableQuickEdit(out bool ok){ok=false;IntPtr h=CreateFileW(~CONIN$~,0xC0000000u,3u,IntPtr.Zero,3u,0u,IntPtr.Zero);if(h==INV||h==IntPtr.Zero)return 0;try{uint m=0;if(!GetConsoleMode(h,out m))return 0;uint nm=(m|0x0080u)&0xFFFFFFBFu;if(!SetConsoleMode(h,nm))return 0;ok=true;return m;}finally{CloseHandle(h);}}public static int Fix(){IntPtr h=CreateFileW(~CONOUT$~,0xC0000000u,3u,IntPtr.Zero,3u,0u,IntPtr.Zero);if(h==INV||h==IntPtr.Zero)return 0;try{CFIEX cur=new CFIEX();cur.cbSize=(uint)Marshal.SizeOf(cur);if(!GetCurrentConsoleFontEx(h,false,ref cur))return 0;bool wasTT=(cur.FontFamily&4)!=0;if(wasTT&&!string.Equals(cur.FaceName,~Consolas~,StringComparison.OrdinalIgnoreCase))return 0;short hy=cur.dwFontSize.Y>16?cur.dwFontSize.Y:(short)16;string[] names=new string[]{~Cascadia Mono~,~Courier New~};for(int i=0;i<names.Length;i++){CFIEX nf=new CFIEX();nf.cbSize=(uint)Marshal.SizeOf(nf);nf.nFont=0;nf.dwFontSize.X=0;nf.dwFontSize.Y=hy;nf.FontFamily=54;nf.FontWeight=400;nf.FaceName=names[i];SetCurrentConsoleFontEx(h,false,ref nf);CFIEX chk=new CFIEX();chk.cbSize=(uint)Marshal.SizeOf(chk);if(GetCurrentConsoleFontEx(h,false,ref chk)&&(chk.FontFamily&4)!=0&&string.Equals(chk.FaceName,names[i],StringComparison.OrdinalIgnoreCase))return 0;}return wasTT?0:2;}finally{CloseHandle(h);}}}'.Replace('~',[string][char]34); Add-Type -TypeDefinition $cs -ErrorAction Stop; $ok=$false; $orig=[Cff]::DisableQuickEdit([ref]$ok); if($ok){ Write-Output ('MODE='+$orig.ToString([Globalization.CultureInfo]::InvariantCulture)) }; $rc=[Cff]::Fix(); if($rc -eq 2){ Write-Output 'WARN=2' } } catch {}; exit 0" > "%_fcf_tmp%" 2>nul
+if exist "%_fcf_tmp%" (
+  for /f "usebackq tokens=1,* delims==" %%A in ("%_fcf_tmp%") do (
+    if /i "%%A"=="MODE" set "CLEANUP_ORIG_CONSOLE_MODE=%%B"
+    if /i "%%A"=="WARN" set "_fcf_warn=%%B"
+  )
+  del /f /q "%_fcf_tmp%" >nul 2>nul
+)
+if "%_fcf_warn%"=="2" echo [!] Console font cannot display Vietnamese. Use Windows Terminal or Properties ^> Font ^> Cascadia Mono or Courier New.
+exit /b 0
+
+:restore_console_mode
+if not defined CLEANUP_ORIG_CONSOLE_MODE exit /b 0
+where powershell >nul 2>nul
+if errorlevel 1 (
+  set "CLEANUP_ORIG_CONSOLE_MODE="
+  exit /b 0
+)
+powershell -NoProfile -NonInteractive -Command "try { [uint32]$m=0; if(-not [uint32]::TryParse($env:CLEANUP_ORIG_CONSOLE_MODE,[ref]$m)){exit 0}; $cs='using System;using System.Runtime.InteropServices;public static class Ccm{[DllImport(~kernel32.dll~,CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr CreateFileW(string n,uint a,uint s,IntPtr sec,uint d,uint f,IntPtr t);[DllImport(~kernel32.dll~)]static extern bool CloseHandle(IntPtr h);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool SetConsoleMode(IntPtr h,uint m);static readonly IntPtr INV=new IntPtr(-1);public static void Set(uint m){IntPtr h=CreateFileW(~CONIN$~,0xC0000000u,3u,IntPtr.Zero,3u,0u,IntPtr.Zero);if(h==INV||h==IntPtr.Zero)return;try{SetConsoleMode(h,m);}finally{CloseHandle(h);}}}'.Replace('~',[string][char]34); Add-Type -TypeDefinition $cs -ErrorAction Stop; [Ccm]::Set($m) } catch {}; exit 0" >nul 2>nul
+set "CLEANUP_ORIG_CONSOLE_MODE="
 exit /b 0
 
 :init
@@ -238,6 +265,25 @@ if errorlevel 1 exit /b 1
 set /a "CLEANUP_MANIFEST_COUNT+=1" >nul
 exit /b 0
 
+:manifest_add_list
+set "CLEANUP_PS_GROUP=%~1"
+set "CLEANUP_PS_LIST=%~2"
+if not defined CLEANUP_PS_GROUP exit /b 1
+if not defined CLEANUP_PS_LIST exit /b 1
+if not defined CLEANUP_MANIFEST exit /b 1
+if not defined CLEANUP_PATHS exit /b 1
+if not exist "%CLEANUP_PS_LIST%" exit /b 0
+where powershell >nul 2>nul
+if errorlevel 1 goto :_no_ps
+set "_out=%TEMP%\cleanup_ps_out.tmp"
+if defined CLEANUP_DIR set "_out=%CLEANUP_DIR%\ps_out.tmp"
+powershell -NoProfile -NonInteractive -Command "$enc=New-Object System.Text.UTF8Encoding($false); $crlf=[string]([char]13)+[string]([char]10); $tab=[string]([char]9); $grpArg=$env:CLEANUP_PS_GROUP; $listFile=$env:CLEANUP_PS_LIST; $man=$env:CLEANUP_MANIFEST; $pf=$env:CLEANUP_PATHS; if(-not (Test-Path -LiteralPath $listFile)){ Write-Output 0; exit 0 }; $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); if(Test-Path -LiteralPath $pf){ foreach($ep in [IO.File]::ReadAllLines($pf,[Text.Encoding]::UTF8)){ if(-not [string]::IsNullOrEmpty($ep)){ [void]$seen.Add($ep) } } }; $mSb=New-Object System.Text.StringBuilder; $pSb=New-Object System.Text.StringBuilder; $added=0; $hasGrp=($grpArg -eq '*'); foreach($ln in [IO.File]::ReadAllLines($listFile,[Text.Encoding]::UTF8)){ try{ if([string]::IsNullOrEmpty($ln)){ continue }; if($ln.StartsWith(';')){ continue }; if($hasGrp){ $f=$ln -split '\t',3; if($f.Count -lt 3){ continue }; $g=$f[0]; $k=$f[1]; $p=$f[2] } else { $f=$ln -split '\t',2; if($f.Count -lt 2){ continue }; $g=$grpArg; $k=$f[0]; $p=$f[1] }; if([string]::IsNullOrEmpty($g) -or [string]::IsNullOrEmpty($p)){ continue }; if($k -ine 'file' -and $k -ine 'dir'){ continue }; if($p.Length -lt 3 -or $p[2] -ne '\' -or $p[0] -eq '\'){ continue }; if($p -match '[\x00-\x1F\x7F]'){ continue }; $it=Get-Item -Force -LiteralPath $p -ErrorAction SilentlyContinue; if($null -eq $it){ continue }; if($k -ieq 'dir'){ if(-not $it.PSIsContainer){ continue } } else { if($it.PSIsContainer){ continue } }; if($seen.Contains($p)){ continue }; [long]$sum=0; if(-not $it.PSIsContainer){ $sum=[long]$it.Length } else { $stack=New-Object System.Collections.Stack; $stack.Push($p); while($stack.Count -gt 0){ $d=$stack.Pop(); $kids=Get-ChildItem -Force -LiteralPath $d -ErrorAction SilentlyContinue; foreach($c in $kids){ if(($c.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0){ if($c.PSIsContainer){ $stack.Push($c.FullName) } else { $sum=$sum+$c.Length } } } } }; $sz=$sum.ToString([Globalization.CultureInfo]::InvariantCulture); [void]$seen.Add($p); [void]$mSb.Append($sz+$tab+$k+$tab+$g+$tab+$p+$crlf); [void]$pSb.Append($p+$crlf); $added++ }catch{ continue } }; if($added -gt 0){ [IO.File]::AppendAllText($man,$mSb.ToString(),$enc); [IO.File]::AppendAllText($pf,$pSb.ToString(),$enc) }; Write-Output $added.ToString([Globalization.CultureInfo]::InvariantCulture)" > "%_out%" 2>nul
+if errorlevel 1 exit /b 1
+set "_added=0"
+for /f "usebackq delims=" %%A in ("%_out%") do set "_added=%%A"
+set /a "CLEANUP_MANIFEST_COUNT+=%_added%" >nul
+exit /b 0
+
 :manifest_finalize
 where powershell >nul 2>nul
 if errorlevel 1 goto :_no_ps
@@ -343,6 +389,52 @@ echo   5. Chọn lại mục vừa chạy.
 echo   Lưu ý: khi chạy bằng quyền Administrator, công cụ quét dữ liệu của mọi tài khoản trên máy. Hãy xem kỹ danh sách trước khi xóa.
 exit /b 0
 
+:progress_init
+set "CLEANUP_PROG_SHOW=0"
+set "CLEANUP_PROG_SHOWN=0"
+set "CLEANUP_PROG_IDX=0"
+set "CLEANUP_PROG_TOT=0"
+set "CLEANUP_PROG_CR_FILE=%TEMP%\cleanup_cr.bin"
+set "CLEANUP_PROG_CLR_FILE=%TEMP%\cleanup_clr.bin"
+if defined CLEANUP_DIR set "CLEANUP_PROG_CR_FILE=%CLEANUP_DIR%\cr.bin"
+if defined CLEANUP_DIR set "CLEANUP_PROG_CLR_FILE=%CLEANUP_DIR%\clr.bin"
+if not "%CLEANUP_RESULT_ACTIVE%"=="1" exit /b 0
+if not defined CLEANUP_RESULT_FILE exit /b 0
+set "_pg_grp=%~1"
+if not defined _pg_grp exit /b 0
+if not defined CLEANUP_MANIFEST exit /b 0
+if not exist "%CLEANUP_MANIFEST%" exit /b 0
+for /f "usebackq tokens=3 delims=	" %%C in ("%CLEANUP_MANIFEST%") do (
+  if "%%C"=="%_pg_grp%" set /a "CLEANUP_PROG_TOT+=1" >nul
+)
+if %CLEANUP_PROG_TOT% LEQ 0 exit /b 0
+where powershell >nul 2>nul
+if errorlevel 1 exit /b 0
+powershell -NoProfile -NonInteractive -Command "if(-not [Console]::IsOutputRedirected){ if($env:CLEANUP_PROG_CR_FILE){ [IO.File]::WriteAllBytes($env:CLEANUP_PROG_CR_FILE,[byte[]](13,32,32)) }; if($env:CLEANUP_PROG_CLR_FILE){ $a=[byte[]](13)+([byte[]](32)*60)+[byte[]](13); [IO.File]::WriteAllBytes($env:CLEANUP_PROG_CLR_FILE,$a) }; exit 10 }; exit 0" 2>nul
+if not "%errorlevel%"=="10" exit /b 0
+if not exist "%CLEANUP_PROG_CR_FILE%" exit /b 0
+set "CLEANUP_PROG_SHOW=1"
+exit /b 0
+
+:progress_tick
+if not "%CLEANUP_PROG_SHOW%"=="1" exit /b 0
+if not "%CLEANUP_RESULT_ACTIVE%"=="1" (
+  if "%CLEANUP_PROG_SHOWN%"=="1" call :progress_clear
+  set "CLEANUP_PROG_SHOW=0"
+  exit /b 0
+)
+set /a "CLEANUP_PROG_IDX+=1" >nul
+type "%CLEANUP_PROG_CR_FILE%"
+<nul set /p "=Đang xử lý %CLEANUP_PROG_IDX%/%CLEANUP_PROG_TOT%..."
+set "CLEANUP_PROG_SHOWN=1"
+exit /b 0
+
+:progress_clear
+if not "%CLEANUP_PROG_SHOWN%"=="1" exit /b 0
+if exist "%CLEANUP_PROG_CLR_FILE%" type "%CLEANUP_PROG_CLR_FILE%"
+set "CLEANUP_PROG_SHOWN=0"
+exit /b 0
+
 :clean_group
 set "CLEANUP_PS_GROUP=%~1"
 set "CLEANUP_MODULE=%~2"
@@ -353,8 +445,10 @@ echo [LỖI] Không tìm thấy module.
 exit /b 1
 :cg_ok
 if not exist "%CLEANUP_MANIFEST%" exit /b 0
+call :progress_init "%CLEANUP_PS_GROUP%"
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="%CLEANUP_PS_GROUP%" (
+    call :progress_tick
     set "CLEANUP_CANDIDATE=%%D"
     call "%CLEANUP_MODULE%" is_allowed
     if errorlevel 1 (
@@ -380,6 +474,7 @@ for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
     )
   )
 )
+call :progress_clear
 exit /b 0
 
 :delete_record
