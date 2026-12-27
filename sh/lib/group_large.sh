@@ -52,7 +52,7 @@ group_large_unreadable() {
 }
 
 group_large_print_unreadable() {
-  local os="${CLEANUP_OS:-$(uname -s 2>/dev/null)}"
+  local include_help="${1:-1}"
   local p found=0
   if [ -n "${CLEANUP_DIR:-}" ] && [ -s "$CLEANUP_DIR/group_large.unreadable" ]; then
     while IFS= read -r p; do
@@ -71,8 +71,8 @@ EOF
   fi
   if [ "$found" -eq 1 ]; then
     printf '  Tổng có thể thấp hơn thực tế.\n'
-    if [ "$os" = "Darwin" ]; then
-      printf '  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại.\n'
+    if [ "$include_help" = "1" ]; then
+      print_permission_help
     fi
   fi
 }
@@ -508,7 +508,7 @@ _group_large_print_manifest() {
     note=$(group_large_note "$p") || note=""
     suffix=""
     if group_large_blocked "$p"; then
-      suffix=' [ĐANG CHẠY - sẽ bỏ qua]'
+      suffix=' (đang mở, sẽ được bỏ qua)'
     fi
     printf '  [%s] %s  %s\n' "$index" "$(format_bytes "$size")" "$(sanitize_display "$p")"
     printf '      %s%s\n' "$(sanitize_display "$note")" "$suffix"
@@ -548,12 +548,12 @@ group_large_menu() {
   CLEAN_FREED=0
   group_large_unreadable_reset
   report_reset
-  printf 'Đang quét dữ liệu lớn...\n'
+  printf 'Đang tìm dữ liệu lớn...\n'
   if ! group_large_scan; then
-    printf 'Lỗi: không quét được danh sách dữ liệu lớn.\n' >&2
+    printf 'Lỗi: không tìm được danh sách dữ liệu lớn.\n' >&2
     return 1
   fi
-  printf '[1/1] Dữ liệu lớn (chọn từng mục để xóa)\n'
+  printf '[1/1] Dữ liệu lớn\n'
   count=$(manifest_count)
   if group_large_unreadable; then
     has_unr=1
@@ -623,13 +623,13 @@ group_large_menu() {
     printf 'Đã hủy xóa.\n'
     return 0
   fi
-  printf 'Đang dọn 1/1: Dữ liệu lớn (chọn từng mục để xóa)...\n'
+  printf 'Đang dọn 1/1: Dữ liệu lớn...\n'
   CLEAN_DEL_COUNT=0
   CLEAN_SKIP_COUNT=0
   CLEAN_ERR_COUNT=0
   report_result_begin || true
   if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
-    report_result_append "[1/1] Dữ liệu lớn (chọn từng mục để xóa)" || true
+    report_result_append "[1/1] Dữ liệu lớn" || true
   fi
   _group_large_clean_selected "$selected_file"
   printf '  Đã xóa %s, bỏ qua %s, lỗi %s\n' "${CLEAN_DEL_COUNT:-0}" "${CLEAN_SKIP_COUNT:-0}" "${CLEAN_ERR_COUNT:-0}"
@@ -637,6 +637,6 @@ group_large_menu() {
   report_result_finish "$CLEAN_FREED"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
-  printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"
+  printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
   return 0
 }

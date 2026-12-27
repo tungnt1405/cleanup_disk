@@ -73,7 +73,7 @@ Công cụ **không tự nâng quyền**. Chỉ khi người dùng chủ động
 Khi chạy quyền cao, chương trình hiển thị cảnh báo:
 
 ```text
-[!] ĐANG CHẠY QUYỀN ROOT/ADMIN - quét sâu hệ thống và tất cả user local.
+[!] ĐANG CHẠY BẰNG QUYỀN ROOT/ADMIN: sẽ quét cả hệ thống và mọi tài khoản trên máy.
 ```
 
 Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa vẫn yêu cầu xác nhận rõ ràng (mặc định không xóa).
@@ -82,24 +82,24 @@ Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa v�
 
 | Phím | Chức năng |
 |---|---|
-| `1` | Xem trước những gì có thể dọn (chỉ xem, không xóa) |
-| `2` | Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa) |
-| `3` | Dọn tất cả các phần an toàn (gồm mục 4 đến 8) |
-| `4` | Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất |
-| `5` | Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log > 7 ngày, chỉnh bằng `--ai-days N`) |
-| `6` | Chỉ dọn dẹp thư mục và file thừa (0 KB) |
-| `7` | Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...) |
-| `8` | Chỉ dọn dẹp thùng rác |
-| `9` | Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng |
-| `10` | Tìm dữ liệu lớn và chọn từng mục để xóa |
-| `11` | Dọn bản cập nhật hệ điều hành - có cảnh báo riêng |
-| `R` | Xóa các báo cáo đối soát đã lưu |
-| `12` | Thoát ứng dụng (Q - quit) |
+| `1` | Xem trước dung lượng có thể dọn |
+| `2` | Xem thư mục chiếm nhiều dung lượng |
+| `3` | Dọn tất cả phần an toàn (mục 4 đến 8) |
+| `4` | Dọn log hệ thống, file tạm và danh sách mở gần đây |
+| `5` | Dọn cache, log và đoạn chat cũ của ứng dụng AI |
+| `6` | Dọn file rỗng và thư mục trống |
+| `7` | Dọn cache của npm, Python, Go, Rust... |
+| `8` | Dọn thùng rác |
+| `9` | Dọn cache trình duyệt |
+| `10` | Tìm và dọn dữ liệu lớn |
+| `11` | Dọn bản cập nhật hệ điều hành |
+| `R` | Xóa báo cáo đã lưu |
+| `12` | Thoát (Q) |
 
-- Prompt chính là `Chọn [1-12, R]: `. Phím `0`, chuỗi rỗng hoặc lựa chọn không hợp lệ sẽ in `Lựa chọn không hợp lệ.` và hiển thị lại menu. Phím `r`/`R` mở mục xóa báo cáo đối soát đã lưu. `q`/`Q` hoặc `12` thoát ngay lập tức.
+- Prompt chính là `Chọn [1-12, R]: `. Phím `0`, chuỗi rỗng hoặc lựa chọn không hợp lệ sẽ in `Lựa chọn không hợp lệ.` và hiển thị lại menu. Phím `r`/`R` mở mục xóa báo cáo đã lưu. `q`/`Q` hoặc `12` thoát ngay lập tức.
 - **Lưu ý đổi phím từ phiên bản cũ:** `0→1`, `9→2`, `1→3`, `2→4`, `3→5`, `4→6`, `5→7`, `6→8`, `8→10`, `7→12`. Đặc biệt, phím `1` trước đây thực hiện xóa nay chỉ **xem trước**; muốn dọn toàn bộ phần an toàn dùng phím `3`.
-- Mục `1` (chỉ xem trước, không xóa) quét cả 8 phần (đánh số tiêu đề `1/8` đến `8/8`): 5 phần an toàn (`4`–`8`), rồi cache trình duyệt (`9`), dữ liệu lớn (`10`) và bản cập nhật hệ điều hành (`11`). Sau phần tổng kết tách riêng phần an toàn và phần chọn riêng, chương trình ghi rõ: `Mục 3 chỉ dọn phần 1 đến 5; phần 6, 7, 8 dọn riêng ở mục 9, 10, 11.`
-- Mục `3` chỉ quét các mục `4`–`8` (đánh số tiêu đề `1/5` đến `5/5`). Sau phần tổng kết, chương trình luôn ghi rõ: `Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).`
+- Mục `1` (chỉ xem trước, không xóa) quét cả 8 phần (đánh số tiêu đề `1/8` đến `8/8`): 5 phần an toàn (`4`–`8`), rồi cache trình duyệt (`9`), dữ liệu lớn (`10`) và bản cập nhật hệ điều hành (`11`). Sau phần tổng kết tách riêng `Dọn được ở mục 3:` và `Dọn riêng ở mục 9 và 10:`, chương trình ghi rõ: `Để dọn, chọn mục 3 cho phần 1 đến 5, hoặc mục 9, 10, 11 cho phần 6, 7, 8.`
+- Mục `3` chỉ quét các mục `4`–`8` (đánh số tiêu đề `1/5` đến `5/5`). Sau phần tổng kết, chương trình luôn ghi rõ: `Cache trình duyệt, dữ liệu lớn và bản cập nhật hệ điều hành được dọn riêng ở mục 9, 10, 11.`
 
 ## Phạm vi an toàn
 
@@ -119,7 +119,7 @@ Cảnh báo lặp lại ở màn hình xác nhận xóa; mọi thao tác xóa v�
 
 ## Các mục dọn dẹp và đường dẫn chính
 
-### Mục 2 — Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)
+### Mục 2 — Xem thư mục chiếm nhiều dung lượng
 
 Với mỗi thư mục gốc tồn tại, công cụ ghi toàn bộ thư mục con trực tiếp (sắp xếp lớn nhất trước, kèm cảnh báo nếu có thư mục không đọc được) vào file `xem-thu-muc-lon.txt` trong thư mục báo cáo. Trên màn hình chỉ hiển thị tiêu đề và 3 thư mục con trực tiếp lớn nhất mỗi gốc (định dạng `  <size>  <path>`, đã lọc ký tự điều khiển) kèm dòng `Danh sách chi tiết đã lưu tại: <folder>`. Nếu không thể ghi file báo cáo (hoặc thư mục gốc là symlink/reparse point), công cụ tự động quay về in 10 thư mục con lớn nhất mỗi gốc trực tiếp trên màn hình. Không bao giờ theo symlink/reparse point hoặc vượt sang filesystem khác.
 
@@ -127,9 +127,9 @@ Với mỗi thư mục gốc tồn tại, công cụ ghi toàn bộ thư mục c
 - **Linux:** `~`, `~/.cache`, `~/.local/share`, `~/.config`, `~/.var/app`.
 - **Windows:** `%USERPROFILE%`, `%LOCALAPPDATA%`, `%APPDATA%`, `%ProgramData%`.
 
-Nếu có thư mục không đọc được do thiếu quyền, hiển thị cảnh báo `Có thư mục không đọc được do thiếu quyền; dung lượng có thể thấp hơn thực tế.` (macOS bổ sung: `Hãy cấp Full Disk Access cho Terminal để xem đầy đủ.`).
+Nếu có thư mục không đọc được do thiếu quyền, hiển thị `Một số thư mục không đọc được vì chưa đủ quyền, nên dung lượng có thể thấp hơn thực tế.` kèm hướng dẫn tương ứng (xem mục [Khi có thư mục không đọc được](#khi-có-thư-mục-không-đọc-được)).
 
-### Mục 4 — Log hệ thống, file tạm, file mở gần nhất
+### Mục 4 — Log hệ thống, file tạm và danh sách mở gần đây
 
 Không bao gồm cache trình duyệt (đã chuyển sang mục `9`). Code, Cursor và JetBrains vẫn nằm ở đây.
 
@@ -155,15 +155,15 @@ Không bao gồm cache trình duyệt (đã chuyển sang mục `9`). Code, Curs
   - **Antigravity:** `<uuid>.db` và `<uuid>.pb` trực tiếp trong `conversations/` của đúng 3 root: `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, `~/.gemini/antigravity-ide` (kèm `-wal`/`-shm` của `.db` được chọn; tuổi tính theo file mới nhất giữa `.db` và `-wal`; xóa file chính trước). Không đụng `tmp`, `brain`, `config`, `antigravity-backup`, `conversation_summaries.db`.
   - **Claude:** `projects/*/*.jsonl`, `todos/*.json`, và thư mục per-chat `projects/*/<uuid>/` (chỉ khi mọi thứ bên trong đều cũ hơn ngưỡng và file `<uuid>.jsonl` cạnh nó vắng mặt hoặc cũng cũ hơn ngưỡng; không bao giờ chọn `memory/`, `history.jsonl`, `file-history`, `sessions`, `plugins`, `skills`, `backups`).
   - **OpenCode & ứng dụng khác:** các quy tắc session cũ (không phải database/index). Riêng trên **macOS/Linux**, công cụ dọn các đoạn chat cũ trong `opencode.db` (một đoạn chat kèm các chat con tính là một) rồi nén (`VACUUM`), hoặc chỉ nén khi còn >= 20 MB trang trống. Các bảng `accounts`, `credentials` và `projects` luôn được giữ nguyên và không được đọc; bản thân file DB không bị xóa. Công cụ sẽ bỏ qua nếu OpenCode đang chạy, chạy quyền root, thiếu `sqlite3`/`opencode` hoặc thiếu `--standalone`, file DB là symlink/không thuộc user, dung lượng trống < 2x kích thước DB, `integrity_check` lỗi, hoặc sai cấu trúc bảng. Dung lượng hiển thị là ước tính và **không** cộng vào tổng dung lượng chung. Trên Windows chưa hỗ trợ dọn chat trong `opencode.db`.
-- **Kiểm tra agent đang chạy:** bỏ qua toàn bộ mục của agent đang chạy (kiểm tra lúc quét và kiểm tra lại ngay trước khi xóa từng mục; cơ chế fail-closed nếu không xác định được trạng thái tiến trình). Mọi biến thể Antigravity (kể cả CLI `agy`) dùng chung một trạng thái. Trên macOS dùng `pgrep -a` để phát hiện cả tiến trình cha. Agent có dữ liệu bị bỏ qua sẽ in `  <Tên agent> [ĐANG CHẠY - sẽ bỏ qua]` ở màn hình xem trước và file `2-ung-dung-ai.txt`.
-- **Lưu ý hiển thị:** khi có chat AI được chọn, mục `1`, `3` và `5` in `  Lưu ý: gồm đoạn chat AI cũ hơn <N> ngày, xóa là không khôi phục được.` Tên của các đoạn chat đã xóa có thể vẫn còn trong danh sách hiển thị của ứng dụng agent.
+- **Kiểm tra agent đang chạy:** bỏ qua toàn bộ mục của agent đang chạy (kiểm tra lúc quét và kiểm tra lại ngay trước khi xóa từng mục; cơ chế fail-closed nếu không xác định được trạng thái tiến trình). Mọi biến thể Antigravity (kể cả CLI `agy`) dùng chung một trạng thái. Trên macOS dùng `pgrep -a` để phát hiện cả tiến trình cha. Agent có dữ liệu bị bỏ qua sẽ in `  <Tên agent> đang mở, sẽ được bỏ qua` ở màn hình xem trước và file `2-ung-dung-ai.txt`.
+- **Lưu ý hiển thị:** khi có chat AI được chọn, mục `1`, `3` và `5` in `  Lưu ý: các đoạn chat cũ hơn <N> ngày sẽ bị xóa vĩnh viễn.` Tên của các đoạn chat đã xóa có thể vẫn còn trong danh sách hiển thị của ứng dụng agent.
 
-### Mục 6 — File và thư mục thừa (0 KB)
+### Mục 6 — File rỗng và thư mục trống
 
 - Phạm vi: các root an toàn của mục `4` (không gồm thư mục trình duyệt), cache/log/tmp ứng dụng AI (mục `5`), cache package (mục `7`).
 - Chọn file thường 0 byte (không dùng kích thước khối đã cấp phát cho phép kiểm tra 0 byte) và thư mục rỗng có thời gian sửa đổi cũ hơn 24 giờ; xóa file trước, thư mục sau (thư mục chỉ xóa khi thực sự rỗng).
 
-### Mục 7 — Package cache
+### Mục 7 — Cache của npm, Python, Go, Rust...
 
 - Các root như `~/.npm/_cacache`, `~/.cache/yarn`, `~/.cache/pip`, `~/.cache/uv`, `~/.cache/pypoetry`, Go build/mod cache, Cargo `registry/cache`, `registry/src`, `git/db`, `git/checkouts`, Gradle `caches`/`daemon`, Composer, CocoaPods, NuGet HTTP cache, pnpm store, `Library/Caches/pnpm`, `.cache/pnpm`, `Library/Caches/typescript`, `.cache/typescript`, `Library/Caches/node-gyp`, `.cache/node-gyp`, `.nvm/.cache`, `Library/Caches/deno`, `.cache/deno`, Bun cache, Homebrew, và apt `.deb` (Linux) / dnf, yum (root).
 - Windows: `%LOCALAPPDATA%\npm-cache\_cacache`, `%APPDATA%\npm-cache`, pnpm, `%LOCALAPPDATA%\pnpm-cache`, `%LOCALAPPDATA%\Microsoft\TypeScript`, `%LOCALAPPDATA%\node-gyp\Cache`, Yarn, Bun, pip, uv, Poetry, Go, Cargo, Gradle, Composer, NuGet; elevated áp dụng cho từng profile.
@@ -177,19 +177,19 @@ Không bao gồm cache trình duyệt (đã chuyển sang mục `9`). Code, Curs
   - **Linux:** `~/.local/share/Trash/files`, `~/.local/share/Trash/info`, `~/.Trash`, cùng `<mount>/.Trash/<uid>` và `<mount>/.Trash-<uid>` (kèm `files` và `info`) cho các mount local, ghi được, không phải pseudo/network filesystem (có giải mã `\040` trong `/proc/self/mounts`).
   - **Windows:** `<drive>:\$Recycle.Bin\<SID>` trên mọi ổ đĩa Fixed hoặc Removable đang sẵn sàng (không quét ổ Network/CD). Không dùng `Clear-RecycleBin`.
 - **Kiểm tra cùng filesystem:** xóa trên ổ ngoài kiểm tra cùng filesystem với chính root thùng rác của ổ đó (không so với `HOME`).
-- **Thư mục dự án trong thùng rác:** không bao giờ bị xóa bởi mục `3` hay xác nhận thông thường của mục `8`, và dung lượng của chúng **không** tính vào tổng có thể giải phóng. Khi có, mục `1`, `3` và `8` in: `  Có <n> thư mục dự án trong thùng rác (<size>), chỉ xóa được ở mục 8 sau khi xác nhận riêng.` Trong mục `8`, sau xác nhận thông thường (dù trả lời gì), chương trình liệt kê các thư mục dự án kèm cảnh báo và yêu cầu gõ chính xác `XOA` (`Gõ XOA để xóa các thư mục dự án này: `).
+- **Thư mục dự án trong thùng rác:** không bao giờ bị xóa bởi mục `3` hay xác nhận thông thường của mục `8`, và dung lượng của chúng **không** tính vào tổng có thể giải phóng. Khi có, mục `1`, `3` và `8` in: `  Có <n> thư mục dự án trong thùng rác (<size>). Muốn xóa, hãy vào mục 8.` Trong mục `8`, sau xác nhận thông thường (dù trả lời gì), chương trình liệt kê các thư mục dự án kèm cảnh báo và yêu cầu gõ chính xác `XOA` (`Gõ XOA để xóa các thư mục dự án này: `).
 - **Bảo toàn metadata đi kèm:** khi bỏ qua thư mục dự án hoặc bất kỳ mục nào, file metadata đi kèm cũng được giữ lại để vẫn có thể khôi phục (Linux: `info/<name>.trashinfo` đi với `files/<name>`; Windows: `$I<rest>` đi với `$R<rest>`). Metadata chỉ bị xóa cùng mục chính, hoặc khi là file mồ côi.
-- **Thùng rác không đọc được:** thay vì hiển thị `0`, mục `1`, `3` và `8` in `Thùng rác: không đọc được`, giữ cảnh báo stderr (trên macOS bổ sung: `Hoặc mở Finder và chọn Dọn sạch Thùng rác.`). Trong báo cáo đối soát, `5-thung-rac.txt` ghi `Không đọc được thùng rác; có thể vẫn còn dữ liệu bên trong.` (không in số mục, tổng dung lượng hay `Không có mục nào.`; trên macOS bổ sung hướng dẫn cấp Full Disk Access / mở Finder) và `tong-ket.txt` ghi `Thùng rác: không đọc được`. Nếu một số thùng rác đọc được nhưng có phần khác không đọc được, báo cáo giữ nguyên danh sách và bổ sung `Có thùng rác không đọc được; danh sách có thể thiếu.` cùng ghi chú `, có phần không đọc được` trong `tong-ket.txt`. Thùng rác đọc được nhưng trống vẫn hiển thị `0`.
+- **Thùng rác không đọc được:** thay vì hiển thị `0`, mục `1`, `3` và `8` in `  Không đọc được thùng rác.` (trên macOS bổ sung `  Nếu chỉ muốn dọn thùng rác, mở Finder và chọn Dọn sạch Thùng rác.`), và không in cảnh báo ra stderr giữa lúc thanh tiến trình đang chạy. Hướng dẫn cấp quyền được in một lần ở cuối màn hình (xem mục [Khi có thư mục không đọc được](#khi-có-thư-mục-không-đọc-được)). Trong báo cáo, `5-thung-rac.txt` ghi `Không đọc được thùng rác; có thể vẫn còn dữ liệu bên trong.` (không in số mục, tổng dung lượng hay `Không có mục nào.`, kèm hướng dẫn cấp quyền) và `tong-ket.txt` ghi `Thùng rác: không đọc được`. Nếu một số thùng rác đọc được nhưng có phần khác không đọc được, báo cáo giữ nguyên danh sách và bổ sung `Có thùng rác không đọc được; danh sách có thể thiếu.` cùng ghi chú `, có phần không đọc được` trong `tong-ket.txt`. Thùng rác đọc được nhưng trống vẫn hiển thị `0`.
 
-### Mục 9 — Cache trình duyệt (có cảnh báo riêng)
+### Mục 9 — Cache trình duyệt
 
 Tách hoàn toàn khỏi mục `4` và không nằm trong mục `3` hay mục `6` (vẫn được quét chỉ xem ở mục `1`). Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện tại và các user local (từng user được đánh số riêng và ghi nhãn `(user: <tên>)` nếu khác `HOME` hiện tại); trên Windows vẫn chỉ quét user hiện tại (kể cả khi chạy quyền Administrator).
 
 - **Phạm vi:** họ Chromium (Chrome, Chromium, Brave, Edge) chỉ quét `Cache`, `Code Cache`, `GPUCache` trong từng profile; Firefox chỉ quét `cache2`. Không bao giờ xóa mật khẩu, cookie, lịch sử, dấu trang, `Service Worker`, `IndexedDB`, `Local Storage` hay tiện ích mở rộng.
-- **Cảnh báo & bảo vệ tiến trình:** hiển thị cảnh báo rõ trước khi hỏi xác nhận `XOA`. Trình duyệt đang chạy sẽ bị gắn nhãn `[ĐANG CHẠY - sẽ bỏ qua]` và được kiểm tra lại ngay trước khi xóa từng đường dẫn (cơ chế fail-closed: nếu không xác định được trạng thái tiến trình thì coi như đang chạy).
+- **Cảnh báo & bảo vệ tiến trình:** hiển thị cảnh báo rõ trước khi hỏi xác nhận `XOA`. Trình duyệt đang chạy sẽ bị gắn nhãn `(đang mở, sẽ được bỏ qua)` và được kiểm tra lại ngay trước khi xóa từng đường dẫn (cơ chế fail-closed: nếu không xác định được trạng thái tiến trình thì coi như đang chạy).
 - **Chọn mục:** nhập số mục cách nhau bằng dấu cách (Enter để hủy); chỉ gõ chính xác `XOA` mới xóa.
 
-### Mục 10 — Dữ liệu lớn (chọn từng mục để xóa)
+### Mục 10 — Dữ liệu lớn
 
 Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện tại và các user local (hiển thị đường dẫn đầy đủ, sắp xếp lớn nhất trước trên toàn bộ các user); trên Windows vẫn chỉ quét user hiện tại (kể cả khi chạy quyền Administrator). Chỉ liệt kê mục có dung lượng đã cấp phát >= 100 MB (có thể chỉnh bằng `CLEANUP_LARGE_MIN_BYTES`, mặc định `104857600`). Không bao giờ bị xóa bởi mục `3`.
 
@@ -204,14 +204,14 @@ Trên macOS/Linux khi chạy quyền root, công cụ quét cả `HOME` hiện t
 | Xcode (thư mục) | `Library/Developer/Xcode/DerivedData`, `Library/Developer/Xcode/iOS DeviceSupport`, `Library/Developer/CoreSimulator/Caches` | — | — | Xcode | Dữ liệu build của Xcode, tự tạo lại khi build |
 
 **Quy tắc an toàn mục 10:**
-- Sắp xếp lớn nhất trước, đánh số từ `1`, hiển thị `[ĐANG CHẠY - sẽ bỏ qua]` nếu ứng dụng sở hữu đang chạy.
+- Sắp xếp lớn nhất trước, đánh số từ `1`, hiển thị `(đang mở, sẽ được bỏ qua)` nếu ứng dụng sở hữu đang chạy.
 - Nhập số mục cách nhau bằng dấu cách (Enter để hủy). Bất kỳ token nào không phải số nguyên trong `1..n` sẽ từ chối toàn bộ lựa chọn và không xóa gì; số trùng chỉ tính một lần.
 - Xác nhận phải gõ chính xác `XOA` (nhập `y`, chuỗi khác hoặc EOF đều hủy).
 - Kiểm tra lại allowlist và trạng thái app đang chạy ngay trước khi xóa từng mục.
 - Với ảnh đĩa sparse, dung lượng hiển thị là dung lượng block thực tế đã cấp phát (trên Windows nếu dùng fallback `Length` sẽ ghi chú `(kích thước tối đa)`).
 - Trên macOS/Linux, nếu có vị trí dữ liệu lớn không đọc được hoặc không đo đủ (thiếu quyền), mục `1` phần `7/8`, mục `10` và báo cáo `du-lieu-lon.txt` sẽ liệt kê rõ thay vì âm thầm bỏ qua; các vị trí đó không bao giờ được chọn hay xóa.
 
-### Mục 11 — Bản cập nhật hệ điều hành (có cảnh báo riêng)
+### Mục 11 — Bản cập nhật hệ điều hành
 
 Hiển thị dung lượng và ghi chú cho từng mục cập nhật. Không nằm trong mục `3` (vẫn được quét chỉ xem ở mục `1`, không tính vào tổng dung lượng).
 
@@ -241,7 +241,57 @@ Trong mục `11`, các mục dưới đây **chỉ hiển thị thông tin/dung 
 - **Linux:** gợi ý lệnh tham khảo khi có công cụ tương ứng: `dnf remove --oldinstallonly` (dnf), `paccache -r` (pacman), `flatpak uninstall --unused` (flatpak).
 - **Windows:** `$WINDOWS.~BT` và `$Windows.~WS` — lý do: Windows tự quản lý; nên dùng *Cài đặt > Hệ thống > Bộ nhớ*.
 
-## File báo cáo đối soát
+## Khi có thư mục không đọc được
+
+Khi công cụ gặp thư mục không đủ quyền để đọc (ở mục `1`, `2`, `3`, `8` hoặc `10`), màn hình và file báo cáo sẽ in hướng dẫn tương ứng tối đa một lần.
+
+### macOS
+
+```text
+Cách cấp quyền để xem đầy đủ:
+  1. Mở Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Quyền truy cập đầy đủ vào ổ đĩa
+     (tiếng Anh: System Settings > Privacy & Security > Full Disk Access)
+  2. Bật công tắc cho <ứng dụng>. Nếu chưa có trong danh sách, bấm dấu + rồi chọn <ứng dụng> trong thư mục Ứng dụng.
+  3. Thoát hẳn <ứng dụng> (Command + Q), mở lại rồi chạy lại công cụ.
+  Mở nhanh trang cài đặt bằng lệnh:
+     open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+```
+
+Tên `<ứng dụng>` được suy ra từ danh sách cố định qua `TERM_PROGRAM` (Terminal, iTerm, Visual Studio Code, Warp, Ghostty, WezTerm; mặc định `ứng dụng Terminal bạn đang dùng`). Kể cả khi chạy bằng `root`, macOS vẫn yêu cầu cấp quyền này.
+
+### Linux
+
+Nếu chưa chạy bằng `sudo`:
+
+```text
+Cách chạy với quyền cao hơn để xem đầy đủ:
+  1. Thoát công cụ (chọn 12), giữ nguyên cửa sổ Terminal.
+  2. Chạy lệnh sau rồi nhập mật khẩu máy (khi gõ, mật khẩu không hiện ra):
+     sudo HOME="$HOME" bash "<đường dẫn tới cleanup.sh>"
+  3. Chọn lại mục vừa chạy.
+  Lưu ý: khi chạy bằng sudo, công cụ quét dữ liệu của mọi tài khoản trên máy. Hãy xem kỹ danh sách trước khi xóa.
+```
+
+Giữ `HOME="$HOME"` để công cụ vẫn xem đúng thư mục nhà của bạn thay vì `/root`. Nếu đã chạy bằng `sudo` mà vẫn còn thư mục không đọc được: `Một số thư mục được hệ điều hành bảo vệ nên không đọc được, kể cả khi có quyền cao nhất.`
+
+### Windows
+
+Nếu chưa chạy bằng quyền Administrator:
+
+```text
+Cách chạy với quyền Administrator để xem đầy đủ:
+  1. Thoát công cụ (chọn 12).
+  2. Bấm phím Windows, gõ cmd, bấm chuột phải vào Command Prompt rồi chọn Run as administrator (Chạy với tư cách quản trị viên).
+  3. Bấm Yes (Có) khi Windows hỏi.
+  4. Trong cửa sổ mới, chạy lệnh:
+     "<đường dẫn đầy đủ tới cleanup.bat>"
+  5. Chọn lại mục vừa chạy.
+  Lưu ý: khi chạy bằng quyền Administrator, công cụ quét dữ liệu của mọi tài khoản trên máy. Hãy xem kỹ danh sách trước khi xóa.
+```
+
+Nếu đã chạy bằng quyền Administrator mà vẫn còn thư mục không đọc được: `Một số thư mục được hệ điều hành bảo vệ nên không đọc được, kể cả khi có quyền cao nhất.`
+
+## File báo cáo
 
 Khi chạy quét các mục `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8` (kể cả bước thư mục dự án trong thùng rác), `9`, `10`, `11`, công cụ ghi danh sách chi tiết vào thư mục báo cáo riêng thay vì chỉ in trên màn hình.
 
@@ -267,7 +317,7 @@ Công cụ tự chọn thư mục gốc dựa trên cách cài đặt (không c�
 
 Mỗi lần quét tạo một thư mục mới theo dạng `<root>/yyyymmdd/hhmmss-N` (`N` bắt đầu từ `1` và tăng dần nếu trùng giây, không bao giờ tái sử dụng thư mục cũ):
 
-- `1-he-thong.txt` — log hệ thống, file tạm, file mở gần nhất và cache an toàn
+- `1-he-thong.txt` — log hệ thống, file tạm và danh sách mở gần đây
 - `2-ung-dung-ai.txt` — cache/log ứng dụng AI, SQLite log của Codex và chat AI cũ hơn ngưỡng `--ai-days` (mặc định 7 ngày)
 - `3-file-0kb.txt` — file 0 KB và thư mục rỗng
 - `4-package-cache.txt` — package cache
@@ -284,7 +334,7 @@ Nếu không thể tạo thư mục hoặc ghi file báo cáo (hoặc phát hi�
 
 ### Xóa báo cáo cũ (phím `R`)
 
-Chọn `R` ở menu chính để xem số phiên báo cáo, tổng dung lượng và xác nhận xóa (`y/N`, mặc định không xóa). Công cụ chỉ xóa rất hẹp đúng các thư mục `<8 chữ số>/<6 chữ số>-<số>` và đúng các file báo cáo liệt kê ở trên (không dùng xóa đệ quy). Các file cá nhân của bạn trong `tmp/` hoặc file lạ nằm trong thư mục báo cáo đều được giữ lại và báo rõ.
+Chọn `R` ở menu chính để xem số báo cáo, tổng dung lượng và xác nhận xóa (`y/N`, mặc định không xóa). Công cụ chỉ xóa rất hẹp đúng các thư mục `<8 chữ số>/<6 chữ số>-<số>` và đúng các file báo cáo liệt kê ở trên (không dùng xóa đệ quy). Các file cá nhân của bạn trong `tmp/` hoặc file lạ nằm trong thư mục báo cáo đều được giữ lại và báo rõ.
 
 ## Ghi chú kỹ thuật
 

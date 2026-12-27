@@ -310,18 +310,18 @@ if contains "$OUT1" "OpenCode: 3 đoạn chat cũ hơn 7 ngày, ước tính gi�
 else
   fail "T1 preview line missing or wrong count: $OUT1"
 fi
-if contains "$OUT1" "Lưu ý: gồm đoạn chat AI cũ hơn 7 ngày, xóa là không khôi phục được."; then
+if contains "$OUT1" "Lưu ý: các đoạn chat cũ hơn 7 ngày sẽ bị xóa vĩnh viễn."; then
   pass "T1 preview includes unrecoverable-chat note"
 else
   fail "T1 preview missing unrecoverable-chat note"
 fi
-if contains "$OUT1" "Chưa gồm OpenCode: ước tính thêm "; then
+if contains "$OUT1" "Đoạn chat OpenCode cũ: ước tính thêm "; then
   pass "T1 menu 1 screen shows OpenCode estimate total note"
 else
   fail "T1 menu 1 screen missing OpenCode estimate total note"
 fi
 TK1=$(find "$APP1/tmp" -name 'tong-ket.txt' -type f 2>/dev/null | sort | tail -n 1)
-if [ -n "$TK1" ] && grep -q "Chưa gồm OpenCode: ước tính thêm " "$TK1"; then
+if [ -n "$TK1" ] && grep -q "Đoạn chat OpenCode cũ: ước tính thêm " "$TK1"; then
   pass "T1 menu 1 tong-ket.txt shows OpenCode estimate total note"
 else
   fail "T1 menu 1 tong-ket.txt missing OpenCode estimate total note"
@@ -338,18 +338,18 @@ if [ "$SHA_BEFORE" = "$SHA_AFTER2" ]; then
 else
   fail "T2 menu 5 Enter/N modified opencode.db"
 fi
-if contains "$OUT2" "Dọn cơ sở dữ liệu OpenCode" || contains "$OUT2" "OpenCode"; then
+if contains "$OUT2" "Xóa vĩnh viễn các đoạn chat OpenCode cũ" || contains "$OUT2" "OpenCode"; then
   pass "T2 menu 5 prompts mentioning OpenCode even with 0 manifest items"
 else
   fail "T2 menu 5 prompt missing OpenCode mention: $OUT2"
 fi
-if contains "$OUT2" "Chưa gồm OpenCode: ước tính thêm "; then
+if contains "$OUT2" "Đoạn chat OpenCode cũ: ước tính thêm "; then
   pass "T2 menu 5 screen shows OpenCode estimate total note with 0 manifest items"
 else
   fail "T2 menu 5 screen missing OpenCode estimate total note"
 fi
 TK2=$(find "$APP1/tmp" -name 'tong-ket.txt' -type f 2>/dev/null | sort | tail -n 1)
-if [ -n "$TK2" ] && grep -q "Chưa gồm OpenCode: ước tính thêm " "$TK2"; then
+if [ -n "$TK2" ] && grep -q "Đoạn chat OpenCode cũ: ước tính thêm " "$TK2"; then
   pass "T2 menu 5 tong-ket.txt shows OpenCode estimate total note with 0 manifest items"
 else
   fail "T2 menu 5 tong-ket.txt missing OpenCode estimate total note"
@@ -484,13 +484,13 @@ if not_contains "$V2_6" "ses_oldroot1" && contains "$OUT6" "OpenCode"; then
 else
   fail "T6 menu 3 failed to clean OpenCode with 0 manifest items"
 fi
-if contains "$OUT6" "Chưa gồm OpenCode: ước tính thêm "; then
+if contains "$OUT6" "Đoạn chat OpenCode cũ: ước tính thêm "; then
   pass "T6 menu 3 screen shows OpenCode estimate total note with 0 manifest items"
 else
   fail "T6 menu 3 screen missing OpenCode estimate total note"
 fi
 TK6=$(find "$APP1/tmp" -name 'tong-ket.txt' -type f 2>/dev/null | sort | tail -n 1)
-if [ -n "$TK6" ] && grep -q "Chưa gồm OpenCode: ước tính thêm " "$TK6"; then
+if [ -n "$TK6" ] && grep -q "Đoạn chat OpenCode cũ: ước tính thêm " "$TK6"; then
   pass "T6 menu 3 tong-ket.txt shows OpenCode estimate total note with 0 manifest items"
 else
   fail "T6 menu 3 tong-ket.txt missing OpenCode estimate total note"
@@ -523,7 +523,7 @@ OUT7=$(HOME="$T7" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN7:$ORIG_PATH" \
   OPENCODE_TEST_DB="$DB7" \
   bash "$APP1/cleanup.sh" <<< $'5\ny\n\n12\n' 2>&1)
 SZ7_AFTER=$(file_size "$DB7")
-if contains "$OUT7" "không có đoạn chat cũ hơn 7 ngày" && contains "$OUT7" "trang trống"; then
+if contains "$OUT7" "có thể nén dữ liệu để giải phóng khoảng"; then
   pass "T7 compaction-only message shown for >= 20 MB free pages"
 else
   fail "T7 compaction-only message missing: $OUT7"
@@ -546,13 +546,13 @@ make_opencode_stub "$BIN8A" "ok" "$SANDBOX/oc8a.log"
 create_fixture_db "$DB8A" 1024
 OUT8A=$(HOME="$T8A" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN8A:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8A" "OpenCode [ĐANG CHẠY - sẽ bỏ qua]"; then
+if contains "$OUT8A" "OpenCode đang mở, sẽ được bỏ qua"; then
   pass "T8a skip when OpenCode is running"
 else
   fail "T8a missing running skip line: $OUT8A"
 fi
 TK8A=$(find "$APP1/tmp" -name 'tong-ket.txt' -type f 2>/dev/null | sort | tail -n 1)
-if not_contains "$OUT8A" "Chưa gồm OpenCode: ước tính thêm " && [ -n "$TK8A" ] && ! grep -q "Chưa gồm OpenCode: ước tính thêm " "$TK8A"; then
+if not_contains "$OUT8A" "Đoạn chat OpenCode cũ: ước tính thêm " && [ -n "$TK8A" ] && ! grep -q "Đoạn chat OpenCode cũ: ước tính thêm " "$TK8A"; then
   pass "T8a OpenCode estimate total note absent on screen and tong-ket.txt when skipped"
 else
   fail "T8a OpenCode estimate total note unexpectedly present when skipped"
@@ -617,7 +617,7 @@ SHA8D_BEFORE=$(file_sha "$DB8D")
 OUT8D_CLEAN=$(HOME="$T8D" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN8D:$ORIG_PATH" \
   OPENCODE_TEST_DB="$DB8D" bash "$APP1/cleanup.sh" <<< $'5\ny\n\n12\n' 2>&1)
 SHA8D_AFTER=$(file_sha "$DB8D")
-if [ "$SHA8D_BEFORE" = "$SHA8D_AFTER" ] && contains "$OUT8D_CLEAN" "--standalone"; then
+if [ "$SHA8D_BEFORE" = "$SHA8D_AFTER" ] && contains "$OUT8D_CLEAN" "cần cập nhật OpenCode"; then
   pass "T8d clean skips when --help lacks --standalone"
 else
   fail "T8d clean did not skip properly: $OUT8D_CLEAN"
@@ -630,7 +630,7 @@ mkdir -p "$(dirname "$DB8E")"
 sqlite3 "$DB8E" "CREATE TABLE other (id TEXT);"
 OUT8E=$(HOME="$T8E" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN1:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8E" "OpenCode" && contains "$OUT8E" "cấu trúc"; then
+if contains "$OUT8E" "OpenCode" && contains "$OUT8E" "phiên bản OpenCode này chưa được hỗ trợ"; then
   pass "T8e skip when session_v2 table is missing"
 else
   fail "T8e missing unknown-structure skip line: $OUT8E"
@@ -642,7 +642,7 @@ mkdir -p "$(dirname "$DB8E2")"
 sqlite3 "$DB8E2" "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_updated INTEGER);"
 OUT8E2=$(HOME="$T8E2" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN1:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8E2" "OpenCode" && contains "$OUT8E2" "cấu trúc"; then
+if contains "$OUT8E2" "OpenCode" && contains "$OUT8E2" "phiên bản OpenCode này chưa được hỗ trợ"; then
   pass "T8e2 skip when session_v2 lacks parent_id"
 else
   fail "T8e2 missing unknown-structure skip line: $OUT8E2"
@@ -654,7 +654,7 @@ mkdir -p "$(dirname "$DB8E3")"
 sqlite3 "$DB8E3" "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, time_updated INTEGER); CREATE TABLE session (id TEXT PRIMARY KEY, time_updated INTEGER);"
 OUT8E3=$(HOME="$T8E3" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN1:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8E3" "OpenCode" && contains "$OUT8E3" "cấu trúc"; then
+if contains "$OUT8E3" "OpenCode" && contains "$OUT8E3" "phiên bản OpenCode này chưa được hỗ trợ"; then
   pass "T8e3 skip when legacy session table lacks parent_id"
 else
   fail "T8e3 missing unknown-structure skip line: $OUT8E3"
@@ -683,7 +683,7 @@ mkdir -p "$(dirname "$DB8F")"
 ln -s "$DB8F_REAL" "$DB8F"
 OUT8F=$(HOME="$T8F" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN1:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8F" "OpenCode" && contains "$OUT8F" "symlink"; then
+if contains "$OUT8F" "OpenCode" && contains "$OUT8F" "liên kết"; then
   pass "T8f skip when DB is a symlink"
 else
   fail "T8f missing symlink skip line: $OUT8F"
@@ -706,7 +706,7 @@ EOF
 chmod +x "$BIN8G/stat"
 OUT8G=$(HOME="$T8G" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN8G:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8G" "OpenCode" && contains "$OUT8G" "chủ sở hữu"; then
+if contains "$OUT8G" "OpenCode" && contains "$OUT8G" "tài khoản khác"; then
   pass "T8g skip when DB not owned by current user"
 else
   fail "T8g missing owner skip line: $OUT8G"
@@ -727,7 +727,7 @@ EOF
 chmod +x "$BIN8H/id"
 OUT8H=$(HOME="$T8H" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN8H:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8H" "OpenCode" && contains "$OUT8H" "root"; then
+if contains "$OUT8H" "OpenCode" && contains "$OUT8H" "không hỗ trợ khi chạy bằng root"; then
   pass "T8h skip when running as root"
 else
   fail "T8h missing root skip line: $OUT8H"
@@ -748,7 +748,7 @@ EOF
 chmod +x "$BIN8I/df"
 OUT8I=$(HOME="$T8I" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN8I:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8I" "OpenCode" && contains "$OUT8I" "dung lượng trống"; then
+if contains "$OUT8I" "OpenCode" && contains "$OUT8I" "ổ đĩa không đủ chỗ trống để nén"; then
   pass "T8i skip when free disk space below 2x DB size"
 else
   fail "T8i missing free-space skip line: $OUT8I"
@@ -761,7 +761,7 @@ mkdir -p "$(dirname "$DB8J")"
 printf 'this is definitely not a valid sqlite database file\n' > "$DB8J"
 OUT8J=$(HOME="$T8J" XDG_DATA_HOME="" XDG_CACHE_HOME="" PATH="$BIN1:$ORIG_PATH" \
   bash "$APP1/cleanup.sh" <<< $'1\n\n12\n' 2>&1)
-if contains "$OUT8J" "OpenCode" && contains "$OUT8J" "integrity"; then
+if contains "$OUT8J" "OpenCode" && contains "$OUT8J" "dữ liệu OpenCode bị lỗi"; then
   pass "T8j skip when integrity_check is not ok"
 else
   fail "T8j missing integrity skip line: $OUT8J"

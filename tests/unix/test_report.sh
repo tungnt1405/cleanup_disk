@@ -1,5 +1,5 @@
 #!/bin/bash
-# Kiểm thử chức năng lưu báo cáo đối soát (Unix, bash 3.2-compatible, chạy trong sandbox).
+# Kiểm thử chức năng lưu báo cáo (Unix, bash 3.2-compatible, chạy trong sandbox).
 
 set -u
 
@@ -230,7 +230,7 @@ else
   fail "menu 3 cancel: item path leaked to screen"
 fi
 LINE_PATH=$(printf '%s\n' "$OUT_M3_CANCEL" | grep -n "Danh sách chi tiết đã lưu tại:" | head -n 1 | cut -d: -f1)
-LINE_CONF=$(printf '%s\n' "$OUT_M3_CANCEL" | grep -n "Xóa 2 mục" | head -n 1 | cut -d: -f1)
+LINE_CONF=$(printf '%s\n' "$OUT_M3_CANCEL" | grep -n "Xóa vĩnh viễn 2 mục" | head -n 1 | cut -d: -f1)
 if [ -n "$LINE_PATH" ] && [ -n "$LINE_CONF" ] && [ "$LINE_PATH" -lt "$LINE_CONF" ]; then
   pass "menu 3 cancel: report path printed before y/N confirmation"
 else
@@ -301,7 +301,7 @@ EOF
 inject_before_loop "$APP_B1" "$SANDBOX/b1_snip.sh"
 OUT_B1=$(printf '3\nn\n\n12\n' | "$APP_B1/cleanup.sh" 2>&1)
 LINE_B1_PATH=$(printf '%s\n' "$OUT_B1" | grep -n "Danh sách chi tiết đã lưu tại:" | head -n 1 | cut -d: -f1)
-LINE_B1_CONF=$(printf '%s\n' "$OUT_B1" | grep -n "Xóa 2 mục" | head -n 1 | cut -d: -f1)
+LINE_B1_CONF=$(printf '%s\n' "$OUT_B1" | grep -n "Xóa vĩnh viễn 2 mục" | head -n 1 | cut -d: -f1)
 if [ -n "$LINE_B1_PATH" ] && [ -n "$LINE_B1_CONF" ] && [ "$LINE_B1_PATH" -lt "$LINE_B1_CONF" ] && contains "$OUT_B1" "Cảnh báo:"; then
   pass "B(1): tong-ket.txt failure warns and still prints run folder path before confirm"
 else
@@ -571,10 +571,10 @@ if [ -f "$RROOT/20261226/100000-1/1-he-thong.txt" ] && [ -f "$RROOT/keep-user-fi
 else
   fail "menu R default answer deleted files"
 fi
-if contains "$OUT_R_DEF" "Số phiên báo cáo: 2"; then
+if contains "$OUT_R_DEF" "Số báo cáo: 2"; then
   pass "menu R counts only runs with known report files or empty (got 2)"
 else
-  fail "menu R wrong run count (out: $(printf '%s\n' "$OUT_R_DEF" | grep 'Số phiên báo cáo:'))"
+  fail "menu R wrong run count (out: $(printf '%s\n' "$OUT_R_DEF" | grep 'Số báo cáo:'))"
 fi
 
 # Confirm y
@@ -782,7 +782,7 @@ else
 fi
 RUN_M9C=$(find "$APP_M9/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
 if [ -n "$RUN_M9C" ] && [ -f "$RUN_M9C/cache-trinh-duyet.txt" ] && [ ! -e "$RUN_M9C/ket-qua-xoa.txt" ]; then
-  if grep -Fq "Google Chrome" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "Default/Cache" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "Firefox" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "[ĐANG CHẠY - sẽ bỏ qua]" "$RUN_M9C/cache-trinh-duyet.txt"; then
+  if grep -Fq "Google Chrome" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "Default/Cache" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq "Firefox" "$RUN_M9C/cache-trinh-duyet.txt" && grep -Fq " (đang mở, sẽ được bỏ qua)" "$RUN_M9C/cache-trinh-duyet.txt"; then
     pass "menu 9 cancel: cache-trinh-duyet.txt has browsers + cache folders and no ket-qua-xoa.txt"
   else
     fail "menu 9 cancel: cache-trinh-duyet.txt missing expected contents"
@@ -887,7 +887,7 @@ else
 fi
 RUN_M10C=$(find "$APP_M10/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
 if [ -n "$RUN_M10C" ] && [ -f "$RUN_M10C/du-lieu-lon.txt" ] && [ ! -e "$RUN_M10C/ket-qua-xoa.txt" ]; then
-  if grep -Fq "ms-playwright" "$RUN_M10C/du-lieu-lon.txt" && grep -Fq "Trình duyệt kiểm thử" "$RUN_M10C/du-lieu-lon.txt" && grep -Fq "[ĐANG CHẠY - sẽ bỏ qua]" "$RUN_M10C/du-lieu-lon.txt"; then
+  if grep -Fq "ms-playwright" "$RUN_M10C/du-lieu-lon.txt" && grep -Fq "Trình duyệt kiểm thử" "$RUN_M10C/du-lieu-lon.txt" && grep -Fq " (đang mở, sẽ được bỏ qua)" "$RUN_M10C/du-lieu-lon.txt"; then
     pass "menu 10 cancel: du-lieu-lon.txt has notes and running tag, no ket-qua-xoa.txt"
   else
     fail "menu 10 cancel: du-lieu-lon.txt missing expected contents"
@@ -1005,12 +1005,15 @@ if [ "$(printf '%s\n' "$RUN_P1" | grep -c .)" = "1" ] && grep -Fq "$P1_CACHE" "$
 else
   fail "menu 1 combined: missing extra report files in '$RUN_P1'"
 fi
-if contains "$OUT_P1" "Tổng phần 6/8: 2.00 MB (1 mục)" && contains "$OUT_P1" "Tổng phần 7/8: 3.00 MB (1 mục)" && contains "$OUT_P1" "Tổng phần 8/8: 1 mục" && contains "$OUT_P1" "Hệ điều hành đang tải" && not_contains "$OUT_P1" "$P1_CACHE"; then
+P1_PART6=$(printf '%s\n' "$OUT_P1" | awk '/^\[6\/8\]/{flag=1} /^\[7\/8\]/{flag=0} flag{print}')
+P1_PART7=$(printf '%s\n' "$OUT_P1" | awk '/^\[7\/8\]/{flag=1} /^\[8\/8\]/{flag=0} flag{print}')
+P1_PART8=$(printf '%s\n' "$OUT_P1" | awk '/^\[8\/8\]/{flag=1} /^Dọn được ở mục 3:/{flag=0} flag{print}')
+if [ -n "$P1_PART6" ] && [ -n "$P1_PART7" ] && [ -n "$P1_PART8" ] && contains "$P1_PART6" "Có thể dọn: 2.00 MB (1 mục)" && contains "$P1_PART7" "Có thể dọn: 3.00 MB (1 mục)" && contains "$P1_PART8" "Có thể dọn: 1 mục (dung lượng không tính vào tổng)" && contains "$P1_PART8" "Hệ điều hành đang tải" && not_contains "$OUT_P1" "$P1_CACHE"; then
   pass "menu 1 combined: per-part totals and busy note on screen, no paths"
 else
   fail "menu 1 combined: unexpected per-part output"
 fi
-if contains "$OUT_P1" "Phần an toàn (mục 3 dọn được): 4.00 KB" && contains "$OUT_P1" "Phần chọn riêng (mục 9, 10): 5.00 MB" && contains "$OUT_P1" "Tổng dung lượng có thể giải phóng: 5.00 MB" && grep -Fq "Phần chọn riêng (mục 9, 10): 5.00 MB" "$RUN_P1/tong-ket.txt" && grep -Fq "[8/8] Bản cập nhật hệ điều hành: 1 mục" "$RUN_P1/tong-ket.txt"; then
+if contains "$OUT_P1" "Dọn được ở mục 3: 4.00 KB" && contains "$OUT_P1" "Dọn riêng ở mục 9 và 10: 5.00 MB" && contains "$OUT_P1" "Tổng dung lượng có thể giải phóng: 5.00 MB" && grep -Fq "Dọn riêng ở mục 9 và 10: 5.00 MB" "$RUN_P1/tong-ket.txt" && grep -Fq "[8/8] Bản cập nhật hệ điều hành: 1 mục" "$RUN_P1/tong-ket.txt"; then
   pass "menu 1 combined: totals split into safe and optional, also in tong-ket.txt"
 else
   fail "menu 1 combined: totals not split as expected"
@@ -1023,7 +1026,7 @@ fi
 rm -rf -- "$APP_P1/tmp"
 # Menu 3 sau menu 1 không được kéo theo dữ liệu mục 9, 10
 OUT_P13=$(printf '1\n\n3\nn\n\n12\n' | "$APP_P1/cleanup.sh" 2>&1)
-if contains "$OUT_P13" "Xóa 1 mục (4.00 KB)?"; then
+if contains "$OUT_P13" "Xóa vĩnh viễn 1 mục (4.00 KB)?"; then
   pass "menu 3 after menu 1: only the safe items are offered for deletion"
 else
   fail "menu 3 after menu 1: extra items offered for deletion"
@@ -1187,7 +1190,7 @@ printf 'c\n' > "$RNEW_ROOT/20261226/110000-3/du-lieu-lon.txt"
 printf 'd\n' > "$RNEW_ROOT/20261226/110000-4/cap-nhat-he-dieu-hanh.txt"
 printf 'e\n' > "$RNEW_ROOT/20261226/110000-5/du-an-trong-thung-rac.txt"
 OUT_RNEW=$(printf 'R\ny\n\n12\n' | "$APP_RNEW/cleanup.sh" 2>&1)
-if contains "$OUT_RNEW" "Số phiên báo cáo: 5" && [ ! -e "$RNEW_ROOT/20261226" ]; then
+if contains "$OUT_RNEW" "Số báo cáo: 5" && [ ! -e "$RNEW_ROOT/20261226" ]; then
   pass "menu R: counts and removes runs containing all 5 new report files"
 else
   fail "menu R: failed to remove runs with new report files"
@@ -1218,9 +1221,11 @@ _check_trash_unr_empty() {
     ok=0
   fi
   if [ "$expect_macos" = "1" ]; then
-    grep -Fq "Hãy cấp Full Disk Access cho Terminal, hoặc mở Finder và chọn Dọn sạch Thùng rác." "$f5" || ok=0
+    grep -Fq "Nếu chỉ muốn dọn thùng rác, mở Finder và chọn Dọn sạch Thùng rác." "$f5" || ok=0
+    grep -Fq "Cách cấp quyền để xem đầy đủ:" "$f5" || ok=0
   else
     if grep -Fq "Full Disk Access" "$f5"; then ok=0; fi
+    grep -Fq 'sudo HOME="$HOME" bash' "$f5" || ok=0
   fi
   grep -Fq "[$pos] Thùng rác: không đọc được" "$ft" || ok=0
   if [ "$ok" -eq 1 ]; then

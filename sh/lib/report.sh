@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Thư viện lưu và dọn dẹp báo cáo đối soát cho cleanup.sh (bash 3.2-compatible).
+# Thư viện lưu và dọn dẹp báo cáo cho cleanup.sh (bash 3.2-compatible).
 
 REPORT_ACTIVE=0
 REPORT_ANY_WRITTEN=0
@@ -188,7 +188,7 @@ report_begin() {
     return 1
   fi
   if [ -L "$root" ]; then
-    _report_warn_once "thư mục báo cáo là symlink ($root), từ chối ghi; sẽ hiển thị danh sách trực tiếp trên màn hình."
+    _report_warn_once "không ghi vào thư mục báo cáo vì đây là liên kết ($root); sẽ hiển thị danh sách trên màn hình."
     return 1
   fi
   if ! _report_ensure_dir "$root" 1; then
@@ -208,7 +208,7 @@ report_begin() {
 
   date_dir="${root}/${date_str}"
   if [ -L "$date_dir" ]; then
-    _report_warn_once "thư mục ngày là symlink ($date_dir), từ chối ghi; sẽ hiển thị danh sách trực tiếp trên màn hình."
+    _report_warn_once "không ghi vào thư mục ngày vì đây là liên kết ($date_dir); sẽ hiển thị danh sách trên màn hình."
     return 1
   fi
   if ! _report_ensure_dir "$date_dir" 1; then
@@ -238,7 +238,7 @@ report_begin() {
     break
   done
 
-  _report_warn_once "không tạo được thư mục phiên báo cáo dưới $date_dir; sẽ hiển thị danh sách trực tiếp trên màn hình."
+  _report_warn_once "không tạo được thư mục báo cáo dưới $date_dir; sẽ hiển thị danh sách trên màn hình."
   return 1
 }
 
@@ -263,7 +263,7 @@ report_write_group() {
   fname=$(report_group_filename "$g") || return 1
   fpath="${REPORT_RUN_DIR}/${fname}"
   if [ -L "$fpath" ]; then
-    _report_warn_once "file báo cáo là symlink ($fpath), từ chối ghi; sẽ hiển thị danh sách trực tiếp trên màn hình."
+    _report_warn_once "không ghi file báo cáo vì đây là liên kết ($fpath); sẽ hiển thị danh sách trên màn hình."
     return 1
   fi
   cnt=$(manifest_group_count "$g")
@@ -289,8 +289,9 @@ report_write_group() {
       printf '\n' &&
       printf 'Không đọc được thùng rác; có thể vẫn còn dữ liệu bên trong.\n' &&
       if [ "$os" = "Darwin" ]; then
-        printf 'Hãy cấp Full Disk Access cho Terminal, hoặc mở Finder và chọn Dọn sạch Thùng rác.\n'
-      fi
+        printf 'Nếu chỉ muốn dọn thùng rác, mở Finder và chọn Dọn sạch Thùng rác.\n'
+      fi &&
+      print_permission_help
     else
       printf 'Số mục: %s\n' "$cnt" &&
       printf 'Tổng dung lượng: %s\n' "$pretty" &&
@@ -307,7 +308,11 @@ report_write_group() {
         fi
       else
         if [ "$trash_unr" -eq 1 ]; then
-          printf 'Có thùng rác không đọc được; danh sách có thể thiếu.\n'
+          printf 'Có thùng rác không đọc được; danh sách có thể thiếu.\n' &&
+          if [ "$os" = "Darwin" ]; then
+            printf 'Nếu chỉ muốn dọn thùng rác, mở Finder và chọn Dọn sạch Thùng rác.\n'
+          fi &&
+          print_permission_help
         fi &&
         if [ -f "$MANIFEST" ]; then
           while IFS=$'\t' read -r -d '' sz kind grp p; do
@@ -338,7 +343,7 @@ report_write_summary() {
   [ -n "${REPORT_RUN_DIR:-}" ] || return 1
   fpath="${REPORT_RUN_DIR}/tong-ket.txt"
   if [ -L "$fpath" ]; then
-    _report_warn_once "file tổng kết là symlink ($fpath), từ chối ghi."
+    _report_warn_once "không ghi file tổng kết vì đây là liên kết ($fpath)."
     return 1
   fi
   local oc_note="" oc_info="" oc_mode="" oc_est=""
@@ -347,7 +352,11 @@ report_write_summary() {
     if [ -n "$oc_info" ]; then
       IFS=$'\t' read -r oc_mode oc_est <<< "$oc_info"
       if [ -n "$oc_est" ]; then
-        oc_note="Chưa gồm OpenCode: ước tính thêm ${oc_est}."
+        if [ "$oc_mode" = "compact" ]; then
+          oc_note="Nén dữ liệu OpenCode: ước tính thêm ${oc_est}."
+        else
+          oc_note="Đoạn chat OpenCode cũ: ước tính thêm ${oc_est}."
+        fi
       fi
     fi
   fi
@@ -360,7 +369,7 @@ report_write_summary() {
       gname=$(_group_name "$g")
       if [ "$g" = "10" ]; then
         cnt="${_PREVIEW_G10_COUNT:-0}"
-        printf '[%s/%s] %s: %s mục, chưa tính vào tổng dung lượng\n' "$index" "$total_groups" "$gname" "$cnt" || { ok=0; break; }
+        printf '[%s/%s] %s: %s mục (dung lượng không tính vào tổng)\n' "$index" "$total_groups" "$gname" "$cnt" || { ok=0; break; }
       else
         if [ "$g" = "9" ] && [ -n "${_PREVIEW_G9_COUNT:-}" ]; then
           cnt="$_PREVIEW_G9_COUNT"
@@ -389,15 +398,15 @@ report_write_summary() {
     [ "$ok" -eq 1 ] &&
     printf '\n' &&
     if [ "${PREVIEW_EXTENDED:-0}" = "1" ]; then
-      printf 'Phần an toàn (mục 3 dọn được): %s\n' "$(format_bytes "${_PREVIEW_SAFE_TOTAL:-0}")" &&
-      printf 'Phần chọn riêng (mục 9, 10): %s\n' "$(format_bytes "${_PREVIEW_OPT_TOTAL:-0}")"
+      printf 'Dọn được ở mục 3: %s\n' "$(format_bytes "${_PREVIEW_SAFE_TOTAL:-0}")" &&
+      printf 'Dọn riêng ở mục 9 và 10: %s\n' "$(format_bytes "${_PREVIEW_OPT_TOTAL:-0}")"
     fi &&
     printf 'Tổng dung lượng có thể giải phóng: %s\n' "$(format_bytes "$total")" &&
     if [ -n "$oc_note" ]; then
       printf '%s\n' "$oc_note"
     fi &&
-    printf 'Dung lượng còn trống hiện tại: %s\n' "$(format_bytes "$free")" &&
-    printf 'Dung lượng còn trống dự kiến sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
+    printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")" &&
+    printf 'Ước tính còn trống sau khi dọn: %s\n' "$(format_bytes $(( free + total )))"
   } > "$fpath" 2>/dev/null
   if [ "$?" -eq 0 ] && [ "$ok" -eq 1 ]; then
     _report_chown_new "$fpath"
@@ -420,7 +429,7 @@ report_write_text_file() {
   [ -n "$fname" ] || return 1
   fpath="${REPORT_RUN_DIR}/${fname}"
   if [ -L "$fpath" ]; then
-    _report_warn_once "file báo cáo là symlink ($fpath), từ chối ghi; sẽ hiển thị danh sách trực tiếp trên màn hình."
+    _report_warn_once "không ghi file báo cáo vì đây là liên kết ($fpath); sẽ hiển thị danh sách trên màn hình."
     return 1
   fi
   if {
@@ -453,7 +462,7 @@ report_result_begin() {
   [ -d "$REPORT_RUN_DIR" ] && [ ! -L "$REPORT_RUN_DIR" ] || return 1
   local fpath="${REPORT_RUN_DIR}/ket-qua-xoa.txt"
   if [ -L "$fpath" ]; then
-    _report_result_warn_once "file kết quả xóa là symlink ($fpath), sẽ in trực tiếp trên màn hình."
+    _report_result_warn_once "không ghi file kết quả xóa vì đây là liên kết ($fpath); sẽ in trên màn hình."
     return 1
   fi
   if [ "$mode" = "append" ] && [ -f "$fpath" ]; then
@@ -592,12 +601,12 @@ report_cleanup_menu() {
   fi
 
   printf 'Thư mục báo cáo: %s\n' "$root"
-  printf 'Số phiên báo cáo: %s\n' "$run_count"
+  printf 'Số báo cáo: %s\n' "$run_count"
   printf 'Tổng dung lượng báo cáo: %s\n' "$(format_bytes "$total_bytes")"
   if [ "$kept_count" -gt 0 ]; then
-    printf 'Bỏ qua %s mục symlink/không hợp lệ.\n' "$kept_count"
+    printf 'Bỏ qua %s mục là liên kết hoặc không hợp lệ.\n' "$kept_count"
   fi
-  if ! ask_confirm "Xóa $run_count phiên báo cáo ($(format_bytes "$total_bytes"))? [y/N]: "; then
+  if ! ask_confirm "Xóa $run_count báo cáo ($(format_bytes "$total_bytes"))? [y/N]: "; then
     printf 'Đã hủy xóa báo cáo.\n'
     return 0
   fi
@@ -664,6 +673,6 @@ report_cleanup_menu() {
     rmdir "$root" 2>/dev/null || true
   fi
 
-  printf 'Đã xóa %s phiên báo cáo, giải phóng %s.\n' "$removed_runs" "$(format_bytes "$freed_bytes")"
+  printf 'Đã xóa %s báo cáo, giải phóng %s.\n' "$removed_runs" "$(format_bytes "$freed_bytes")"
   return 0
 }

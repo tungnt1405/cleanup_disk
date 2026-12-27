@@ -37,19 +37,19 @@ from pathlib import Path
 MAX_LINE_LEN = 7800
 
 EXPECTED_MENU_LINES = [
-    "echo   1. Xem trước những gì có thể dọn (chỉ xem, không xóa)",
-    "echo   2. Xem thư mục nào chiếm nhiều dung lượng (chỉ xem, không xóa)",
-    "echo   3. Dọn tất cả các phần an toàn (gồm mục 4 đến 8)",
-    "echo   4. Chỉ dọn dẹp log hệ thống, file tạm, file mở gần nhất",
-    "echo   5. Chỉ dọn dẹp cache ứng dụng AI (Claude, Antigravity, Copilot, OpenCode, Hermes, Codex; chỉ xóa chat/log ^> %CLEANUP_AI_DAYS% ngày)",
-    "echo   6. Chỉ dọn dẹp thư mục và file thừa (0 KB)",
-    "echo   7. Chỉ dọn dẹp package cache (npm, Python, Go, Rust, ...)",
-    "echo   8. Chỉ dọn dẹp thùng rác",
-    "echo   9. Dọn cache trình duyệt (Chrome, Edge, Brave, Firefox...) - có cảnh báo riêng",
-    "echo   10. Tìm dữ liệu lớn và chọn từng mục để xóa",
-    "echo   11. Dọn bản cập nhật hệ điều hành - có cảnh báo riêng",
-    "echo   R. Xóa các báo cáo đối soát đã lưu",
-    "echo   12. Thoát ứng dụng (Q - quit)",
+    "echo   1. Xem trước dung lượng có thể dọn",
+    "echo   2. Xem thư mục chiếm nhiều dung lượng",
+    "echo   3. Dọn tất cả phần an toàn (mục 4 đến 8)",
+    "echo   4. Dọn log hệ thống, file tạm và danh sách mở gần đây",
+    "echo   5. Dọn cache, log và đoạn chat cũ của ứng dụng AI",
+    "echo   6. Dọn file rỗng và thư mục trống",
+    "echo   7. Dọn cache của npm, Python, Go, Rust...",
+    "echo   8. Dọn thùng rác",
+    "echo   9. Dọn cache trình duyệt",
+    "echo   10. Tìm và dọn dữ liệu lớn",
+    "echo   11. Dọn bản cập nhật hệ điều hành",
+    "echo   R. Xóa báo cáo đã lưu",
+    "echo   12. Thoát (Q)",
 ]
 
 EXPECTED_PROMPT_SUBSTR = "Chọn [1-12, R]: "
@@ -330,8 +330,21 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
     if path.name.lower() == "cleanup.bat":
         errors.extend(_check_cleanup_menu(text))
 
+    if path.name.lower() == "common.bat" and path.parent.name.lower() == "lib":
+        for needle in (
+            'set "CLEANUP_PPH_PURPOSE=xem đầy đủ"',
+            "Cách chạy với quyền Administrator để '+$env:CLEANUP_PPH_PURPOSE+':",
+            "echo Cách chạy với quyền Administrator để %CLEANUP_PPH_PURPOSE%:",
+            "Run as administrator",
+            "Một số thư mục được hệ điều hành bảo vệ nên không đọc được, kể cả khi có quyền cao nhất.",
+        ):
+            if needle not in text:
+                errors.append(f"common.bat missing expected permission help text: {needle!r}")
+
     if path.name.lower() == "group_os_update.bat":
         errors.extend(_check_os_update_finally(text))
+        if path.parent.name.lower() == "lib" and ":print_permission_help dọn" not in text:
+            errors.append("group_os_update.bat must call ':print_permission_help dọn' when not elevated")
 
     if path.name.lower() == "report.bat":
         for lineno, line in enumerate(lines, start=1):

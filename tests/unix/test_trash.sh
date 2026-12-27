@@ -202,7 +202,7 @@ fi
 # Notice mentions 1 project
 NOTICE=$(group_trash_projects_notice)
 assert_contains "linux: project notice format" "$NOTICE" "Có 1 thư mục dự án trong thùng rác ("
-assert_contains "linux: project notice suffix" "$NOTICE" ", chỉ xóa được ở mục 8 sau khi xác nhận riêng."
+assert_contains "linux: project notice suffix" "$NOTICE" "). Muốn xóa, hãy vào mục 8."
 
 # Clean group 6 (normal trash): normal items and orphan go, project & its companion stay
 group_trash_clean >/dev/null
@@ -366,8 +366,7 @@ else
     fail "darwin: group_trash_unreadable should return 0"
   fi
   ERR_TXT=$(cat "$ERR_FILE")
-  assert_contains "darwin: stderr keeps Full Disk Access warning" "$ERR_TXT" "Cảnh báo: không đọc được thùng rác $HOME/.Trash; trên macOS hãy cấp Full Disk Access cho Terminal."
-  assert_contains "darwin: stderr adds Finder hint" "$ERR_TXT" "Hoặc mở Finder và chọn Dọn sạch Thùng rác."
+  assert_eq "darwin: scan emits nothing to stderr" "$ERR_TXT" ""
   chmod 700 "$HOME/.Trash"
 
   TEST_OS="Linux"

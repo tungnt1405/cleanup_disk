@@ -50,7 +50,7 @@ set "CLEANUP_BROWSER_REPORT=%CLEANUP_DIR%\browser_report.tmp"
 set "CLEANUP_BROWSER_META=%CLEANUP_DIR%\browser_meta.tmp"
 if exist "%CLEANUP_BROWSER_REPORT%" del /f /q "%CLEANUP_BROWSER_REPORT%" >nul 2>nul
 if exist "%CLEANUP_BROWSER_META%" del /f /q "%CLEANUP_BROWSER_META%" >nul 2>nul
-powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_BROWSER_LIST; $lf=$env:CLEANUP_BROWSER_LEAVES_SCAN; $show=($env:CLEANUP_BROWSER_SHOW -eq '1'); $enc=New-Object System.Text.UTF8Encoding($false); $lines=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }); if($lines.Count -eq 0){ exit 3 }; $leaves=@(); if((-not [string]::IsNullOrEmpty($lf)) -and (Test-Path -LiteralPath $lf)){ $leaves=@([IO.File]::ReadAllLines($lf,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; function Fmt($b){ $d=[double]$b; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; $body=New-Object System.Collections.ArrayList; [long]$tot=0; foreach($ln in $lines){ $fl=$ln -split '\t',5; if($fl.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($fl[1],[ref]$sz); $tot=$tot+$sz; $tag=''; if($fl[4] -eq '1'){ $tag=' [ĐANG CHẠY - sẽ bỏ qua]' }; $outLn='  ['+$fl[0]+'] '+(Fmt $sz)+'  '+$fl[3]+$tag; if($show){ Write-Output $outLn }; [void]$body.Add($outLn); foreach($lv in $leaves){ $lf2=$lv -split '\t',3; if($lf2.Count -lt 3){continue}; if($lf2[0] -ne $fl[2]){continue}; [long]$lsz=0; [void][long]::TryParse($lf2[1],[ref]$lsz); $lp=$lf2[2] -replace '[\x00-\x1F\x7F]','?'; [void]$body.Add('      '+(Fmt $lsz)+'  '+$lp) } }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_BROWSER_REPORT,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_BROWSER_META,($lines.Count.ToString()+'|'+$tot.ToString([Globalization.CultureInfo]::InvariantCulture)),$enc); exit 0"
+powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_BROWSER_LIST; $lf=$env:CLEANUP_BROWSER_LEAVES_SCAN; $show=($env:CLEANUP_BROWSER_SHOW -eq '1'); $enc=New-Object System.Text.UTF8Encoding($false); $lines=@([IO.File]::ReadAllLines($f,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }); if($lines.Count -eq 0){ exit 3 }; $leaves=@(); if((-not [string]::IsNullOrEmpty($lf)) -and (Test-Path -LiteralPath $lf)){ $leaves=@([IO.File]::ReadAllLines($lf,[Text.Encoding]::UTF8) | Where-Object { -not [string]::IsNullOrEmpty($_) }) }; function Fmt($b){ $d=[double]$b; $u=@('B','KB','MB','GB','TB'); $i=0; while($d -ge 1024 -and $i -lt 4){$d=$d/1024; $i++}; return ($d.ToString('0.00',[Globalization.CultureInfo]::InvariantCulture)+' '+$u[$i]) }; $body=New-Object System.Collections.ArrayList; [long]$tot=0; foreach($ln in $lines){ $fl=$ln -split '\t',5; if($fl.Count -lt 5){continue}; [long]$sz=0; [void][long]::TryParse($fl[1],[ref]$sz); $tot=$tot+$sz; $tag=''; if($fl[4] -eq '1'){ $tag=' (đang mở, sẽ được bỏ qua)' }; $outLn='  ['+$fl[0]+'] '+(Fmt $sz)+'  '+$fl[3]+$tag; if($show){ Write-Output $outLn }; [void]$body.Add($outLn); foreach($lv in $leaves){ $lf2=$lv -split '\t',3; if($lf2.Count -lt 3){continue}; if($lf2[0] -ne $fl[2]){continue}; [long]$lsz=0; [void][long]::TryParse($lf2[1],[ref]$lsz); $lp=$lf2[2] -replace '[\x00-\x1F\x7F]','?'; [void]$body.Add('      '+(Fmt $lsz)+'  '+$lp) } }; $crlf=[string]([char]13)+[string]([char]10); [IO.File]::WriteAllText($env:CLEANUP_BROWSER_REPORT,($body -join $crlf),$enc); [IO.File]::WriteAllText($env:CLEANUP_BROWSER_META,($lines.Count.ToString()+'|'+$tot.ToString([Globalization.CultureInfo]::InvariantCulture)),$enc); exit 0"
 if errorlevel 3 exit /b 0
 if exist "%CLEANUP_BROWSER_META%" for /f "usebackq tokens=1,2 delims=|" %%A in ("%CLEANUP_BROWSER_META%") do (
   set "CLEANUP_BROWSER_COUNT=%%A"
@@ -75,7 +75,7 @@ if "%_bp_wrote%"=="1" goto :_bp_print_total
 :_bp_fallback
 if exist "%CLEANUP_BROWSER_REPORT%" powershell -NoProfile -NonInteractive -Command "foreach($ln in [IO.File]::ReadAllLines($env:CLEANUP_BROWSER_REPORT,[Text.Encoding]::UTF8)){ Write-Output $ln }"
 :_bp_print_total
-echo   Tổng phần %CLEANUP_PREVIEW_POS%/%CLEANUP_PREVIEW_TOT%: %_bp_fmt% (%CLEANUP_BROWSER_COUNT% mục)
+echo   Có thể dọn: %_bp_fmt% (%CLEANUP_BROWSER_COUNT% mục)
 if "%_bp_wrote%"=="1" echo   Chi tiết: cache-trinh-duyet.txt
 exit /b 0
 
@@ -165,7 +165,7 @@ call "%~dp0report.bat" :result_finish "%_freed%"
 call "%~dp0disk_info.bat" :refresh
 call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
 set "_freef=%CLEANUP_RESULT%"
-echo Còn trống hiện tại: %_freef%
+echo Ổ đĩa đang trống: %_freef%
 exit /b 0
 
 :_clean_browser

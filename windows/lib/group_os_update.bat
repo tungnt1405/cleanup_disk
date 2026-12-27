@@ -70,7 +70,7 @@ if "%_op_wrote%"=="1" goto :_op_print_total
 :_op_fallback
 if exist "%CLEANUP_OSU_REPORT_BODY%" powershell -NoProfile -NonInteractive -Command "foreach($ln in [IO.File]::ReadAllLines($env:CLEANUP_OSU_REPORT_BODY,[Text.Encoding]::UTF8)){ Write-Output $ln }"
 :_op_print_total
-echo   Tổng phần %CLEANUP_PREVIEW_POS%/%CLEANUP_PREVIEW_TOT%: %CLEANUP_OSU_COUNT% mục, chưa tính vào tổng dung lượng
+echo   Có thể dọn: %CLEANUP_OSU_COUNT% mục (dung lượng không tính vào tổng)
 if "%_op_wrote%"=="1" echo   Chi tiết: cap-nhat-he-dieu-hanh.txt
 call :is_busy
 if not "%errorlevel%"=="10" echo Hệ điều hành đang tải, cài hoặc chờ khởi động lại để cập nhật. Không dọn lúc này.
@@ -103,6 +103,7 @@ exit /b 0
 :om_check_elev
 if not "%CLEANUP_ELEVATED%"=="1" (
   echo Cần chạy bằng quyền root/Administrator để dọn các mục này.
+  call "%CLEANUP_COMMON%" :print_permission_help dọn
   exit /b 0
 )
 call :is_busy
@@ -167,7 +168,7 @@ call "%~dp0report.bat" :result_finish "%_freed%"
 call "%~dp0disk_info.bat" :refresh
 call "%CLEANUP_COMMON%" :format_bytes "%DISK_FREE_BYTES%"
 set "_freef=%CLEANUP_RESULT%"
-echo Còn trống hiện tại: %_freef%
+echo Ổ đĩa đang trống: %_freef%
 exit /b 0
 
 :_run_action

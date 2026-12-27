@@ -65,15 +65,16 @@ test_menu_contract() {
     contains "$output" 'Lựa chọn không hợp lệ.' || return 1
   done
   output=$(printf '1\n\n12\n' | "$APP_COPY/cleanup.sh" 2>&1) || return 1
-  contains "$output" '  1. Xem trước những gì có thể dọn' || return 1
-  contains "$output" '  R. Xóa các báo cáo đối soát đã lưu' || return 1
-  contains "$output" '  12. Thoát ứng dụng (Q - quit)' || return 1
+  contains "$output" '  1. Xem trước dung lượng có thể dọn' || return 1
+  contains "$output" '  R. Xóa báo cáo đã lưu' || return 1
+  contains "$output" '  12. Thoát (Q)' || return 1
   if contains "$output" 'Không gồm:'; then return 1; fi
   contains "$output" '[6/8] Cache trình duyệt' || return 1
   contains "$output" '[7/8] Dữ liệu lớn' || return 1
   contains "$output" '[8/8] Bản cập nhật hệ điều hành' || return 1
+  contains "$output" 'Để dọn, chọn mục 3 cho phần 1 đến 5, hoặc mục 9, 10, 11 cho phần 6, 7, 8.' || return 1
   output=$(printf '3\nn\n\n12\n' | "$APP_COPY/cleanup.sh" 2>&1) || return 1
-  contains "$output" 'Không gồm: cache trình duyệt (mục 9), dữ liệu lớn (mục 10), bản cập nhật hệ điều hành (mục 11).' || return 1
+  contains "$output" 'Cache trình duyệt, dữ liệu lớn và bản cập nhật hệ điều hành được dọn riêng ở mục 9, 10, 11.' || return 1
   if contains "$output" '/8]'; then return 1; fi
   printf '1\n\n12\n' | "$APP_COPY/cleanup.sh" >/dev/null 2>&1
   printf '2\n\n12\n' | "$APP_COPY/cleanup.sh" >/dev/null 2>&1
@@ -103,7 +104,7 @@ test_browser_picker() {
   dd if=/dev/zero of="$chrome/data.bin" bs=1024 count=1024 >/dev/null 2>&1
   TEST_BROWSER_RUNNING=1
   output=$(printf '1\nXOA\n' | group_browser_menu 2>&1) || return 1
-  contains "$output" '[ĐANG CHẠY - sẽ bỏ qua]' || return 1
+  contains "$output" ' (đang mở, sẽ được bỏ qua)' || return 1
   [ -d "$chrome" ] || return 1
   unset -f group_browser_blocked
   . "$SCRIPT_DIR/sh/lib/group_browser.sh"
@@ -206,6 +207,8 @@ EOF
 ) || return 1
   contains "$out" '[1/1] Bản cập nhật hệ điều hành' || return 1
   contains "$out" 'Cần chạy bằng quyền root/Administrator để dọn các mục này.' || return 1
+  contains "$out" 'Cách chạy với quyền cao hơn để dọn:' || return 1
+  if contains "$out" 'để xem đầy đủ:'; then return 1; fi
   unset -f group_os_update_busy
   unset -f group_os_update_actions
   . "$SCRIPT_DIR/sh/lib/group_os_update.sh"
@@ -896,10 +899,10 @@ test_elevated_running_app_guard_skips() {
   local out_b out_l
   out_b=$(printf '1\nXOA\n' | group_browser_menu 2>&1) || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
   contains "$out_b" 'Google Chrome (user: alice)' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
-  contains "$out_b" '[ĐANG CHẠY - sẽ bỏ qua]' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  contains "$out_b" ' (đang mở, sẽ được bỏ qua)' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
   [ -d "$chrome" ] || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
   out_l=$(printf '1\nXOA\n' | group_large_menu 2>&1) || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
-  contains "$out_l" '[ĐANG CHẠY - sẽ bỏ qua]' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
+  contains "$out_l" ' (đang mở, sẽ được bỏ qua)' || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
   [ -d "$model" ] || { unset -f _gs_other_users pgrep; CLEANUP_ELEVATED="$original_elev"; return 1; }
   unset -f _gs_other_users pgrep
   CLEANUP_ELEVATED="$original_elev"

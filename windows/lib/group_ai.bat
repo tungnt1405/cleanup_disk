@@ -27,12 +27,12 @@ exit /b 0
 if not defined CLEANUP_DIR exit /b 0
 if not exist "%CLEANUP_DIR%\ai_skipped.txt" exit /b 0
 for /f "usebackq delims=" %%S in ("%CLEANUP_DIR%\ai_skipped.txt") do (
-  if /i "%%S"=="claude" echo   Claude [ĐANG CHẠY - sẽ bỏ qua]
-  if /i "%%S"=="antigravity" echo   Antigravity [ĐANG CHẠY - sẽ bỏ qua]
-  if /i "%%S"=="copilot" echo   Copilot [ĐANG CHẠY - sẽ bỏ qua]
-  if /i "%%S"=="opencode" echo   OpenCode [ĐANG CHẠY - sẽ bỏ qua]
-  if /i "%%S"=="hermes" echo   Hermes [ĐANG CHẠY - sẽ bỏ qua]
-  if /i "%%S"=="codex" echo   Codex [ĐANG CHẠY - sẽ bỏ qua]
+  if /i "%%S"=="claude" echo   Claude đang mở, sẽ được bỏ qua
+  if /i "%%S"=="antigravity" echo   Antigravity đang mở, sẽ được bỏ qua
+  if /i "%%S"=="copilot" echo   Copilot đang mở, sẽ được bỏ qua
+  if /i "%%S"=="opencode" echo   OpenCode đang mở, sẽ được bỏ qua
+  if /i "%%S"=="hermes" echo   Hermes đang mở, sẽ được bỏ qua
+  if /i "%%S"=="codex" echo   Codex đang mở, sẽ được bỏ qua
 )
 exit /b 0
 

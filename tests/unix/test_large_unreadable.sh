@@ -234,12 +234,21 @@ else
 
   # Menu 1 (Darwin)
   OUT_M1=$(HOME="$HOME" TMPDIR="$TMPDIR" sh -c 'printf "1\n\n12\n" | "$1"' _ "$CURRENT_ROOT/app/cleanup.sh" 2>&1)
-  assert_contains "mixed menu 1: keeps total for measured (1 mục)" "$OUT_M1" "(1 mục)"
+  PART7_MIXED=$(printf '%s\n' "$OUT_M1" | awk '/^\[7\/8\]/{flag=1} /^\[8\/8\]/{flag=0} flag{print}')
+  if [ -n "$PART7_MIXED" ]; then
+    pass "mixed menu 1: part 7 block is non-empty"
+  else
+    fail "mixed menu 1: part 7 block is empty"
+  fi
+  assert_contains "mixed menu 1: keeps total for measured (1 mục)" "$PART7_MIXED" "Có thể dọn:"
+  assert_contains "mixed menu 1: part 7 has (1 mục)" "$PART7_MIXED" "(1 mục)"
   assert_contains "mixed menu 1: lists unreadable path with spaces" "$OUT_M1" "  Không đọc được: $UNR_DIR"
   assert_contains "mixed menu 1: prints lower total note" "$OUT_M1" "  Tổng có thể thấp hơn thực tế."
-  assert_contains "mixed menu 1: prints macOS FDA note" "$OUT_M1" "  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại."
+  assert_contains "mixed menu 1: prints macOS FDA steps" "$OUT_M1" "Cách cấp quyền để xem đầy đủ:"
   assert_contains "mixed menu 1: prints grand total note" "$OUT_M1" "phần 7"
   assert_contains "mixed menu 1: grand total note mentions lower" "$OUT_M1" "thấp hơn thực tế"
+  FDA_CNT=$(printf '%s\n' "$OUT_M1" | grep -Fc "Cách cấp quyền để xem đầy đủ:")
+  assert_eq "mixed menu 1: FDA steps shown once" "$FDA_CNT" "1"
 
   REPORT_FILE=$(find "$CURRENT_REPORTS" -type f -name 'du-lieu-lon.txt' | head -n 1)
   if [ -n "$REPORT_FILE" ] && [ -f "$REPORT_FILE" ]; then
@@ -247,7 +256,7 @@ else
     assert_contains "mixed report: has readable item" "$REP_TXT" "$READABLE_DIR"
     assert_contains "mixed report: has unreadable line" "$REP_TXT" "  Không đọc được: $UNR_DIR"
     assert_contains "mixed report: has lower total note" "$REP_TXT" "  Tổng có thể thấp hơn thực tế."
-    assert_contains "mixed report: has FDA note" "$REP_TXT" "  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại."
+    assert_contains "mixed report: has FDA steps" "$REP_TXT" "Cách cấp quyền để xem đầy đủ:"
     SUMMARY_FILE="$(dirname "$REPORT_FILE")/tong-ket.txt"
     SUM_TXT=$(cat "$SUMMARY_FILE")
     assert_contains "mixed summary: marks partial unreadable" "$SUM_TXT" "1 mục, có phần không đọc được"
@@ -261,7 +270,7 @@ else
   assert_not_contains "mixed menu 10: no [2]" "$OUT_M10" "[2] "
   assert_contains "mixed menu 10: lists unreadable path" "$OUT_M10" "  Không đọc được: $UNR_DIR"
   assert_contains "mixed menu 10: prints lower total note" "$OUT_M10" "  Tổng có thể thấp hơn thực tế."
-  assert_contains "mixed menu 10: prints FDA note" "$OUT_M10" "  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại."
+  assert_contains "mixed menu 10: prints FDA steps" "$OUT_M10" "Cách cấp quyền để xem đầy đủ:"
   if [ ! -e "$READABLE_DIR" ]; then
     pass "mixed menu 10: XOA deleted readable dir"
   else
@@ -293,11 +302,17 @@ else
   track_chmod "$UNR_DIR"
 
   OUT_M1=$(HOME="$HOME" TMPDIR="$TMPDIR" sh -c 'printf "1\n\n12\n" | "$1"' _ "$CURRENT_ROOT/app/cleanup.sh" 2>&1)
-  assert_contains "only-unr menu 1: shows Dữ liệu lớn: không đọc được" "$OUT_M1" "  Dữ liệu lớn: không đọc được"
-  assert_not_contains "only-unr menu 1: does not show 0 mục for part 7" "$OUT_M1" "Tổng phần 7/8:"
+  PART7_ONLY=$(printf '%s\n' "$OUT_M1" | awk '/^\[7\/8\]/{flag=1} /^\[8\/8\]/{flag=0} flag{print}')
+  if [ -n "$PART7_ONLY" ]; then
+    pass "only-unr menu 1: part 7 block is non-empty"
+  else
+    fail "only-unr menu 1: part 7 block is empty"
+  fi
+  assert_contains "only-unr menu 1: shows Dữ liệu lớn: không đọc được" "$PART7_ONLY" "  Dữ liệu lớn: không đọc được"
+  assert_not_contains "only-unr menu 1: does not show 0 mục for part 7" "$PART7_ONLY" "Có thể dọn: 0.00 B (0 mục)"
   assert_contains "only-unr menu 1: lists unreadable path" "$OUT_M1" "  Không đọc được: $UNR_DIR"
   assert_contains "only-unr menu 1: prints lower total note" "$OUT_M1" "  Tổng có thể thấp hơn thực tế."
-  assert_contains "only-unr menu 1: prints FDA note" "$OUT_M1" "  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại."
+  assert_contains "only-unr menu 1: prints FDA steps" "$OUT_M1" "Cách cấp quyền để xem đầy đủ:"
 
   REPORT_FILE=$(find "$CURRENT_REPORTS" -type f -name 'du-lieu-lon.txt' | head -n 1)
   if [ -n "$REPORT_FILE" ] && [ -f "$REPORT_FILE" ]; then
@@ -317,7 +332,7 @@ else
   assert_not_contains "only-unr menu 10: does not ask for selection" "$OUT_M10" "Nhập số mục cần xóa"
   assert_contains "only-unr menu 10: lists unreadable path" "$OUT_M10" "  Không đọc được: $UNR_DIR"
   assert_contains "only-unr menu 10: prints lower total note" "$OUT_M10" "  Tổng có thể thấp hơn thực tế."
-  assert_contains "only-unr menu 10: prints FDA note" "$OUT_M10" "  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại."
+  assert_contains "only-unr menu 10: prints FDA steps" "$OUT_M10" "Cách cấp quyền để xem đầy đủ:"
   REPORT_FILE10=$(find "$CURRENT_REPORTS" -type f -name 'du-lieu-lon.txt' | head -n 1)
   if [ -n "$REPORT_FILE10" ] && [ -f "$REPORT_FILE10" ]; then
     pass "only-unr menu 10 report: du-lieu-lon.txt written"
@@ -340,6 +355,7 @@ else
   assert_contains "linux only-unr: lists unreadable path" "$OUT_M10" "  Không đọc được: $UNR_DIR"
   assert_contains "linux only-unr: prints lower total note" "$OUT_M10" "  Tổng có thể thấp hơn thực tế."
   assert_not_contains "linux only-unr: omits macOS FDA note" "$OUT_M10" "Full Disk Access"
+  assert_contains "linux only-unr: prints sudo steps" "$OUT_M10" 'sudo HOME="$HOME" bash'
   restore_perms
 
   # -----------------------------------------------------------------------
@@ -591,7 +607,8 @@ else
   PART7=$(printf '%s\n' "$OUT_M1" | awk '/^\[7\/8\]/{flag=1} /^\[8\/8\]/{flag=0} flag{print}')
   assert_eq "no-report mixed: unreadable path count" "$(count_occurrences "$PART7" "  Không đọc được: $UNR_DIR")" "1"
   assert_eq "no-report mixed: lower total note count" "$(count_occurrences "$PART7" "  Tổng có thể thấp hơn thực tế.")" "1"
-  assert_eq "no-report mixed: FDA note count" "$(count_occurrences "$PART7" "  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại.")" "1"
+  assert_eq "no-report mixed: FDA steps count in part 7" "$(count_occurrences "$PART7" "Cách cấp quyền để xem đầy đủ:")" "0"
+  assert_eq "no-report mixed: FDA steps count overall" "$(count_occurrences "$OUT_M1" "Cách cấp quyền để xem đầy đủ:")" "1"
   restore_perms
 
   new_env "no_report_only_unr" "Darwin"
@@ -607,8 +624,45 @@ else
   PART7=$(printf '%s\n' "$OUT_M1" | awk '/^\[7\/8\]/{flag=1} /^\[8\/8\]/{flag=0} flag{print}')
   assert_eq "no-report only-unr: unreadable path count" "$(count_occurrences "$PART7" "  Không đọc được: $UNR_DIR")" "1"
   assert_eq "no-report only-unr: lower total note count" "$(count_occurrences "$PART7" "  Tổng có thể thấp hơn thực tế.")" "1"
-  assert_eq "no-report only-unr: FDA note count" "$(count_occurrences "$PART7" "  Hãy cấp Full Disk Access cho ứng dụng terminal rồi mở lại.")" "1"
+  assert_eq "no-report only-unr: FDA steps count in part 7" "$(count_occurrences "$PART7" "Cách cấp quyền để xem đầy đủ:")" "0"
+  assert_eq "no-report only-unr: FDA steps count overall" "$(count_occurrences "$OUT_M1" "Cách cấp quyền để xem đầy đủ:")" "1"
   restore_perms
+
+  # -----------------------------------------------------------------------
+  # 2l. TERM_PROGRAM mapping, unknown escape value, Linux root vs non-root
+  # -----------------------------------------------------------------------
+  for pair in \
+    "Apple_Terminal|Terminal" \
+    "iTerm.app|iTerm" \
+    "vscode|Visual Studio Code" \
+    "WarpTerminal|Warp" \
+    "ghostty|Ghostty" \
+    "WezTerm|WezTerm" \
+    "UnknownApp|ứng dụng Terminal bạn đang dùng" \
+    "|ứng dụng Terminal bạn đang dùng"; do
+    tp="${pair%%|*}"
+    want="${pair#*|}"
+    got=$(CLEANUP_OS=Darwin TERM_PROGRAM="$tp" print_permission_help)
+    assert_contains "TERM_PROGRAM='$tp' maps to '$want'" "$got" "Bật công tắc cho $want."
+  done
+  EVIL_TP=$'Bad\033[31mTerm\007'
+  EVIL_OUT=$(CLEANUP_OS=Darwin TERM_PROGRAM="$EVIL_TP" print_permission_help)
+  assert_contains "unknown TERM_PROGRAM with escapes uses fallback" "$EVIL_OUT" "ứng dụng Terminal bạn đang dùng"
+  assert_not_contains "unknown TERM_PROGRAM never leaks raw value" "$EVIL_OUT" "Bad"
+
+  LINUX_NONROOT=$(CLEANUP_OS=Linux CLEANUP_ELEVATED=0 CLEANUP_SCRIPT_PATH="/tmp/dir with spaces/cleanup.sh" _GAI_DAYS=14 print_permission_help)
+  assert_contains "linux non-root shows sudo HOME" "$LINUX_NONROOT" 'sudo HOME="$HOME" bash "/tmp/dir with spaces/cleanup.sh" --ai-days 14'
+  assert_not_contains "linux non-root omits FDA" "$LINUX_NONROOT" "Full Disk Access"
+
+  LINUX_UNSAFE=$(CLEANUP_OS=Linux CLEANUP_ELEVATED=0 CLEANUP_SCRIPT_PATH='/tmp/bad$path/cleanup.sh' _GAI_DAYS=7 print_permission_help)
+  assert_contains "linux unsafe path falls back to cleanup.sh" "$LINUX_UNSAFE" 'sudo HOME="$HOME" bash cleanup.sh'
+
+  LINUX_ROOT=$(CLEANUP_OS=Linux CLEANUP_ELEVATED=1 print_permission_help)
+  assert_contains "linux root shows protected message" "$LINUX_ROOT" "Một số thư mục được hệ điều hành bảo vệ nên không đọc được, kể cả khi có quyền cao nhất."
+  assert_not_contains "linux root omits sudo command" "$LINUX_ROOT" "sudo HOME="
+
+  MAC_ROOT=$(CLEANUP_OS=Darwin CLEANUP_ELEVATED=1 TERM_PROGRAM=Apple_Terminal print_permission_help)
+  assert_contains "macOS root still shows FDA steps" "$MAC_ROOT" "Cách cấp quyền để xem đầy đủ:"
 
   # -----------------------------------------------------------------------
   # 2k. _print_summary must NOT print group 8 unreadable note

@@ -321,16 +321,6 @@ _gt_order_roots_files_first() {
   '
 }
 
-_gt_warn_unreadable() {
-  local os="${1:-Linux}"
-  local root="${2:-}"
-  if [ "$os" = "Darwin" ]; then
-    printf 'Cảnh báo: không đọc được thùng rác %s; trên macOS hãy cấp Full Disk Access cho Terminal. Hoặc mở Finder và chọn Dọn sạch Thùng rác.\n' "$(sanitize_display "$root")" >&2
-  else
-    printf 'Cảnh báo: không đọc được thùng rác %s; trên macOS hãy cấp Full Disk Access cho Terminal.\n' "$(sanitize_display "$root")" >&2
-  fi
-}
-
 group_trash_scan() {
   GROUP_TRASH_UNREADABLE=0
   local os
@@ -352,7 +342,6 @@ group_trash_scan() {
     path_no_symlink "$root" || continue
     if ! ls -A "$root" >/dev/null 2>&1; then
       GROUP_TRASH_UNREADABLE=1
-      _gt_warn_unreadable "$os" "$root"
       continue
     fi
     croot=$(safe_root_dir "$root") || continue
@@ -482,7 +471,7 @@ group_trash_projects_notice() {
   case "$count" in
     ''|*[!0-9]*|0) return 0 ;;
   esac
-  printf '  Có %d thư mục dự án trong thùng rác (%s), chỉ xóa được ở mục 8 sau khi xác nhận riêng.\n' \
+  printf '  Có %d thư mục dự án trong thùng rác (%s). Muốn xóa, hãy vào mục 8.\n' \
     "$count" "$(format_bytes "$total")"
   return 0
 }

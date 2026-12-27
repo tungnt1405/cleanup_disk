@@ -319,7 +319,7 @@ _gb_build_report() {
       grand_total=$((grand_total + total))
       label=$(_gb_entry_label "$home" "$browser_name" "$cur")
       line="  [$index] $(format_bytes "$total")  $(sanitize_display "$label")"
-      [ "$blocked" -eq 0 ] || line="$line [ĐANG CHẠY - sẽ bỏ qua]"
+      [ "$blocked" -eq 0 ] || line="$line (đang mở, sẽ được bỏ qua)"
       if [ "$print_screen" = "1" ]; then
         printf '%s\n' "$line"
       fi
@@ -452,6 +452,6 @@ group_browser_menu() {
   report_result_finish "$CLEAN_FREED"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
-  printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"
+  printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
   return 0
 }

@@ -527,7 +527,7 @@ PATH="$STUB_NO_PROC:$ORIG_PATH"
 hash -r
 export PATH
 assert_not_in "pgrep missing skips codex data" "$HOME/.codex/logs_1.sqlite"
-if group_ai_skipped_agents | grep -Fq "Codex [ĐANG CHẠY - sẽ bỏ qua]"; then
+if group_ai_skipped_agents | grep -Fq "Codex đang mở, sẽ được bỏ qua"; then
   pass "pgrep missing records skipped agent line"
 else
   fail "pgrep missing did not record skipped agent line"
@@ -689,7 +689,7 @@ for bad_args in \
 done
 
 # Leading zero 08 must work (not octal error)
-OUT_08=$(printf '12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" "$APP/cleanup.sh" --ai-days 08 2>&1)
+OUT_08=$(printf '5\nn\n\n12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" "$APP/cleanup.sh" --ai-days 08 2>&1)
 RC_08=$?
 if [ "$RC_08" -eq 0 ] && contains "$OUT_08" "8 ngày"; then
   pass "--ai-days 08 accepted as 8 days"
@@ -698,7 +698,7 @@ else
 fi
 
 # Env preset ignored
-OUT_ENV=$(printf '12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" AI_DAYS=999 CLEANUP_AI_DAYS=999 _GAI_DAYS=999 "$APP/cleanup.sh" 2>&1)
+OUT_ENV=$(printf '5\nn\n\n12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" AI_DAYS=999 CLEANUP_AI_DAYS=999 _GAI_DAYS=999 "$APP/cleanup.sh" 2>&1)
 if contains "$OUT_ENV" "7 ngày" && not_contains "$OUT_ENV" "999 ngày"; then
   pass "environment preset for ai-days is ignored (stays 7)"
 else
@@ -712,7 +712,7 @@ mk_file_age "$E2E_HOME/.codex/sessions/2026/01/05/chat29.jsonl" 29
 mk_file_age "$E2E_HOME/.codex/sessions/2026/01/05/chat8.jsonl" 8
 mk_file_age "$E2E_HOME/.codex/sessions/2026/01/05/chat6.jsonl" 6
 OUT_M1=$(printf '1\n\n12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" "$APP/cleanup.sh" 2>&1)
-if contains "$OUT_M1" "  Lưu ý: gồm đoạn chat AI cũ hơn 7 ngày, xóa là không khôi phục được."; then
+if contains "$OUT_M1" "  Lưu ý: các đoạn chat cũ hơn 7 ngày sẽ bị xóa vĩnh viễn."; then
   pass "menu 1 shows 7-day chat note when chats selected"
 else
   fail "menu 1 missing 7-day chat note"
@@ -733,7 +733,7 @@ fi
 rm -rf -- "$APP/tmp"
 OUT_30=$(printf '1\n\n12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" "$APP/cleanup.sh" --ai-days 30 2>&1)
 RUN_30=$(find "$APP/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
-if contains "$OUT_30" "  Lưu ý: gồm đoạn chat AI cũ hơn 30 ngày, xóa là không khôi phục được." \
+if contains "$OUT_30" "  Lưu ý: các đoạn chat cũ hơn 30 ngày sẽ bị xóa vĩnh viễn." \
   && [ -n "$RUN_30" ] \
   && grep -Fq "chat31.jsonl" "$RUN_30/2-ung-dung-ai.txt" \
   && ! grep -Fq "chat29.jsonl" "$RUN_30/2-ung-dung-ai.txt"; then
@@ -744,7 +744,7 @@ fi
 
 rm -rf -- "$APP/tmp"
 OUT_30EQ=$(printf '5\ny\n\n12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" "$APP/cleanup.sh" --ai-days=30 2>&1)
-if contains "$OUT_30EQ" "  Lưu ý: gồm đoạn chat AI cũ hơn 30 ngày, xóa là không khôi phục được." \
+if contains "$OUT_30EQ" "  Lưu ý: các đoạn chat cũ hơn 30 ngày sẽ bị xóa vĩnh viễn." \
   && [ ! -e "$E2E_HOME/.codex/sessions/2026/01/05/chat31.jsonl" ] \
   && [ -f "$E2E_HOME/.codex/sessions/2026/01/05/chat29.jsonl" ]; then
   pass "--ai-days=30 menu 5 y deletes 31d and keeps 29d"
@@ -758,7 +758,7 @@ mk_file_age "$E2E_HOME/.codex/sessions/2026/01/05/chat2.jsonl" 2
 mk_file_age "$E2E_HOME/.codex/sessions/2026/01/05/chat0.jsonl" 0
 OUT_1=$(printf '5\nn\n\n12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" "$APP/cleanup.sh" --ai-days 1 2>&1)
 RUN_1=$(find "$APP/tmp" -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
-if contains "$OUT_1" "  Lưu ý: gồm đoạn chat AI cũ hơn 1 ngày, xóa là không khôi phục được." \
+if contains "$OUT_1" "  Lưu ý: các đoạn chat cũ hơn 1 ngày sẽ bị xóa vĩnh viễn." \
   && [ -n "$RUN_1" ] \
   && grep -Fq "chat2.jsonl" "$RUN_1/2-ung-dung-ai.txt" \
   && ! grep -Fq "chat0.jsonl" "$RUN_1/2-ung-dung-ai.txt" \
@@ -787,7 +787,7 @@ fi
 rm -rf -- "$E2E_HOME/.codex" "$E2E_HOME/.claude" "$APP/tmp"
 mk_file_age "$E2E_HOME/.claude/cache/c1" 0
 OUT_NOCHAT=$(printf '5\nn\n\n12\n' | HOME="$E2E_HOME" TMPDIR="$E2E_TMP" PATH="$STUB_NO_PROC:$ORIG_PATH" "$APP/cleanup.sh" 2>&1)
-if not_contains "$OUT_NOCHAT" "Lưu ý: gồm đoạn chat AI cũ hơn"; then
+if not_contains "$OUT_NOCHAT" "Lưu ý: các đoạn chat cũ hơn"; then
   pass "note absent when no chats selected"
 else
   fail "note unexpectedly shown when no chats selected"

@@ -27,6 +27,7 @@ if /i "%_CL%"==":manifest_count" (shift & goto :manifest_count)
 if /i "%_CL%"==":ask_confirm" (shift & goto :ask_confirm)
 if /i "%_CL%"==":parse_selection" (shift & goto :parse_selection)
 if /i "%_CL%"==":wait_enter" (shift & goto :wait_enter)
+if /i "%_CL%"==":print_permission_help" (shift & goto :print_permission_help)
 if /i "%_CL%"==":clean_group" (shift & goto :clean_group)
 if /i "%_CL%"==":delete_record" (shift & goto :delete_record)
 if /i "%_CL%"==":sum_freed" (shift & goto :sum_freed)
@@ -310,6 +311,28 @@ exit /b %errorlevel%
 :wait_enter
 set "CLEANUP_DUMMY="
 set /p "CLEANUP_DUMMY=Nhấn Enter để quay lại menu chính..."
+exit /b 0
+
+:print_permission_help
+set "CLEANUP_PPH_PURPOSE=xem đầy đủ"
+if not "%~1"=="" set "CLEANUP_PPH_PURPOSE=%~1"
+if "%CLEANUP_ELEVATED%"=="1" (
+  echo Một số thư mục được hệ điều hành bảo vệ nên không đọc được, kể cả khi có quyền cao nhất.
+  exit /b 0
+)
+where powershell >nul 2>nul
+if errorlevel 1 goto :pph_fallback
+powershell -NoProfile -NonInteractive -Command "$p=$env:CLEANUP_SCRIPT_PATH; if([string]::IsNullOrEmpty($p)){ $p='cleanup.bat' }; $cmd=[char]34+$p+[char]34; [int]$d=7; if([int]::TryParse($env:CLEANUP_AI_DAYS,[ref]$d) -and $d -ge 1 -and $d -le 3650 -and $d -ne 7){ $cmd=$cmd+' --ai-days '+$d }; Write-Output ('Cách chạy với quyền Administrator để '+$env:CLEANUP_PPH_PURPOSE+':'); Write-Output '  1. Thoát công cụ (chọn 12).'; Write-Output '  2. Bấm phím Windows, gõ cmd, bấm chuột phải vào Command Prompt rồi chọn Run as administrator (Chạy với tư cách quản trị viên).'; Write-Output '  3. Bấm Yes (Có) khi Windows hỏi.'; Write-Output '  4. Trong cửa sổ mới, chạy lệnh:'; Write-Output ('     '+$cmd); Write-Output '  5. Chọn lại mục vừa chạy.'; Write-Output '  Lưu ý: khi chạy bằng quyền Administrator, công cụ quét dữ liệu của mọi tài khoản trên máy. Hãy xem kỹ danh sách trước khi xóa.'"
+exit /b 0
+:pph_fallback
+echo Cách chạy với quyền Administrator để %CLEANUP_PPH_PURPOSE%:
+echo   1. Thoát công cụ (chọn 12).
+echo   2. Bấm phím Windows, gõ cmd, bấm chuột phải vào Command Prompt rồi chọn Run as administrator (Chạy với tư cách quản trị viên).
+echo   3. Bấm Yes (Có) khi Windows hỏi.
+echo   4. Trong cửa sổ mới, chạy lệnh:
+echo      "cleanup.bat"
+echo   5. Chọn lại mục vừa chạy.
+echo   Lưu ý: khi chạy bằng quyền Administrator, công cụ quét dữ liệu của mọi tài khoản trên máy. Hãy xem kỹ danh sách trước khi xóa.
 exit /b 0
 
 :clean_group

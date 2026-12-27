@@ -382,10 +382,10 @@ else
   chmod 000 "$HOME/.Trash"
   ERR_FILE="$SANDBOX/g6_stderr"
   group_trash_scan 2>"$ERR_FILE"
-  if grep -Fq "Cảnh báo: không đọc được thùng rác $HOME/.Trash; trên macOS hãy cấp Full Disk Access cho Terminal." "$ERR_FILE"; then
-    pass "g6 unreadable trash warning printed to stderr"
+  if [ ! -s "$ERR_FILE" ] && group_trash_unreadable; then
+    pass "g6 unreadable trash sets flag silently without printing to stderr during scan"
   else
-    fail "g6 unreadable trash warning missing (stderr: $(cat "$ERR_FILE"))"
+    fail "g6 unreadable trash expected empty stderr and unreadable flag (stderr: $(cat "$ERR_FILE"))"
   fi
   chmod 700 "$HOME/.Trash"
 fi

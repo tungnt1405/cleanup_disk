@@ -392,6 +392,7 @@ group_os_update_menu() {
   if [ "$count" -eq 0 ]; then return 0; fi
   if [ "${CLEANUP_ELEVATED:-0}" != "1" ]; then
     printf 'Cần chạy bằng quyền root/Administrator để dọn các mục này.\n'
+    print_sudo_help "dọn"
     return 0
   fi
   printf 'Nhập số mục cần xóa, cách nhau bằng dấu cách (Enter để hủy): '
@@ -482,6 +483,6 @@ group_os_update_menu() {
   report_result_finish "$before"
   disk_info_refresh
   free="${DISK_FREE_BYTES:-0}"
-  printf 'Còn trống hiện tại: %s\n' "$(format_bytes "$free")"
+  printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
   return 0
 }
