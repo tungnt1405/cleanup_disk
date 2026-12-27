@@ -349,18 +349,18 @@ _gou_build_report() {
     Linux)
       local linux_report_header=0
       if command -v dnf >/dev/null 2>&1; then
-        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n' >> "$body_file"; linux_report_header=1; }
-        printf '  dnf remove --oldinstallonly  (dnf tự quản lý gói cũ)\n' >> "$body_file"
+        [ "$linux_report_header" -eq 1 ] || { printf 'Bạn có thể tự chạy các lệnh sau để dọn thêm:\n' >> "$body_file"; linux_report_header=1; }
+        printf '  sudo dnf remove --oldinstallonly  (xóa các bản kernel cũ)\n' >> "$body_file"
         report_count=$((report_count + 1))
       fi
       if command -v pacman >/dev/null 2>&1; then
-        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n' >> "$body_file"; linux_report_header=1; }
-        printf '  paccache -r  (pacman tự quản lý bộ đệm gói)\n' >> "$body_file"
+        [ "$linux_report_header" -eq 1 ] || { printf 'Bạn có thể tự chạy các lệnh sau để dọn thêm:\n' >> "$body_file"; linux_report_header=1; }
+        printf '  sudo paccache -r  (xóa gói cũ đã tải về, cần cài pacman-contrib)\n' >> "$body_file"
         report_count=$((report_count + 1))
       fi
       if command -v flatpak >/dev/null 2>&1; then
-        [ "$linux_report_header" -eq 1 ] || { printf 'Chỉ xem, không xóa:\n' >> "$body_file"; linux_report_header=1; }
-        printf '  flatpak uninstall --unused  (Flatpak tự quản lý ứng dụng không dùng)\n' >> "$body_file"
+        [ "$linux_report_header" -eq 1 ] || { printf 'Bạn có thể tự chạy các lệnh sau để dọn thêm:\n' >> "$body_file"; linux_report_header=1; }
+        printf '  flatpak uninstall --unused  (xóa thành phần Flatpak không còn dùng)\n' >> "$body_file"
         report_count=$((report_count + 1))
       fi
       ;;

@@ -560,7 +560,95 @@ group_trash_projects_menu() {
 
 _gt_finder_osascript() {
   local script="${1:-}"
-  osascript -e 'with timeout of 300 seconds' -e "$script" -e 'end timeout' </dev/null 2>&1
+  local timeout="${2:-300}"
+  case "$timeout" in
+    ''|*[!0-9]*) timeout=300 ;;
+  esac
+  osascript -e "with timeout of ${timeout} seconds" -e "$script" -e 'end timeout' </dev/null 2>&1
+}
+
+_gt_finder_parse_info() {
+  local raw="${1:-}"
+  printf '%s' "$raw" | LC_ALL=C awk '
+    {
+      if (NR > 1) { bad = 1; exit }
+      line = $0
+      sub(/\r$/, "", line)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+      n = split(line, a, "|")
+      if (n != 3) { bad = 1; exit }
+      cnt_s = a[1]
+      bytes_s = a[2]
+      unk_s = a[3]
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", cnt_s)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", bytes_s)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", unk_s)
+      if (cnt_s !~ /^[0-9]+$/) { bad = 1; exit }
+      if (unk_s !~ /^[0-9]+$/) { bad = 1; exit }
+      sub(/^0+/, "", cnt_s); if (cnt_s == "") cnt_s = "0"
+      sub(/^0+/, "", unk_s); if (unk_s == "") unk_s = "0"
+      if (length(cnt_s) > 15 || length(unk_s) > 15) { bad = 1; exit }
+      cnt = cnt_s + 0
+      unk = unk_s + 0
+      if (unk > cnt) { bad = 1; exit }
+
+      if (bytes_s ~ /^[0-9]+$/) {
+        sub(/^0+/, "", bytes_s); if (bytes_s == "") bytes_s = "0"
+        if (length(bytes_s) > 18) { bad = 1; exit }
+        bytes_out = bytes_s
+      } else if (bytes_s ~ /^[0-9]+([.,][0-9]+)?[eE][+]?[0-9]+$/) {
+        norm = bytes_s
+        gsub(/,/, ".", norm)
+        pos = index(norm, "e")
+        if (pos == 0) pos = index(norm, "E")
+        exp_s = substr(norm, pos + 1)
+        sub(/^\+/, "", exp_s)
+        sub(/^0+/, "", exp_s); if (exp_s == "") exp_s = "0"
+        if (length(exp_s) > 3) { bad = 1; exit }
+        exp_n = exp_s + 0
+        if (exp_n < 0 || exp_n > 18) { bad = 1; exit }
+        val = norm + 0
+        if (val < 0) { bad = 1; exit }
+        bytes_out = sprintf("%.0f", val)
+        if (bytes_out !~ /^[0-9]+$/) { bad = 1; exit }
+      } else {
+        bad = 1; exit
+      }
+      print cnt_s "|" bytes_out "|" unk_s
+    }
+    END {
+      if (NR == 0 || bad) exit 1
+    }
+  '
+}
+
+_gt_disk_free_bytes() {
+  disk_info_refresh 2>/dev/null || true
+  case "${DISK_FREE_BYTES:-}" in
+    ''|*[!0-9]*) printf '0\n' ;;
+    *) printf '%s\n' "$DISK_FREE_BYTES" ;;
+  esac
+}
+
+_gt_wait_disk_free_after() {
+  local before="${1:-0}"
+  local prev="" cur="" i=0
+  case "$before" in
+    ''|*[!0-9]*) before=0 ;;
+  esac
+  prev=$(_gt_disk_free_bytes)
+  while [ "$i" -lt 10 ]; do
+    sleep 1
+    cur=$(_gt_disk_free_bytes)
+    if [ "$cur" = "$prev" ] && [ "$cur" -gt "$before" ]; then
+      printf '%s\n' "$cur"
+      return 0
+    fi
+    prev="$cur"
+    i=$((i + 1))
+  done
+  printf '%s\n' "$prev"
+  return 0
 }
 
 _gt_finder_can_offer() {
@@ -575,12 +663,71 @@ group_trash_finder_menu() {
   GROUP_TRASH_FINDER_EMPTIED=0
   _gt_finder_can_offer || return 0
   local ans="" empty_out="" empty_rc=0 count_out="" count_rc=0 count_val=""
+  local info_script="" info_out="" info_rc=0 info_parsed=""
+  local item_count=0 trash_bytes=0 unknown_count=0 size_mode="error" trash_pretty=""
+  local has_disk=0 disk_before=0 disk_after=0 disk_delta=0 size_line="" disk_line=""
   local msg="" status_line="" free=""
+  local auto_msg="Không có quyền điều khiển Finder (mã lỗi -1743). Hãy vào Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Tự động hóa (System Settings > Privacy & Security > Automation) để bật quyền cho ứng dụng Terminal đang dùng."
+
+  info_script='tell application "Finder"
+  set trashItems to every item of trash
+  set itemCount to count of trashItems
+  set totalBytes to 0
+  set unknownCount to 0
+  repeat with anItem in trashItems
+    try
+      set sz to physical size of anItem
+      if sz is missing value then
+        set unknownCount to unknownCount + 1
+      else
+        set totalBytes to totalBytes + sz
+      end if
+    on error
+      set unknownCount to unknownCount + 1
+    end try
+  end repeat
+  return (itemCount as string) & "|" & (totalBytes as string) & "|" & (unknownCount as string)
+end tell'
+
   printf '\nDọn toàn bộ thùng rác bằng Finder:\n'
   printf '  Finder có thể dọn thùng rác mà không cần cấp Quyền truy cập đầy đủ vào ổ đĩa.\n'
   printf '  macOS có thể hỏi quyền cho phép điều khiển Finder.\n'
   printf '  Thao tác này xóa vĩnh viễn TOÀN BỘ thùng rác, gồm cả thư mục dự án và thùng rác\n'
   printf '  của các ổ đĩa đang kết nối; không thể chọn riêng từng mục.\n'
+
+  info_out=$(_gt_finder_osascript "$info_script" 30 2>&1)
+  info_rc=$?
+  if [ "$info_rc" -eq 0 ] && info_parsed=$(_gt_finder_parse_info "$info_out"); then
+    item_count="${info_parsed%%|*}"
+    trash_bytes="${info_parsed#*|}"
+    unknown_count="${trash_bytes#*|}"
+    trash_bytes="${trash_bytes%%|*}"
+    if [ "$item_count" -eq 0 ]; then
+      printf '  Thùng rác đang trống.\n'
+      return 0
+    elif [ "$unknown_count" -eq 0 ]; then
+      size_mode="full"
+      trash_pretty=$(format_bytes "$trash_bytes")
+      printf '  Thùng rác có %s mục, tổng %s.\n' "$item_count" "$trash_pretty"
+    elif [ "$unknown_count" -lt "$item_count" ]; then
+      size_mode="partial"
+      trash_pretty=$(format_bytes "$trash_bytes")
+      printf '  Thùng rác có %s mục, ít nhất %s (%s mục chưa tính được dung lượng).\n' \
+        "$item_count" "$trash_pretty" "$unknown_count"
+    else
+      size_mode="none"
+      printf '  Thùng rác có %s mục, chưa tính được dung lượng.\n' "$item_count"
+    fi
+  else
+    size_mode="error"
+    printf '  Chưa tính được dung lượng thùng rác.\n'
+    if [ "$info_rc" -ne 0 ]; then
+      case "$info_out" in
+        *-1743*) printf '%s\n' "$auto_msg" ;;
+      esac
+    fi
+  fi
+
   printf '%s' 'Gõ XOA để dọn toàn bộ thùng rác bằng Finder: '
   if ! IFS= read -r ans; then
     printf '\nĐã hủy dọn thùng rác bằng Finder.\n'
@@ -590,6 +737,11 @@ group_trash_finder_menu() {
   if [ "$ans" != "XOA" ]; then
     printf 'Đã hủy dọn thùng rác bằng Finder.\n'
     return 0
+  fi
+
+  if command -v disk_info_refresh >/dev/null 2>&1; then
+    has_disk=1
+    disk_before=$(_gt_disk_free_bytes)
   fi
 
   printf 'Đang nhờ Finder dọn thùng rác, việc này có thể mất vài phút...\n'
@@ -604,7 +756,7 @@ group_trash_finder_menu() {
   if [ "$empty_rc" -ne 0 ]; then
     case "$empty_out" in
       *-1743*)
-        msg="Không có quyền điều khiển Finder (mã lỗi -1743). Hãy vào Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Tự động hóa (System Settings > Privacy & Security > Automation) để bật quyền cho ứng dụng Terminal đang dùng."
+        msg="$auto_msg"
         status_line="  [LỖI -1743] Không có quyền điều khiển Finder."
         ;;
       *-1712*)
@@ -625,7 +777,7 @@ group_trash_finder_menu() {
     return 0
   fi
 
-  count_out=$(_gt_finder_osascript 'tell application "Finder" to count items of trash' 2>&1)
+  count_out=$(_gt_finder_osascript 'tell application "Finder" to count items of trash' 30 2>&1)
   count_rc=$?
   count_val=$(printf '%s' "$count_out" | tr -d '[:space:]')
 
@@ -655,6 +807,36 @@ group_trash_finder_menu() {
         if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
           report_result_append "$status_line" || true
         fi
+        case "$size_mode" in
+          full) size_line="Đã dọn khoảng ${trash_pretty} từ thùng rác." ;;
+          partial) size_line="Đã dọn ít nhất ${trash_pretty} từ thùng rác." ;;
+          *) size_line="" ;;
+        esac
+        if [ -n "$size_line" ]; then
+          printf '%s\n' "$size_line"
+          if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+            report_result_append "$size_line" || true
+          fi
+        fi
+        if [ "$has_disk" -eq 1 ]; then
+          disk_after=$(_gt_wait_disk_free_after "$disk_before")
+          if [ "$disk_after" -gt "$disk_before" ]; then
+            disk_delta=$((disk_after - disk_before))
+            disk_line="Ổ đĩa trống thêm khoảng $(format_bytes "$disk_delta") (đo trước và sau khi dọn)."
+          else
+            disk_line="Dung lượng trống của ổ đĩa chưa thay đổi; macOS có thể cần thêm thời gian."
+          fi
+          printf '%s\n' "$disk_line"
+          if [ "${REPORT_RESULT_ACTIVE:-0}" = "1" ]; then
+            report_result_append "$disk_line" || true
+          fi
+        fi
+        report_result_finish_note ""
+        if [ "$has_disk" -eq 1 ]; then
+          free="$disk_after"
+          printf 'Ổ đĩa đang trống: %s\n' "$(format_bytes "$free")"
+        fi
+        return 0
         ;;
       *[!0-9]*|'')
         msg="Chưa xác nhận được thùng rác đã trống sau khi gọi Finder. Hãy mở Finder để kiểm tra."

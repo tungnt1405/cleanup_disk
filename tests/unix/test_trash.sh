@@ -518,15 +518,26 @@ chmod +x "$FINDER_STUB_DIR/osascript"
 export FINDER_CALLS
 
 _FINDER_ORIG_PATH="$PATH"
+FINDER_INFO_RC=0
+FINDER_INFO_OUT="3|1048576|0"
 FINDER_EMPTY_RC=0
 FINDER_EMPTY_OUT=""
 FINDER_COUNT_RC=0
 FINDER_COUNT_OUT="0"
+FINDER_DISK_SEQ=""
+FINDER_DISK_IDX_FILE="$SANDBOX/finder_disk_idx"
+FINDER_SLEEP_FILE="$SANDBOX/finder_sleep_count"
+FINDER_DISK_DEFAULT=1073741824
 
 _gt_finder_osascript() {
   local script="${1:-}"
-  printf '%s\n' "$script" >> "$FINDER_CALLS"
+  printf '%s\n' "$script" | tr '\n' ' ' >> "$FINDER_CALLS"
+  printf '\n' >> "$FINDER_CALLS"
   case "$script" in
+    *"physical size"*)
+      printf '%s\n' "$FINDER_INFO_OUT"
+      return "$FINDER_INFO_RC"
+      ;;
     *"empty trash"*)
       printf '%s\n' "$FINDER_EMPTY_OUT"
       return "$FINDER_EMPTY_RC"
@@ -540,15 +551,39 @@ _gt_finder_osascript() {
 }
 
 disk_info_refresh() {
-  DISK_FREE_BYTES=1073741824
+  if [ -n "${FINDER_DISK_SEQ:-}" ]; then
+    local idx val
+    idx=$(cat "$FINDER_DISK_IDX_FILE" 2>/dev/null || printf '0')
+    val=$(printf '%s' "$FINDER_DISK_SEQ" | awk -v idx="$((idx + 1))" '{
+      n = split($0, a, ",")
+      if (idx <= n) print a[idx]; else print a[n]
+    }')
+    printf '%s' "$((idx + 1))" > "$FINDER_DISK_IDX_FILE"
+    DISK_FREE_BYTES="$val"
+  else
+    DISK_FREE_BYTES="${FINDER_DISK_DEFAULT:-1073741824}"
+  fi
+}
+
+sleep() {
+  local c
+  c=$(cat "$FINDER_SLEEP_FILE" 2>/dev/null || printf '0')
+  printf '%s' "$((c + 1))" > "$FINDER_SLEEP_FILE"
+  return 0
 }
 
 reset_finder_test() {
   : > "$FINDER_CALLS"
+  printf '0' > "$FINDER_DISK_IDX_FILE"
+  printf '0' > "$FINDER_SLEEP_FILE"
+  FINDER_INFO_RC=0
+  FINDER_INFO_OUT="3|1048576|0"
   FINDER_EMPTY_RC=0
   FINDER_EMPTY_OUT=""
   FINDER_COUNT_RC=0
   FINDER_COUNT_OUT="0"
+  FINDER_DISK_SEQ=""
+  FINDER_DISK_DEFAULT=1073741824
   GROUP_TRASH_FINDER_EMPTIED=0
   CLEANUP_ELEVATED=0
   CLEANUP_OS="Darwin"
@@ -557,22 +592,140 @@ reset_finder_test() {
   report_begin >/dev/null 2>&1 || true
 }
 
-# 9a. Success: empty rc=0, count=0
+# 9a. Success with full size & disk increase after APFS delay
 reset_finder_test
 GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="3|1048576|0"
+FINDER_DISK_SEQ="1000,1000,1049576,1049576"
 OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
 assert_contains "finder success: explanation mentions Full Disk Access" "$OUT_F" "Quyền truy cập đầy đủ"
 assert_contains "finder success: explanation mentions whole trash & drives" "$OUT_F" "TOÀN BỘ thùng rác"
+assert_contains "finder success: pre-prompt shows full count and size" "$OUT_F" "  Thùng rác có 3 mục, tổng 1.00 MB."
 assert_contains "finder success: reports emptied" "$OUT_F" "Đã dọn sạch toàn bộ thùng rác bằng Finder (còn 0 mục)."
-assert_contains "finder success: shows disk free space" "$OUT_F" "Ổ đĩa đang trống:"
-assert_not_contains "finder success: does not claim freed bytes" "$OUT_F" "Đã giải phóng:"
+assert_contains "finder success: reports approx freed from trash" "$OUT_F" "Đã dọn khoảng 1.00 MB từ thùng rác."
+assert_contains "finder success: reports disk delta" "$OUT_F" "Ổ đĩa trống thêm khoảng 1.00 MB (đo trước và sau khi dọn)."
+assert_not_contains "finder success: omits old unmeasurable message" "$OUT_F" "không đo được (xem dung lượng trống của ổ đĩa)"
+assert_not_contains "finder success: does not claim combined freed" "$OUT_F" "Đã giải phóng:"
 CALL_COUNT=$(wc -l < "$FINDER_CALLS" | tr -d ' ')
-assert_eq "finder success: called empty then count" "$CALL_COUNT" "2"
-if [ -f "${REPORT_RUN_DIR:-}/ket-qua-xoa.txt" ] && grep -Fq "Toàn bộ thùng rác đã được dọn bằng Finder" "${REPORT_RUN_DIR}/ket-qua-xoa.txt"; then
-  pass "finder success: logged to ket-qua-xoa.txt"
+assert_eq "finder success: called info, empty, then count" "$CALL_COUNT" "3"
+if [ -f "${REPORT_RUN_DIR:-}/ket-qua-xoa.txt" ] && \
+   grep -Fq "Toàn bộ thùng rác đã được dọn bằng Finder" "${REPORT_RUN_DIR}/ket-qua-xoa.txt" && \
+   grep -Fq "Đã dọn khoảng 1.00 MB từ thùng rác." "${REPORT_RUN_DIR}/ket-qua-xoa.txt" && \
+   grep -Fq "Ổ đĩa trống thêm khoảng 1.00 MB (đo trước và sau khi dọn)." "${REPORT_RUN_DIR}/ket-qua-xoa.txt" && \
+   ! grep -Fq "không đo được (xem dung lượng trống của ổ đĩa)" "${REPORT_RUN_DIR}/ket-qua-xoa.txt"; then
+  pass "finder success: logged sizes to ket-qua-xoa.txt without old note"
 else
-  fail "finder success: missing log in ket-qua-xoa.txt"
+  fail "finder success: ket-qua-xoa.txt content mismatch"
 fi
+
+# 9a2. Success with partial size & disk unchanged (max 10 polls)
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="4|2097152|1"
+FINDER_DISK_SEQ="5000000"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder partial: pre-prompt shows partial count and size" "$OUT_F" "  Thùng rác có 4 mục, ít nhất 2.00 MB (1 mục chưa tính được dung lượng)."
+assert_contains "finder partial: reports at least freed" "$OUT_F" "Đã dọn ít nhất 2.00 MB từ thùng rác."
+assert_contains "finder partial: reports disk unchanged" "$OUT_F" "Dung lượng trống của ổ đĩa chưa thay đổi; macOS có thể cần thêm thời gian."
+if [ -f "${REPORT_RUN_DIR:-}/ket-qua-xoa.txt" ] && \
+   grep -Fq "Đã dọn ít nhất 2.00 MB từ thùng rác." "${REPORT_RUN_DIR}/ket-qua-xoa.txt" && \
+   grep -Fq "Dung lượng trống của ổ đĩa chưa thay đổi; macOS có thể cần thêm thời gian." "${REPORT_RUN_DIR}/ket-qua-xoa.txt"; then
+  pass "finder partial: logged to ket-qua-xoa.txt"
+else
+  fail "finder partial: ket-qua-xoa.txt content mismatch"
+fi
+
+# 9a3. Verify polling sleep count <= 10 and stops early when settled
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="1|1048576|0"
+FINDER_DISK_SEQ="1000,1100,1200,1200"
+group_trash_finder_menu <<< $'XOA\n' >/dev/null
+assert_eq "finder apfs poll: stops once settled and increased (2 sleeps)" "$(cat "$FINDER_SLEEP_FILE")" "2"
+
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="1|1048576|0"
+FINDER_DISK_SEQ="1000"
+group_trash_finder_menu <<< $'XOA\n' >/dev/null
+assert_eq "finder apfs poll: caps at 10 sleeps when unchanged" "$(cat "$FINDER_SLEEP_FILE")" "10"
+
+# 9a4. Success when all items have unknown size
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="2|0|2"
+FINDER_DISK_SEQ="1000,2024,2024"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder all-unknown: pre-prompt message" "$OUT_F" "  Thùng rác có 2 mục, chưa tính được dung lượng."
+assert_not_contains "finder all-unknown: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
+assert_not_contains "finder all-unknown: does not claim at-least bytes" "$OUT_F" "Đã dọn ít nhất"
+assert_contains "finder all-unknown: reports disk delta" "$OUT_F" "Ổ đĩa trống thêm khoảng 1.00 KB (đo trước và sau khi dọn)."
+
+# 9a5. Info returns 0 items -> prints empty message, does not prompt XOA or call empty
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="0|0|0"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder empty trash: reports empty" "$OUT_F" "  Thùng rác đang trống."
+assert_not_contains "finder empty trash: does not prompt XOA" "$OUT_F" "Gõ XOA"
+assert_eq "finder empty trash: only 1 read-only osascript call" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "1"
+assert_not_contains "finder empty trash: never calls empty trash" "$(cat "$FINDER_CALLS")" "empty trash"
+
+# 9a6. Scientific notation & locale decimal comma from AppleScript
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="5|1.234E+9|0"
+OUT_F=$(printf 'n\n' | group_trash_finder_menu)
+assert_contains "finder sci notation dot: 1.234E+9 parsed as 1.15 GB" "$OUT_F" "  Thùng rác có 5 mục, tổng 1.15 GB."
+
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="5|1,234E+9|0"
+OUT_F=$(printf 'n\n' | group_trash_finder_menu)
+assert_contains "finder sci notation comma: 1,234E+9 parsed as 1.15 GB" "$OUT_F" "  Thùng rác có 5 mục, tổng 1.15 GB."
+
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_OUT="2|2e+6|0"
+OUT_F=$(printf 'n\n' | group_trash_finder_menu)
+assert_contains "finder sci notation lowercase: 2e+6 parsed as 1.91 MB" "$OUT_F" "  Thùng rác có 2 mục, tổng 1.91 MB."
+
+# 9a7. Info query error, -1743, -1712, and garbage output -> fallback message, still prompts XOA
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_RC=1
+FINDER_INFO_OUT="some error"
+OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
+assert_contains "finder info error: fallback message" "$OUT_F" "  Chưa tính được dung lượng thùng rác."
+assert_contains "finder info error: still prompts XOA" "$OUT_F" "Gõ XOA để dọn toàn bộ thùng rác bằng Finder: "
+assert_not_contains "finder info error: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
+assert_contains "finder info error: still reports emptied on success" "$OUT_F" "Đã dọn sạch toàn bộ thùng rác bằng Finder (còn 0 mục)."
+
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_RC=1
+FINDER_INFO_OUT="execution error: Not authorized to send Apple events to Finder. (-1743)"
+OUT_F=$(printf 'n\n' | group_trash_finder_menu)
+assert_contains "finder info -1743: fallback message" "$OUT_F" "  Chưa tính được dung lượng thùng rác."
+assert_contains "finder info -1743: prints Automation guidance" "$OUT_F" "System Settings > Privacy & Security > Automation"
+assert_contains "finder info -1743: still prompts XOA" "$OUT_F" "Gõ XOA để dọn toàn bộ thùng rác bằng Finder: "
+
+reset_finder_test
+GROUP_TRASH_UNREADABLE=1
+FINDER_INFO_RC=1
+FINDER_INFO_OUT="execution error: AppleEvent timed out. (-1712)"
+OUT_F=$(printf 'n\n' | group_trash_finder_menu)
+assert_contains "finder info -1712: fallback message" "$OUT_F" "  Chưa tính được dung lượng thùng rác."
+assert_contains "finder info -1712: still prompts XOA" "$OUT_F" "Gõ XOA để dọn toàn bộ thùng rác bằng Finder: "
+
+for bad_info in "abc" "1|2" "1|2|3|4" "-1|100|0" "1|-100|0" "1|100|-1" "1|12.5|0" "1|NaN|0" "1|100|2" "1|1.2E+99|0" "$(printf '1|100|0\nextra')"; do
+  reset_finder_test
+  GROUP_TRASH_UNREADABLE=1
+  FINDER_INFO_OUT="$bad_info"
+  OUT_F=$(printf 'n\n' | group_trash_finder_menu)
+  assert_contains "finder garbage '$bad_info': fallback message" "$OUT_F" "  Chưa tính được dung lượng thùng rác."
+  assert_contains "finder garbage '$bad_info': still prompts XOA" "$OUT_F" "Gõ XOA để dọn toàn bộ thùng rác bằng Finder: "
+done
 
 # 9b. Permission denied (-1743) on empty
 reset_finder_test
@@ -583,6 +736,8 @@ OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
 assert_contains "finder -1743: mentions error code" "$OUT_F" "-1743"
 assert_contains "finder -1743: mentions Automation setting" "$OUT_F" "System Settings > Privacy & Security > Automation"
 assert_not_contains "finder -1743: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_not_contains "finder -1743: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
+assert_not_contains "finder -1743: does not claim disk delta" "$OUT_F" "Ổ đĩa trống thêm"
 assert_eq "finder -1743: emptied flag stays 0" "$GROUP_TRASH_FINDER_EMPTIED" "0"
 
 # 9b2. Timeout (-1712) on empty -> unconfirmed (not success, not failure)
@@ -596,6 +751,7 @@ assert_contains "finder -1712: mentions error code" "$OUT_F" "-1712"
 assert_contains "finder -1712: says Finder may still be emptying" "$OUT_F" "có thể vẫn đang dọn thùng rác"
 assert_not_contains "finder -1712: does not claim success" "$OUT_F" "Đã dọn sạch"
 assert_not_contains "finder -1712: does not claim failure" "$OUT_F" "Không dọn được"
+assert_not_contains "finder -1712: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
 assert_eq "finder -1712: emptied flag stays 0" "$GROUP_TRASH_FINDER_EMPTIED" "0"
 if [ -f "${REPORT_RUN_DIR:-}/ket-qua-xoa.txt" ] && grep -Fq "[CHƯA XÁC NHẬN]" "${REPORT_RUN_DIR}/ket-qua-xoa.txt"; then
   pass "finder -1712: logged as unconfirmed in ket-qua-xoa.txt"
@@ -611,6 +767,7 @@ FINDER_COUNT_OUT="execution error: Not authorized (-1743)"
 OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
 assert_contains "finder count -1743: mentions Automation setting" "$OUT_F" "System Settings > Privacy & Security > Automation"
 assert_not_contains "finder count -1743: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_not_contains "finder count -1743: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
 
 # 9c2. Timeout (-1712) on count -> keeps existing unconfirmed message
 reset_finder_test
@@ -620,6 +777,7 @@ FINDER_COUNT_OUT="execution error: AppleEvent timed out. (-1712)"
 OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
 assert_contains "finder count -1712: unconfirmed message" "$OUT_F" "Chưa xác nhận được thùng rác đã trống"
 assert_not_contains "finder count -1712: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_not_contains "finder count -1712: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
 
 # 9d. Other failure on empty
 reset_finder_test
@@ -629,6 +787,7 @@ FINDER_EMPTY_OUT="some random error"
 OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
 assert_contains "finder other fail: generic message" "$OUT_F" "Không dọn được thùng rác bằng Finder."
 assert_not_contains "finder other fail: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_not_contains "finder other fail: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
 
 # 9e. Items remain (count > 0)
 reset_finder_test
@@ -637,6 +796,7 @@ FINDER_COUNT_OUT="3"
 OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
 assert_contains "finder remaining: reports 3 items left" "$OUT_F" "vẫn còn 3 mục"
 assert_not_contains "finder remaining: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_not_contains "finder remaining: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
 
 # 9f. Invalid count output
 reset_finder_test
@@ -645,22 +805,23 @@ FINDER_COUNT_OUT="oops"
 OUT_F=$(printf 'XOA\n' | group_trash_finder_menu)
 assert_contains "finder bad count: unconfirmed message" "$OUT_F" "Chưa xác nhận được thùng rác đã trống"
 assert_not_contains "finder bad count: does not claim success" "$OUT_F" "Đã dọn sạch"
+assert_not_contains "finder bad count: does not claim trash bytes" "$OUT_F" "Đã dọn khoảng"
 
-# 9g. Cancel (y, XOA , no) - must NOT contact Finder before XOA
+# 9g. Cancel (y, XOA , no) - must NOT call empty trash
 for bad_ans in "y" "XOA " "xoa" "n" ""; do
   reset_finder_test
   GROUP_TRASH_UNREADABLE=1
   OUT_F=$(printf '%s\n' "$bad_ans" | group_trash_finder_menu)
   assert_contains "finder cancel '$bad_ans': cancelled" "$OUT_F" "Đã hủy dọn thùng rác bằng Finder."
-  assert_eq "finder cancel '$bad_ans': never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+  assert_not_contains "finder cancel '$bad_ans': never calls empty trash" "$(cat "$FINDER_CALLS")" "empty trash"
 done
 
-# 9h. EOF - must NOT contact Finder
+# 9h. EOF - must NOT call empty trash
 reset_finder_test
 GROUP_TRASH_UNREADABLE=1
 OUT_F=$(group_trash_finder_menu < /dev/null)
 assert_contains "finder eof: cancelled" "$OUT_F" "Đã hủy dọn thùng rác bằng Finder."
-assert_eq "finder eof: never calls osascript" "$(wc -l < "$FINDER_CALLS" | tr -d ' ')" "0"
+assert_not_contains "finder eof: never calls empty trash" "$(cat "$FINDER_CALLS")" "empty trash"
 
 # 9i. Readable Trash -> not offered
 reset_finder_test
@@ -747,8 +908,10 @@ else
   mkdir -p "$E2E_OSA_BIN"
   cat > "$E2E_OSA_BIN/osascript" <<'E2E_STUB'
 #!/bin/sh
-printf '%s\n' "$*" >> "${FINDER_CALLS:-/dev/null}"
+printf '%s' "$*" | tr '\n' ' ' >> "${FINDER_CALLS:-/dev/null}"
+printf '\n' >> "${FINDER_CALLS:-/dev/null}"
 case "$*" in
+  *"physical size"*) printf '2|2097152|0\n'; exit 0 ;;
   *"empty trash"*) exit 0 ;;
   *"count items of trash"*) printf '0\n'; exit 0 ;;
 esac
@@ -756,21 +919,33 @@ exit 1
 E2E_STUB
   chmod +x "$E2E_OSA_BIN/osascript"
 
-  # 8a. Unreadable Trash with 0 items + exact XOA -> calls empty then count, reports success
+  # Also stub sleep in E2E bin so APFS polling doesn't wait 10s
+  cat > "$E2E_OSA_BIN/sleep" <<'SLEEP_STUB'
+#!/bin/sh
+exit 0
+SLEEP_STUB
+  chmod +x "$E2E_OSA_BIN/sleep"
+
+  # 8a. Unreadable Trash + exact XOA -> info (30s timeout), empty (300s timeout), count
   chmod 000 "$E2E_HOME/.Trash"
   : > "$E2E_CALLS"
   E2E_OUT8_OK=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
     bash "$E2E_APP/cleanup.sh" <<< $'8\nXOA\n\n12\n' 2>/dev/null)
-  assert_eq "e2e menu 8 XOA: called empty then count" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "2"
-  assert_contains "e2e menu 8 XOA: first call is empty trash" "$(head -n 1 "$E2E_CALLS")" "empty trash"
-  assert_contains "e2e menu 8 XOA: second call is count items" "$(tail -n 1 "$E2E_CALLS")" "count items of trash"
+  assert_eq "e2e menu 8 XOA: called info, empty, then count" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "3"
+  assert_contains "e2e menu 8 XOA: info call uses 30s timeout" "$(sed -n '1p' "$E2E_CALLS")" "with timeout of 30 seconds"
+  assert_contains "e2e menu 8 XOA: empty call uses 300s timeout" "$(sed -n '2p' "$E2E_CALLS")" "with timeout of 300 seconds"
+  assert_contains "e2e menu 8 XOA: second call is empty trash" "$(sed -n '2p' "$E2E_CALLS")" "empty trash"
+  assert_contains "e2e menu 8 XOA: third call is count items" "$(sed -n '3p' "$E2E_CALLS")" "count items of trash"
+  assert_contains "e2e menu 8 XOA: shows trash size before prompt" "$E2E_OUT8_OK" "  Thùng rác có 2 mục, tổng 2.00 MB."
   assert_contains "e2e menu 8 XOA: reports success" "$E2E_OUT8_OK" "Đã dọn sạch toàn bộ thùng rác bằng Finder (còn 0 mục)."
+  assert_contains "e2e menu 8 XOA: reports approx freed" "$E2E_OUT8_OK" "Đã dọn khoảng 2.00 MB từ thùng rác."
 
-  # 8b. Unreadable Trash with 0 items + wrong answer -> makes no call
+  # 8b. Unreadable Trash + wrong answer -> only read-only info call, no empty trash
   : > "$E2E_CALLS"
   E2E_OUT8_NO=$(HOME="$E2E_HOME" TMPDIR="$E2E_TMP" FINDER_CALLS="$E2E_CALLS" PATH="$E2E_OSA_BIN:$_FINDER_ORIG_PATH" \
     bash "$E2E_APP/cleanup.sh" <<< $'8\nn\n\n12\n' 2>/dev/null)
-  assert_eq "e2e menu 8 wrong answer: makes no osascript call" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "0"
+  assert_eq "e2e menu 8 wrong answer: only read-only info call" "$(wc -l < "$E2E_CALLS" | tr -d ' ')" "1"
+  assert_not_contains "e2e menu 8 wrong answer: never calls empty trash" "$(cat "$E2E_CALLS")" "empty trash"
   assert_contains "e2e menu 8 wrong answer: cancels" "$E2E_OUT8_NO" "Đã hủy dọn thùng rác bằng Finder."
   chmod 700 "$E2E_HOME/.Trash"
 
