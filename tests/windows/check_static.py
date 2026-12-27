@@ -391,9 +391,11 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
         ):
             if needle not in text:
                 errors.append(f"common.bat missing expected permission help text: {needle!r}")
+        errors.extend(_check_common_long_path(text))
 
     if path.name.lower() == "group_os_update.bat":
         errors.extend(_check_os_update_finally(text))
+        errors.extend(_check_os_update_long_path(text))
         if path.parent.name.lower() == "lib" and ":print_permission_help dọn" not in text:
             errors.append("group_os_update.bat must call ':print_permission_help dọn' when not elevated")
 
@@ -603,6 +605,25 @@ def _check_os_update_finally(text: str) -> list[str]:
             break
     if not has_service_finally:
         errs.append("group_os_update.bat must restart stopped services with Start-Service inside a finally block")
+    return errs
+
+
+def _check_os_update_long_path(text: str) -> list[str]:
+    errs: list[str] = []
+    scan_body = _powershell_body_for_label(text, "scan")
+    if scan_body and ("\\\\?\\" not in scan_body or "DirSizeSafe" not in scan_body or "$lp=LongP $p" not in scan_body):
+        errs.append("group_os_update.bat :scan DirSizeSafe must use the \\\\?\\ long-path prefix")
+    sw_body = _powershell_body_for_label(text, "_act_swdist")
+    if sw_body and ("\\\\?\\" not in sw_body or "SafeDel" not in sw_body or "$tp=LongP $target" not in sw_body):
+        errs.append("group_os_update.bat :_act_swdist SafeDel must use the \\\\?\\ long-path prefix")
+    return errs
+
+
+def _check_common_long_path(text: str) -> list[str]:
+    errs: list[str] = []
+    dr_body = _powershell_body_for_label(text, "delete_record")
+    if dr_body and ("\\\\?\\" not in dr_body or "$q.Enqueue((LongP $it.FullName))" not in dr_body):
+        errs.append("common.bat :delete_record must walk directories with the \\\\?\\ long-path prefix")
     return errs
 
 
@@ -1130,6 +1151,53 @@ def run_self_test() -> list[str]:
         errs_gai_eq = check_file(f_gai_eq, common_dispatch)
         if not any("echo(%~3" in e for e in errs_gai_eq):
             failures.append(f"self-test 'group_ai_echo_unquoted' expected echo(%~3 error, got {errs_gai_eq}")
+
+        # Negative self-test: group_os_update.bat :scan missing \\?\ prefix in DirSizeSafe must fail
+        sub_osu_scan = tmp_path / "sub_osu_scan_nolp"
+        sub_osu_scan.mkdir()
+        f_osu_scan = sub_osu_scan / "group_os_update.bat"
+        f_osu_scan.write_bytes(
+            (
+                "@echo off\r\n"
+                ":scan\r\n"
+                'powershell -NoProfile -Command "function DirSizeSafe($p){ Get-ChildItem -Force -LiteralPath $p }"\r\n'
+                ":_act_swdist\r\n"
+                'powershell -NoProfile -Command "try { Stop-Service bits } finally { Start-Service bits }"\r\n'
+            ).encode("utf-8")
+        )
+        errs_osu_scan = check_file(f_osu_scan, common_dispatch)
+        if not any("DirSizeSafe" in e and "\\\\?\\" in e for e in errs_osu_scan):
+            failures.append(f"self-test 'osu_scan_no_longpath' expected DirSizeSafe long-path error, got {errs_osu_scan}")
+
+        # Negative self-test: group_os_update.bat :_act_swdist missing \\?\ prefix in SafeDel must fail
+        sub_osu_sw = tmp_path / "sub_osu_sw_nolp"
+        sub_osu_sw.mkdir()
+        f_osu_sw = sub_osu_sw / "group_os_update.bat"
+        f_osu_sw.write_bytes(
+            (
+                "@echo off\r\n"
+                ":_act_swdist\r\n"
+                'powershell -NoProfile -Command "function SafeDel($target){ [IO.File]::Delete($target) }; try { Stop-Service bits } finally { Start-Service bits }"\r\n'
+            ).encode("utf-8")
+        )
+        errs_osu_sw = check_file(f_osu_sw, common_dispatch)
+        if not any("SafeDel" in e and "\\\\?\\" in e for e in errs_osu_sw):
+            failures.append(f"self-test 'osu_swdist_no_longpath' expected SafeDel long-path error, got {errs_osu_sw}")
+
+        # Negative self-test: common.bat :delete_record missing \\?\ prefix must fail
+        sub_lib_cmn = tmp_path / "cmn_nolp" / "lib"
+        sub_lib_cmn.mkdir(parents=True)
+        f_cmn = sub_lib_cmn / "common.bat"
+        f_cmn.write_bytes(
+            (
+                "@echo off\r\n"
+                ":delete_record\r\n"
+                'powershell -NoProfile -Command "$q=New-Object System.Collections.Queue; $q.Enqueue($it.FullName); Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop"\r\n'
+            ).encode("utf-8")
+        )
+        errs_cmn = check_file(f_cmn, common_dispatch)
+        if not any(":delete_record" in e and "\\\\?\\" in e for e in errs_cmn):
+            failures.append(f"self-test 'common_delete_record_no_longpath' expected delete_record long-path error, got {errs_cmn}")
 
         # Positive self-test: escaped ^) and quoted ")" inside a block must pass
         pos_paren = tmp_path / "pos_echo_paren.bat"
