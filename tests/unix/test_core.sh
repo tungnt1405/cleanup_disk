@@ -357,13 +357,19 @@ test_group_headings_numbered_by_position() {
 test_analysis_does_not_delete() {
   local marker="$HOME/.cache/puppeteer/recreate.bin"
   local control_dir="$HOME/"$'control\001name'
-  local unreadable="$HOME/Library/Caches/big-folder"
+  local cache_root
+  case "${CLEANUP_OS:-$(uname -s 2>/dev/null)}" in
+    Darwin) cache_root="$HOME/Library/Caches" ;;
+    Linux) cache_root="$HOME/.cache" ;;
+    *) return 1 ;;
+  esac
+  local unreadable="$cache_root/big-folder"
   local locked="$unreadable/locked"
   local report_status
   [ -f "$marker" ] || return 1
   mkdir -p "$control_dir" || return 1
   mkdir -p "$locked" || return 1
-  dd if=/dev/zero of="$unreadable/data.bin" bs=1024 count=64 >/dev/null 2>&1 || return 1
+  dd if=/dev/zero of="$unreadable/data.bin" bs=1024 count=128 >/dev/null 2>&1 || return 1
   chmod 000 "$locked" || return 1
   disk_usage_report > "$SANDBOX/disk-usage.out"
   report_status=$?
