@@ -278,16 +278,22 @@ function Test-DirAllOld {
         return $false
     }
     try {
+        # Old DAO walks with plain Get-ChildItem (throws at >= 258) and validates each entry with plain Get-Item (fails at >= 260).
+        $rootClean = (Remove-LongPrefix $DirItem.FullName) -replace '\\+$', ''
+        if ($rootClean.Length -gt $script:ClassicGetChildItemMaxLen) { return $false }
         $q = New-Object System.Collections.Queue
-        $q.Enqueue((ConvertTo-LongPath (Remove-LongPrefix $DirItem.FullName)))
+        $q.Enqueue((ConvertTo-LongPath $rootClean))
         while ($q.Count -gt 0) {
             $cur = $q.Dequeue()
             foreach ($child in (Get-ChildItem -Force -LiteralPath $cur -ErrorAction Stop)) {
+                $childClean = (Remove-LongPrefix $child.FullName) -replace '\\+$', ''
+                if ($childClean.Length -gt $script:ClassicGetItemMaxLen) { return $false }
                 if (-not (Test-GoodItem $child) -or -not (Test-ItemOlderThan $child $Cutoff)) {
                     return $false
                 }
                 if ($child.PSIsContainer) {
-                    $q.Enqueue((ConvertTo-LongPath (Remove-LongPrefix $child.FullName)))
+                    if ($childClean.Length -gt $script:ClassicGetChildItemMaxLen) { return $false }
+                    $q.Enqueue((ConvertTo-LongPath $childClean))
                 }
             }
         }
@@ -1080,6 +1086,9 @@ function Remove-SafeItem {
             if (-not [IO.File]::Exists($lp) -or [IO.Directory]::Exists($lp)) { return $false }
             return (Remove-FileNoReadOnly $lp)
         } elseif ($Kind -ieq 'dir') {
+            # cmd's `exist "path\"` / `rd /s /q` fails when a directory's own path is >= 259 characters.
+            $ownClean = (Remove-LongPrefix $Candidate) -replace '\\+$', ''
+            if ($ownClean.Length -ge $script:ClassicGetItemMaxLen) { return $false }
             if (-not [IO.Directory]::Exists($lp)) { return $false }
             return (Remove-DirRecursiveSafe $lp)
         }
