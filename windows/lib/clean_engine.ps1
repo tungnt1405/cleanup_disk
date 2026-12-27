@@ -45,6 +45,9 @@ $script:HiddenOrSystemFlag = [int]([IO.FileAttributes]::Hidden -bor [IO.FileAttr
 # Folders whose own path is within the classic limit but contain deeper descendants > 260 are still deleted via \\?\.
 $script:ClassicGetItemMaxLen = 259
 $script:ClassicGetChildItemMaxLen = 257
+# Folders whose own path is near MAX_PATH (235..259) are deleted via cmd.exe's real `rd /s /q` so
+# near-limit and partial-delete behavior matches common.bat :delete_record by construction.
+$script:ClassicRdFallbackMinLen = 235
 
 $script:DelCount = 0
 $script:SkipCount = 0
@@ -1108,6 +1111,39 @@ function Remove-DirRecursiveSafe {
     return (-not [IO.Directory]::Exists($LongRoot))
 }
 
+function Remove-DirWithCmdRd {
+    param([string]$CleanPath, [string]$LongPath)
+    try {
+        if ([string]::IsNullOrEmpty($CleanPath)) { return $false }
+        if (Test-HasControlChar $CleanPath) { return $false }
+        if ($CleanPath.Contains('"')) { return $false }
+        $sysRoot = [string]$env:SystemRoot
+        if ([string]::IsNullOrEmpty($sysRoot)) { return $false }
+        $cmdExe = Join-Path $sysRoot 'System32\cmd.exe'
+        if (-not [IO.File]::Exists($cmdExe)) { return $false }
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $cmdExe
+        $psi.Arguments = '/d /v:off /c if not exist "%CLEANUP_RD_TARGET%\" (exit /b 1) else (rd /s /q "%CLEANUP_RD_TARGET%" >nul 2>nul)'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.EnvironmentVariables['CLEANUP_RD_TARGET'] = $CleanPath
+
+        $proc = [Diagnostics.Process]::Start($psi)
+        if ($null -eq $proc) { return $false }
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit()
+        [void]$outTask.Result
+        [void]$errTask.Result
+        return ($proc.ExitCode -eq 0 -and -not [IO.Directory]::Exists($LongPath))
+    } catch {
+        return $false
+    }
+}
+
 function Remove-SafeItem {
     param([string]$Group, [string]$Kind, [string]$Candidate)
     try {
@@ -1176,10 +1212,11 @@ function Remove-SafeItem {
             if (-not [IO.File]::Exists($lp) -or [IO.Directory]::Exists($lp)) { return $false }
             return (Remove-FileNoReadOnly $lp)
         } elseif ($Kind -ieq 'dir') {
-            # cmd's `exist "path\"` / `rd /s /q` fails when a directory's own path is >= 259 characters.
             $ownClean = (Remove-LongPrefix $Candidate) -replace '\\+$', ''
-            if ($ownClean.Length -ge $script:ClassicGetItemMaxLen) { return $false }
             if (-not [IO.Directory]::Exists($lp)) { return $false }
+            if ($ownClean.Length -ge $script:ClassicRdFallbackMinLen) {
+                return (Remove-DirWithCmdRd $ownClean $lp)
+            }
             return (Remove-DirRecursiveSafe $lp)
         }
         return $false
