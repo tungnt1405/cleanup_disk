@@ -27,12 +27,7 @@ powershell -NoProfile -NonInteractive -Command "$unrFlag=$env:CLEANUP_DIR+'\tras
 if errorlevel 1 goto :scan_nops
 if exist "%_unr%" set "CLEANUP_TRASH_UNREADABLE=1"
 if not exist "%_out%" exit /b 0
-for /f "usebackq tokens=1,2,* delims=	" %%A in ("%_out%") do (
-  set "CLEANUP_ADD_GROUP=%%A"
-  set "CLEANUP_ADD_KIND=%%B"
-  set "CLEANUP_ADD_PATH=%%C"
-  call "%CLEANUP_COMMON%" :manifest_add_env
-)
+call "%CLEANUP_COMMON%" :manifest_add_list * "%_out%"
 exit /b 0
 :scan_noinit
 echo [LỖI] Chưa khởi tạo common.bat.
@@ -47,14 +42,17 @@ if not defined CLEANUP_MANIFEST exit /b 1
 if not defined CLEANUP_FREED_FILE exit /b 1
 if not exist "%CLEANUP_MANIFEST%" exit /b 0
 set "CLEANUP_PS_GROUP=6"
+call "%CLEANUP_COMMON%" :progress_init 6
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="6" (
+    call "%CLEANUP_COMMON%" :progress_tick
     set "CLEANUP_CANDIDATE=%%D"
     set "CLEANUP_TRASH_SIZE=%%A"
     set "CLEANUP_DELETE_KIND=%%B"
     call :_clean_one_trash_item
   )
 )
+call "%CLEANUP_COMMON%" :progress_clear
 exit /b 0
 
 :_clean_one_trash_item
@@ -218,14 +216,17 @@ if "%CLEANUP_RESULT_ACTIVE%"=="1" (
   call "%~dp0report.bat" :result_append
 )
 set "CLEANUP_PS_GROUP=7"
+call "%CLEANUP_COMMON%" :progress_init 7
 for /f "usebackq tokens=1,2,3,* delims=	" %%A in ("%CLEANUP_MANIFEST%") do (
   if "%%C"=="7" (
+    call "%CLEANUP_COMMON%" :progress_tick
     set "CLEANUP_CANDIDATE=%%D"
     set "CLEANUP_TRASH_SIZE=%%A"
     set "CLEANUP_DELETE_KIND=%%B"
     call :_clean_one_trash_item
   )
 )
+call "%CLEANUP_COMMON%" :progress_clear
 echo   Đã xóa %CLEANUP_DEL_COUNT%, bỏ qua %CLEANUP_SKIP_COUNT%, lỗi %CLEANUP_ERR_COUNT%
 call "%CLEANUP_COMMON%" :sum_freed
 set "_freed=%CLEANUP_RESULT%"

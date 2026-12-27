@@ -52,6 +52,7 @@ echo Lỗi: giá trị --ai-days không hợp lệ ^(phải là số nguyên th�
 :_arg_aidays_usage
 echo Cách dùng: cleanup.bat [--ai-days N] 1>&2
 echo   --ai-days N   Số ngày giữ lại chat và log AI ^(số nguyên 1..3650, mặc định: 7^) 1>&2
+call "%CLEANUP_COMMON%" :restore_console_mode
 exit /b 2
 :_args_done
 
@@ -231,6 +232,7 @@ set "EXIT_CODE=1"
 
 :finish
 call "%LIB%\common.bat" :cleanup_session
+call "%CLEANUP_COMMON%" :restore_console_mode
 exit /b %EXIT_CODE%
 
 :_reset
@@ -283,7 +285,7 @@ if "%_has_ps%"=="1" (
   set "CLEANUP_SPIN_LABEL=Đang tìm %_pos%/%_tot%: %_nm%"
   if exist "%CLEANUP_SPIN_DONE%" del /f /q "%CLEANUP_SPIN_DONE%" >nul 2>nul
   if exist "%CLEANUP_SPIN_PID%" del /f /q "%CLEANUP_SPIN_PID%" >nul 2>nul
-  start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE; $pf=$env:CLEANUP_SPIN_PID; $lbl=$env:CLEANUP_SPIN_LABEL; $sp=@('|','/','-','\'); $i=0; Set-Content -LiteralPath $pf -Value $PID; if(-not [Console]::IsOutputRedirected){ $w=0; try{ $w=[Console]::WindowWidth - 1 }catch{}; $line='  [|] ' + $lbl + $env:CLEANUP_SPIN_ELL; if($w -gt 0 -and $line.Length -gt $w){ $line=$line.Substring(0, $w) }; [Console]::Write([string][char]13 + $line) }; $t0=Get-Date; while(-not (Test-Path -LiteralPath $f) -and ((Get-Date)-$t0).TotalSeconds -lt 600){ if(-not [Console]::IsOutputRedirected){ [Console]::Write([string][char]13 + '  [' + $sp[$i %% 4]) }; Start-Sleep -Milliseconds 150; $i++ }; Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue"
+  start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE; $pf=$env:CLEANUP_SPIN_PID; $lbl=$env:CLEANUP_SPIN_LABEL; $ell=$env:CLEANUP_SPIN_ELL; $sp=@('|','/','-','\'); $i=0; Set-Content -LiteralPath $pf -Value $PID; $ppid=0; $parent=$null; $chkP=$false; try{ $ppid=[int](Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -ErrorAction Stop).ParentProcessId }catch{}; if($ppid -gt 0){ $chkP=$true; try{ $parent=[Diagnostics.Process]::GetProcessById($ppid) }catch{ $parent=$null } }; $sw=[Diagnostics.Stopwatch]::StartNew(); $lastSec=-1; if(-not [Console]::IsOutputRedirected){ $w=0; try{ $w=[Console]::WindowWidth - 1 }catch{}; $line='  [|] ' + $lbl + $ell; if($w -gt 0 -and $line.Length -gt $w){ $line=$line.Substring(0, $w) }; [Console]::Write([string][char]13 + $line) }; while(-not (Test-Path -LiteralPath $f)){ if($chkP -and ($null -eq $parent -or $parent.HasExited)){ break }; if(-not [Console]::IsOutputRedirected){ $el=[int][Math]::Floor($sw.Elapsed.TotalSeconds); if($el -ge 10 -and $el -ne $lastSec){ $lastSec=$el; if($el -ge 60){ $et=[string][int][Math]::Floor($el/60)+':'+($el %% 60).ToString('00') } else { $et=$el.ToString()+'s' }; $w=0; try{ $w=[Console]::WindowWidth - 1 }catch{}; $line='  [' + $sp[$i %% 4] + '] ' + $lbl + $ell + ' (' + $et + ')'; if($w -gt 0 -and $line.Length -gt $w){ $line=$line.Substring(0, $w) }; [Console]::Write([string][char]13 + $line) } else { [Console]::Write([string][char]13 + '  [' + $sp[$i %% 4]) } }; Start-Sleep -Milliseconds 150; $i++ }; Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue"
 ) else (
   echo   [...] Đang tìm %_pos%/%_tot%: %_nm%%CLEANUP_SPIN_ELL%
 )
@@ -297,7 +299,7 @@ if "%_sg%"=="9" call "%LIB%\group_browser.bat" scan
 if "%_sg%"=="10" call "%LIB%\group_os_update.bat" scan
 if "%_has_ps%"=="1" (
   type nul > "%CLEANUP_SPIN_DONE%" 2>nul
-  powershell -NoProfile -NonInteractive -Command "$pf=$env:CLEANUP_SPIN_PID; $n=0; while(-not (Test-Path -LiteralPath $pf) -and $n -lt 20){ Start-Sleep -Milliseconds 100; $n++ }; if(Test-Path -LiteralPath $pf){ $spid=[int](Get-Content -LiteralPath $pf | Select-Object -First 1); try{ Wait-Process -Id $spid -Timeout 3 -ErrorAction Stop }catch{}; if(Get-Process -Id $spid -ErrorAction SilentlyContinue){ try{ Stop-Process -Id $spid -Force -ErrorAction Stop }catch{} } }; $done='  [✓] Đã tìm xong ' + $env:CLEANUP_SPIN_POS + '/' + $env:CLEANUP_SPIN_TOT + ': ' + $env:CLEANUP_SPIN_NM; $pad=[Math]::Max(0, $env:CLEANUP_SPIN_LABEL.Length + 12 - $done.Length); if(-not [Console]::IsOutputRedirected){ try{ $w=[Console]::WindowWidth - 1; if($w -gt 0){ $pad=[Math]::Min($pad, [Math]::Max(0, $w - $done.Length)) } }catch{} }; [Console]::Write([string][char]13 + $done + (' ' * $pad) + [Environment]::NewLine)" 2>nul
+  powershell -NoProfile -NonInteractive -Command "$pf=$env:CLEANUP_SPIN_PID; $n=0; while(-not (Test-Path -LiteralPath $pf) -and $n -lt 20){ Start-Sleep -Milliseconds 100; $n++ }; if(Test-Path -LiteralPath $pf){ $spid=[int](Get-Content -LiteralPath $pf | Select-Object -First 1); try{ Wait-Process -Id $spid -Timeout 3 -ErrorAction Stop }catch{}; if(Get-Process -Id $spid -ErrorAction SilentlyContinue){ try{ Stop-Process -Id $spid -Force -ErrorAction Stop }catch{} } }; $done='  [✓] Đã tìm xong ' + $env:CLEANUP_SPIN_POS + '/' + $env:CLEANUP_SPIN_TOT + ': ' + $env:CLEANUP_SPIN_NM; $pad=[Math]::Max(0, $env:CLEANUP_SPIN_LABEL.Length + 24 - $done.Length); if(-not [Console]::IsOutputRedirected){ try{ $w=[Console]::WindowWidth - 1; if($w -gt 0){ $pad=[Math]::Min($pad, [Math]::Max(0, $w - $done.Length)) } }catch{} }; [Console]::Write([string][char]13 + $done + (' ' * $pad) + [Environment]::NewLine)" 2>nul
 ) else (
   echo   [✓] Đã tìm xong %_pos%/%_tot%: %_nm%
 )
