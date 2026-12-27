@@ -967,6 +967,28 @@ function Get-TrashAllowedSids {
     return $sids
 }
 
+function Test-ProjectDirClassic {
+    param([string]$Path)
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    try {
+        $clean = (Remove-LongPrefix $Path) -replace '\\+$', ''
+        if ($clean.Length -gt $script:ClassicGetItemMaxLen) { return $false }
+        $lp = ConvertTo-LongPath $clean
+        if (-not [IO.Directory]::Exists($lp)) { return $false }
+        foreach ($m in $script:ProjectMarkers) {
+            # Windows PowerShell 5.1 plain Test-Path -LiteralPath sees both file and directory markers
+            # only when the marker's full path length is <= 259 (returns $false at >= 260).
+            $mpClean = [IO.Path]::Combine($clean, $m)
+            if ($mpClean.Length -gt $script:ClassicGetItemMaxLen) { continue }
+            $mp = [IO.Path]::Combine($lp, $m)
+            if ([IO.File]::Exists($mp) -or [IO.Directory]::Exists($mp)) { return $true }
+        }
+        return $false
+    } catch {
+        return $false
+    }
+}
+
 function Test-Group6Or7Allowed {
     param([string]$Candidate, [bool]$AllowProj)
     try {
@@ -978,9 +1000,11 @@ function Test-Group6Or7Allowed {
         $it = Get-ItemSafe $p
         if ($null -eq $it) { return $false }
         if (([int]$it.Attributes -band $script:ReparseFlag) -ne 0) { return $false }
-        $isProjDir = ($it.PSIsContainer -and (Test-ProjectDir $p))
-        if ($isProjDir -and (-not $AllowProj)) { return $false }
-        if ($AllowProj -and (-not $isProjDir)) { return $false }
+        if ($AllowProj) {
+            if (-not ($it.PSIsContainer -and (Test-ProjectDirClassic $p))) { return $false }
+        } else {
+            if ($it.PSIsContainer -and (Test-ProjectDir $p)) { return $false }
+        }
         $name = [IO.Path]::GetFileName($p)
         if ($name -ieq 'desktop.ini') { return $false }
         $sids = $script:TrashSids
