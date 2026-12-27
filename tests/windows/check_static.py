@@ -1541,9 +1541,14 @@ def run_self_test() -> list[str]:
             failures.append("self-test 'engine_mixed_eol' expected mixed line ending error")
 
         f_lf = et / "lf_only.ps1"
-        f_lf.write_bytes(b"# line1\nexit 4\n")
+        f_lf.write_bytes(b"# line1\nif ($group -eq '7' -and $env:CLEANUP_TRASH_PROJ_CONFIRMED -ne '1') { exit 2 }\nexit 4\n")
         if _check_clean_engine(f_lf):
             failures.append(f"positive self-test 'engine_lf_only' unexpectedly failed: {_check_clean_engine(f_lf)}")
+
+        f_noguard = et / "noguard.ps1"
+        f_noguard.write_bytes(b"# missing group 7 guard\r\nexit 4\r\n")
+        if not any("CLEANUP_TRASH_PROJ_CONFIRMED" in e for e in _check_clean_engine(f_noguard)):
+            failures.append("self-test 'engine_no_g7_guard' expected CLEANUP_TRASH_PROJ_CONFIRMED error")
 
     bad_common = (
         'if /i "%_CL%"==":run_clean_engine"\r\n'
@@ -1551,8 +1556,26 @@ def run_self_test() -> list[str]:
         ":clean_group\r\ncall :progress_init 2\r\nexit /b 0\r\n"
     )
     bad_ai = ":clean\r\ncall :progress_init 3\r\nexit /b 0\r\n"
-    wiring_errs = _check_engine_wiring(bad_common, bad_ai)
-    for needle in ("stale clean_counts.txt", "clean_engine.ps1", "CLEANUP_ENGINE_FALLBACK", "group_ai.bat :clean"):
+    bad_trash = (
+        ":clean\r\ncall :progress_init 6\r\nexit /b 0\r\n"
+        ":_clean_one_trash_item\r\nexit /b 0\r\n"
+        ":pm_after_report\r\n"
+        'set "CLEANUP_TRASH_PROJ_CONFIRMED=1"\r\n'
+        "powershell -Command \"if($env:CLEANUP_TRASH_CONFIRM -ceq 'XOA'){ exit 0 }else{ exit 1 }\"\r\n"
+        'set "CLEANUP_PS_GROUP=7"\r\n'
+        'call "%CLEANUP_COMMON%" :progress_init 7\r\n'
+    )
+    wiring_errs = _check_engine_wiring(bad_common, bad_ai, bad_trash)
+    for needle in (
+        "stale clean_counts.txt",
+        "clean_engine.ps1",
+        "CLEANUP_ENGINE_FALLBACK",
+        "group_ai.bat :clean",
+        "group_trash.bat :clean",
+        "group_trash.bat :projects_menu must call :run_clean_engine",
+        "must clear CLEANUP_TRASH_PROJ_CONFIRMED",
+        "only after the XOA confirmation",
+    ):
         if not any(needle.lower() in e.lower() for e in wiring_errs):
             failures.append(f"self-test 'engine_wiring' expected error containing {needle!r}, got {wiring_errs}")
 
@@ -1592,6 +1615,12 @@ def _check_clean_engine(engine_path: Path) -> list[str]:
     no_comments = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
     if not re.search(r"\bexit\s+4\b", no_comments, re.IGNORECASE):
         errs.append(f"{engine_path.name}: must use distinct exit 4 when stopped midway")
+    if not re.search(
+        r"if\s*\(\s*\$group\s+-eq\s+'7'\s+-and\s+\$env:CLEANUP_TRASH_PROJ_CONFIRMED\s+-ne\s+'1'\s*\)\s*\{\s*exit\s+2\s*\}",
+        no_comments,
+        re.IGNORECASE,
+    ):
+        errs.append(f"{engine_path.name}: must refuse group 7 unless CLEANUP_TRASH_PROJ_CONFIRMED is '1' (exit 2)")
     no_str = re.sub(r"'(?:''|[^'])*'", "''", no_comments)
     seen: set[str] = set()
     for m in re.finditer(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_-]*)\b", no_str, re.IGNORECASE):
@@ -1603,7 +1632,7 @@ def _check_clean_engine(engine_path: Path) -> list[str]:
     return errs
 
 
-def _check_engine_wiring(common_text: str, group_ai_text: str) -> list[str]:
+def _check_engine_wiring(common_text: str, group_ai_text: str, group_trash_text: str | None = None) -> list[str]:
     errs: list[str] = []
     if not re.search(r'if\s+/i\s+"%_CL%"==":run_clean_engine"', common_text, re.IGNORECASE):
         errs.append("common.bat dispatch table missing ':run_clean_engine'")
@@ -1635,6 +1664,34 @@ def _check_engine_wiring(common_text: str, group_ai_text: str) -> list[str]:
             errs.append("group_ai.bat :clean must call :run_clean_engine and skip fallback unless CLEANUP_ENGINE_FALLBACK==1")
         if ai_clean.lower().find(":run_clean_engine") > ai_clean.lower().find(":progress_init"):
             errs.append("group_ai.bat :clean must call :run_clean_engine before :progress_init")
+
+    if group_trash_text is not None:
+        tr_clean = _extract_span(group_trash_text, "clean", "_clean_one_trash_item")
+        if tr_clean:
+            if 'call "%CLEANUP_COMMON%" :run_clean_engine'.lower() not in tr_clean.lower() or 'if not "%CLEANUP_ENGINE_FALLBACK%"=="1" exit /b 0' not in tr_clean:
+                errs.append("group_trash.bat :clean must call :run_clean_engine and skip fallback unless CLEANUP_ENGINE_FALLBACK==1")
+            if tr_clean.lower().find(":run_clean_engine") > tr_clean.lower().find(":progress_init"):
+                errs.append("group_trash.bat :clean must call :run_clean_engine before :progress_init")
+            if 'set "CLEANUP_TRASH_PROJ_CONFIRMED=1"' in tr_clean:
+                errs.append("group_trash.bat :clean must not set CLEANUP_TRASH_PROJ_CONFIRMED=1")
+
+        tr_pm = _extract_span(group_trash_text, "pm_after_report", "__no_such_end_label__")
+        if tr_pm:
+            set_idx = tr_pm.find('set "CLEANUP_TRASH_PROJ_CONFIRMED=1"')
+            xoa_idx = tr_pm.find("-ceq 'XOA'")
+            run_idx = tr_pm.lower().find('call "%cleanup_common%" :run_clean_engine')
+            clr_idx = tr_pm.find('set "CLEANUP_TRASH_PROJ_CONFIRMED="')
+            prog_idx = tr_pm.lower().find(":progress_init")
+            if run_idx < 0 or 'if not "%CLEANUP_ENGINE_FALLBACK%"=="1" goto :pm_after_clean' not in tr_pm:
+                errs.append("group_trash.bat :projects_menu must call :run_clean_engine and skip fallback to :pm_after_clean unless CLEANUP_ENGINE_FALLBACK==1")
+            if prog_idx >= 0 and run_idx >= 0 and run_idx > prog_idx:
+                errs.append("group_trash.bat :projects_menu must call :run_clean_engine before :progress_init")
+            if set_idx < 0 or xoa_idx < 0 or set_idx < xoa_idx:
+                errs.append("group_trash.bat :projects_menu must set CLEANUP_TRASH_PROJ_CONFIRMED=1 only after the XOA confirmation")
+            if clr_idx < 0 or (run_idx >= 0 and clr_idx < run_idx):
+                errs.append("group_trash.bat :projects_menu must clear CLEANUP_TRASH_PROJ_CONFIRMED after :run_clean_engine")
+        if group_trash_text.count('CLEANUP_TRASH_PROJ_CONFIRMED=1') != 1:
+            errs.append("group_trash.bat must set CLEANUP_TRASH_PROJ_CONFIRMED=1 in exactly one place (:projects_menu)")
 
     return errs
 
@@ -1699,9 +1756,11 @@ def main() -> int:
         print("PASS: windows/lib/clean_engine.ps1")
 
     group_ai_path = repo_root / "windows" / "lib" / "group_ai.bat"
+    group_trash_path = repo_root / "windows" / "lib" / "group_trash.bat"
     wiring_errs = _check_engine_wiring(
         common_path.read_bytes().decode("utf-8"),
         group_ai_path.read_bytes().decode("utf-8"),
+        group_trash_path.read_bytes().decode("utf-8"),
     )
     if wiring_errs:
         print("FAIL: engine wiring")

@@ -1,9 +1,10 @@
-# clean_engine.ps1 - Fast single-process cleaning engine for groups 2, 3, 4 and 5 (Windows PowerShell 5.1)
+# clean_engine.ps1 - Fast single-process cleaning engine for groups 2, 3, 4, 5, 6 and 7 (Windows PowerShell 5.1)
 # Invoke from a .bat file with this exact line (reads UTF-8 without BOM and avoids -File execution policy issues):
 #   powershell -NoProfile -NonInteractive -Command "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:CLEANUP_ENGINE,[Text.Encoding]::UTF8)))"
 #
 # Input environment variables:
-#   CLEANUP_PS_GROUP       2, 3, 4 or 5 (group 6 trash keeps its existing code)
+#   CLEANUP_PS_GROUP              2, 3, 4, 5, 6 or 7
+#   CLEANUP_TRASH_PROJ_CONFIRMED  Must be '1' for group 7 (set only by group_trash.bat :projects_menu after typing XOA)
 #   CLEANUP_MANIFEST       Path to manifest.tsv (size<TAB>kind<TAB>group<TAB>path)
 #   CLEANUP_DIR            Session temp directory (writes clean_counts.txt and group 3 ai_deleted_mains.txt)
 #   CLEANUP_FREED_FILE     Path to append freed byte sizes for deleted items
@@ -44,6 +45,9 @@ $script:HiddenOrSystemFlag = [int]([IO.FileAttributes]::Hidden -bor [IO.FileAttr
 # Folders whose own path is within the classic limit but contain deeper descendants > 260 are still deleted via \\?\.
 $script:ClassicGetItemMaxLen = 259
 $script:ClassicGetChildItemMaxLen = 257
+# Folders whose own path is near MAX_PATH (235..259) are deleted via cmd.exe's real `rd /s /q` so
+# near-limit and partial-delete behavior matches common.bat :delete_record by construction.
+$script:ClassicRdFallbackMinLen = 235
 
 $script:DelCount = 0
 $script:SkipCount = 0
@@ -63,6 +67,7 @@ $script:ProcStopwatch = $null
 $script:RunningCache = @{}
 $script:LastProgressLen = 0
 $script:PackageRoots = $null
+$script:TrashSids = $null
 
 # ---- Path and safety helpers ----
 function ConvertTo-LongPath {
@@ -940,6 +945,118 @@ function Test-Group5Allowed {
     }
 }
 
+# ---- Groups 6 and 7 allowlist and companion (group_trash.bat :_is_allowed_core, :_delete_companion_i) ----
+function Get-TrashAllowedSids {
+    $sids = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    try {
+        $cur = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        if ($cur -and ($cur -match '^S-\d+(-\d+)+$')) { [void]$sids.Add($cur) }
+    } catch { }
+    if ($env:CLEANUP_ELEVATED -eq '1' -and -not [string]::IsNullOrEmpty($env:USERPROFILE)) {
+        try {
+            $up = Join-Path ([IO.Path]::GetPathRoot($env:USERPROFILE)) 'Users'
+            $pat = $up + '\*'
+            foreach ($pf in (Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue)) {
+                if ($pf.LocalPath -like $pat) {
+                    $s = $pf.SID
+                    if ($s -and ($s -match '^S-\d+(-\d+)+$')) { [void]$sids.Add($s) }
+                }
+            }
+        } catch { }
+    }
+    return $sids
+}
+
+function Test-ProjectDirClassic {
+    param([string]$Path)
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    try {
+        $clean = (Remove-LongPrefix $Path) -replace '\\+$', ''
+        if ($clean.Length -gt $script:ClassicGetItemMaxLen) { return $false }
+        $lp = ConvertTo-LongPath $clean
+        if (-not [IO.Directory]::Exists($lp)) { return $false }
+        foreach ($m in $script:ProjectMarkers) {
+            # Windows PowerShell 5.1 plain Test-Path -LiteralPath sees both file and directory markers
+            # only when the marker's full path length is <= 259 (returns $false at >= 260).
+            $mpClean = [IO.Path]::Combine($clean, $m)
+            if ($mpClean.Length -gt $script:ClassicGetItemMaxLen) { continue }
+            $mp = [IO.Path]::Combine($lp, $m)
+            if ([IO.File]::Exists($mp) -or [IO.Directory]::Exists($mp)) { return $true }
+        }
+        return $false
+    } catch {
+        return $false
+    }
+}
+
+function Test-Group6Or7Allowed {
+    param([string]$Candidate, [bool]$AllowProj)
+    try {
+        if ([string]::IsNullOrEmpty($Candidate)) { return $false }
+        if (Test-HasControlChar $Candidate) { return $false }
+        if (Test-HasParentRef $Candidate) { return $false }
+        $p = $Candidate -replace '\\+$', ''
+        if (-not [IO.Path]::IsPathRooted($p)) { return $false }
+        $it = Get-ItemSafe $p
+        if ($null -eq $it) { return $false }
+        if (([int]$it.Attributes -band $script:ReparseFlag) -ne 0) { return $false }
+        if ($AllowProj) {
+            if (-not ($it.PSIsContainer -and (Test-ProjectDirClassic $p))) { return $false }
+        } else {
+            if ($it.PSIsContainer -and (Test-ProjectDir $p)) { return $false }
+        }
+        $name = [IO.Path]::GetFileName($p)
+        if ($name -ieq 'desktop.ini') { return $false }
+        $sids = $script:TrashSids
+        if ($null -eq $sids -or $sids.Count -eq 0) { return $false }
+        $drives = @()
+        try {
+            $drives = @([IO.DriveInfo]::GetDrives() | Where-Object {
+                $_.IsReady -and ($_.DriveType -eq [IO.DriveType]::Fixed -or $_.DriveType -eq [IO.DriveType]::Removable)
+            })
+        } catch { }
+        $parent = [IO.Path]::GetDirectoryName($p)
+        $matchedRoot = $null
+        foreach ($drv in $drives) {
+            $dr = $drv.RootDirectory.FullName.TrimEnd([char]92)
+            foreach ($sid in $sids) {
+                $root = $dr + '\$Recycle.Bin\' + $sid
+                $ri = Get-ItemSafe $root
+                if ($null -eq $ri) { continue }
+                if (-not $ri.PSIsContainer) { continue }
+                if (([int]$ri.Attributes -band $script:ReparseFlag) -ne 0) { continue }
+                $full = (Remove-LongPrefix $ri.FullName).TrimEnd([char]92)
+                if ($parent -ieq $full) { $matchedRoot = $full; break }
+            }
+            if ($matchedRoot) { break }
+        }
+        if ([string]::IsNullOrEmpty($matchedRoot)) { return $false }
+        return (Test-PathSafe $matchedRoot $Candidate)
+    } catch {
+        return $false
+    }
+}
+
+function Remove-TrashCompanionI {
+    param([string]$Candidate)
+    try {
+        if ([string]::IsNullOrEmpty($Candidate)) { return }
+        $name = [IO.Path]::GetFileName($Candidate)
+        if ($name.Length -lt 2 -or (-not $name.StartsWith('$R', [StringComparison]::OrdinalIgnoreCase))) { return }
+        $dir = [IO.Path]::GetDirectoryName($Candidate)
+        $comp = Join-Path $dir ('$I' + $name.Substring(2))
+        if (Test-ClassicOwnPathTooLong $comp) { return }
+        $ci = Get-ItemSafe $comp
+        if ($null -eq $ci) { return }
+        if ($ci.PSIsContainer) { return }
+        if (([int]$ci.Attributes -band $script:ReparseFlag) -ne 0) { return }
+        if (-not (Test-PathSafe $dir $comp)) { return }
+        [void](Remove-SafeItem '6' 'file' $comp)
+    } catch {
+        # Companion deletion is silent; its failure changes nothing.
+    }
+}
+
 # ---- Safe deletion (common.bat :delete_record) ----
 function Remove-FileNoReadOnly {
     param([string]$LongPath, [switch]$AllowHidden)
@@ -1018,6 +1135,39 @@ function Remove-DirRecursiveSafe {
     return (-not [IO.Directory]::Exists($LongRoot))
 }
 
+function Remove-DirWithCmdRd {
+    param([string]$CleanPath, [string]$LongPath)
+    try {
+        if ([string]::IsNullOrEmpty($CleanPath)) { return $false }
+        if (Test-HasControlChar $CleanPath) { return $false }
+        if ($CleanPath.Contains('"')) { return $false }
+        $sysRoot = [string]$env:SystemRoot
+        if ([string]::IsNullOrEmpty($sysRoot)) { return $false }
+        $cmdExe = Join-Path $sysRoot 'System32\cmd.exe'
+        if (-not [IO.File]::Exists($cmdExe)) { return $false }
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $cmdExe
+        $psi.Arguments = '/d /v:off /c if not exist "%CLEANUP_RD_TARGET%\" (exit /b 1) else (rd /s /q "%CLEANUP_RD_TARGET%" >nul 2>nul)'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.EnvironmentVariables['CLEANUP_RD_TARGET'] = $CleanPath
+
+        $proc = [Diagnostics.Process]::Start($psi)
+        if ($null -eq $proc) { return $false }
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit()
+        [void]$outTask.Result
+        [void]$errTask.Result
+        return ($proc.ExitCode -eq 0 -and -not [IO.Directory]::Exists($LongPath))
+    } catch {
+        return $false
+    }
+}
+
 function Remove-SafeItem {
     param([string]$Group, [string]$Kind, [string]$Candidate)
     try {
@@ -1086,10 +1236,11 @@ function Remove-SafeItem {
             if (-not [IO.File]::Exists($lp) -or [IO.Directory]::Exists($lp)) { return $false }
             return (Remove-FileNoReadOnly $lp)
         } elseif ($Kind -ieq 'dir') {
-            # cmd's `exist "path\"` / `rd /s /q` fails when a directory's own path is >= 259 characters.
             $ownClean = (Remove-LongPrefix $Candidate) -replace '\\+$', ''
-            if ($ownClean.Length -ge $script:ClassicGetItemMaxLen) { return $false }
             if (-not [IO.Directory]::Exists($lp)) { return $false }
+            if ($ownClean.Length -ge $script:ClassicRdFallbackMinLen) {
+                return (Remove-DirWithCmdRd $ownClean $lp)
+            }
             return (Remove-DirRecursiveSafe $lp)
         }
         return $false
@@ -1109,7 +1260,8 @@ try {
     $script:ResultFile = [string]$env:CLEANUP_RESULT_FILE
     $script:ResultActive = ($env:CLEANUP_RESULT_ACTIVE -eq '1' -and -not [string]::IsNullOrEmpty($script:ResultFile))
 
-    if (@('2', '3', '4', '5') -notcontains $group) { exit 2 }
+    if (@('2', '3', '4', '5', '6', '7') -notcontains $group) { exit 2 }
+    if ($group -eq '7' -and $env:CLEANUP_TRASH_PROJ_CONFIRMED -ne '1') { exit 2 }
     if ([string]::IsNullOrEmpty($manifest) -or [string]::IsNullOrEmpty($cleanupDir) -or [string]::IsNullOrEmpty($script:FreedFile)) { exit 2 }
     if (-not [IO.Directory]::Exists($cleanupDir)) { exit 2 }
 
@@ -1153,6 +1305,14 @@ try {
     if ($group -eq '5') {
         try {
             $script:PackageRoots = @(Get-PackageRoots)
+        } catch {
+            exit 3
+        }
+    }
+
+    if ($group -eq '6' -or $group -eq '7') {
+        try {
+            $script:TrashSids = Get-TrashAllowedSids
         } catch {
             exit 3
         }
@@ -1235,6 +1395,8 @@ try {
                 '2' { $allowed = Test-Group2Allowed $cand }
                 '4' { $allowed = Test-Group4Allowed $cand }
                 '5' { $allowed = Test-Group5Allowed $cand }
+                '6' { $allowed = Test-Group6Or7Allowed $cand $false }
+                '7' { $allowed = Test-Group6Or7Allowed $cand $true }
             }
             if (-not $allowed) {
                 $script:SkipCount++
@@ -1256,6 +1418,9 @@ try {
             $script:DelCount++
             [void](Write-CountsFile)
             Write-ResultLine '  [ĐÃ XÓA] ' $cand
+            if ($group -eq '6' -or $group -eq '7') {
+                Remove-TrashCompanionI $cand
+            }
         } catch {
             $script:ErrCount++
             [void](Write-CountsFile)
