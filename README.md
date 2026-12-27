@@ -50,15 +50,24 @@ Công cụ cần thư mục thư viện đi kèm (`sh/lib` hoặc `windows/lib`)
   mkdir -p ~/cleanup-disk && curl -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/cleanup-disk && bash ~/cleanup-disk/cleanup.sh
   ```
 
-- **Windows (dùng Command Prompt `cmd.exe`, không phải PowerShell; Windows 10 1803+ có sẵn `curl.exe` và `tar.exe`):**
+- **Windows — PowerShell trong Windows Terminal (khuyến nghị; chạy được trên Windows PowerShell 5.1 và PowerShell 7, Windows 10 1803+ có sẵn `curl.exe` và `tar.exe`):**
+  ```powershell
+  $d="$env:USERPROFILE\cleanup-disk"; md $d -Force | Out-Null; curl.exe -fsSL -o "$d\main.tar.gz" "https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz"; if ($?) { & "$env:SystemRoot\System32\tar.exe" -xzf "$d\main.tar.gz" --strip-components=1 -C $d; if ($?) { & "$d\cleanup.bat" } }
+  ```
+
+- **Windows — Command Prompt (`cmd.exe`):**
   ```bat
   md "%USERPROFILE%\cleanup-disk" 2>nul & curl.exe -fsSL https://github.com/tungnt1405/cleanup_disk/archive/refs/heads/main.tar.gz | tar.exe -xzf - --strip-components=1 -C "%USERPROFILE%\cleanup-disk" && "%USERPROFILE%\cleanup-disk\cleanup.bat"
   ```
-  Nếu `curl.exe` báo lỗi mà menu vẫn hiện ra thì đó là bản cũ đã tải trước đó: hãy chọn `12` để thoát, kiểm tra mạng rồi chạy lại lệnh.
+  Nếu `curl.exe` báo lỗi mà menu vẫn hiện ra thì đó là bản cũ đã tải trước đó: hãy chọn `12` để thoát, kiểm tra mạng rồi chạy lại lệnh. (Lưu ý này chỉ áp dụng cho lệnh `cmd.exe`; lệnh PowerShell ở trên tự dừng khi tải lỗi.)
+  Nếu chữ tiếng Việt bị lỗi font trong cửa sổ Command Prompt cũ, hãy dùng Windows Terminal, hoặc mở Properties > Font và đổi font sang `Consolas` hoặc `Cascadia Mono` (thường sẽ khắc phục được).
 
-- **Đọc mã nguồn trước khi chạy (khuyến nghị):** bỏ phần `&& ...` cuối cùng để chỉ tải về, đọc qua mã nguồn trong thư mục `cleanup-disk`, rồi tự chạy `bash ~/cleanup-disk/cleanup.sh` (Linux/macOS) hoặc `"%USERPROFILE%\cleanup-disk\cleanup.bat"` (Windows).
-- **Truyền tùy chọn:** nối thêm vào cuối lệnh, ví dụ `--ai-days 30`.
-- **Quyền Administrator (Windows):** với các mục cần quyền quản trị, hãy mở Command Prompt bằng "Run as administrator" trước khi dán lệnh.
+- **Đọc mã nguồn trước khi chạy (khuyến nghị):**
+  - Linux / macOS và `cmd.exe`: bỏ phần `&& ...` cuối cùng để chỉ tải về.
+  - PowerShell: bỏ khối `if ($?) { & "$d\cleanup.bat" }` cuối cùng để chỉ tải về.
+  - Đọc qua mã nguồn trong thư mục `cleanup-disk`, rồi tự chạy `bash ~/cleanup-disk/cleanup.sh` (Linux/macOS), `& "$env:USERPROFILE\cleanup-disk\cleanup.bat"` (PowerShell) hoặc `"%USERPROFILE%\cleanup-disk\cleanup.bat"` (`cmd.exe`).
+- **Truyền tùy chọn:** với Linux/macOS và `cmd.exe`, nối thêm vào cuối lệnh, ví dụ `--ai-days 30`. Với PowerShell, đặt ngay sau `cleanup.bat"` ở bên trong ngoặc nhọn (ví dụ `{ & "$d\cleanup.bat" --ai-days 30 }`), không đặt ở cuối dòng.
+- **Quyền Administrator (Windows):** với các mục cần quyền quản trị, hãy mở Terminal (Admin), hoặc Command Prompt bằng "Run as administrator", trước khi dán lệnh.
 - **Cập nhật:** chạy lại lệnh trên để tải bản mới nhất đè lên bản cũ.
 - **Gỡ bỏ:** xóa thư mục `~/cleanup-disk` (Linux/macOS) hoặc `%USERPROFILE%\cleanup-disk` (Windows) và xóa thư mục báo cáo đã lưu (bằng phím `R` trong menu hoặc xóa thủ công theo bảng bên dưới).
 
