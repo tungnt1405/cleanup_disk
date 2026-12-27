@@ -38,6 +38,12 @@ $script:RecentExcluded = @('f01b4d95cf55d32a.automaticDestinations-ms', '5f7b5f1
 $script:ExcludedUserRe = '^(?i)(Public|Default|Default User|All Users|Shared)$'
 $script:ReparseFlag = [int][IO.FileAttributes]::ReparsePoint
 $script:HiddenOrSystemFlag = [int]([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)
+# Classic Windows PowerShell 5.1 path-length limits (measured empirically without \\?\ prefix):
+# - Get-Item -Force -LiteralPath: succeeds for files and folders with Length <= 259; returns $null at >= 260.
+# - Get-ChildItem -Force -LiteralPath (used by group 4 empty-dir check): succeeds for Length <= 257; throws at >= 258.
+# Folders whose own path is within the classic limit but contain deeper descendants > 260 are still deleted via \\?\.
+$script:ClassicGetItemMaxLen = 259
+$script:ClassicGetChildItemMaxLen = 257
 
 $script:DelCount = 0
 $script:SkipCount = 0
@@ -88,6 +94,14 @@ function Test-HasParentRef {
     param([string]$Path)
     if ([string]::IsNullOrEmpty($Path)) { return $true }
     return ($Path -match '(^|[\\/])\.\.([\\/]|$)')
+}
+
+function Test-ClassicOwnPathTooLong {
+    param([string]$Path, [switch]$IsDirForChildList)
+    if ([string]::IsNullOrEmpty($Path)) { return $true }
+    $clean = (Remove-LongPrefix $Path) -replace '\\+$', ''
+    if ($IsDirForChildList -and $clean.Length -gt $script:ClassicGetChildItemMaxLen) { return $true }
+    return ($clean.Length -gt $script:ClassicGetItemMaxLen)
 }
 
 function Get-ItemSafe {
@@ -798,6 +812,7 @@ function Test-Group4Allowed {
         if ($null -eq $it -or (([int]$it.Attributes -band $script:ReparseFlag) -ne 0)) { return $false }
         $now = Get-Date
         if ($it.PSIsContainer) {
+            if (Test-ClassicOwnPathTooLong $p -IsDirForChildList) { return $false }
             $kids = @(Get-ChildItemsSafe $p)
             if ($kids.Count -ne 0) { return $false }
             if ($it.LastWriteTime -ge $now.AddHours(-24)) { return $false }
@@ -1154,6 +1169,13 @@ try {
                     continue
                 }
 
+                if (Test-ClassicOwnPathTooLong $cand) {
+                    $script:SkipCount++
+                    [void](Write-CountsFile)
+                    Write-ResultLine '  [BỎ QUA] ' $cand
+                    continue
+                }
+
                 $scStatus = Test-Group3Sidecar $cand
                 if ($scStatus -eq 'skip') {
                     $script:SkipCount++
@@ -1189,6 +1211,13 @@ try {
                 $script:DelCount++
                 [void](Write-CountsFile)
                 Write-ResultLine '  [ĐÃ XÓA] ' $cand
+                continue
+            }
+
+            if (Test-ClassicOwnPathTooLong $cand) {
+                $script:SkipCount++
+                [void](Write-CountsFile)
+                Write-ResultLine '  [BỎ QUA] ' $cand
                 continue
             }
 
