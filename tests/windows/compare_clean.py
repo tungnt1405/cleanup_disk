@@ -1752,6 +1752,79 @@ def build_g3_path_limits(b: Builder) -> dict:
     return {}
 
 
+BORDER_DIR_LENS = (240, 244, 245, 246, 247, 248, 249, 250, 254, 255, 256, 257, 258, 259)
+BORDER_DIR_LENS_A = (240, 244, 245, 246, 247, 248, 249, 250)
+BORDER_DIR_LENS_B = (254, 255, 256, 257, 258, 259)
+
+
+def _populate_nonempty_border_dir(
+    b: Builder,
+    phys_dir: str,
+    variant: str,
+    *,
+    mtime: float | None = None,
+    is_project: bool = False,
+) -> None:
+    b.make_dir(phys_dir, mtime=mtime)
+    if variant == "short":
+        b.write_file(os.path.join(phys_dir, "a.txt"), b"s", mtime=mtime)
+    elif variant == "long":
+        b.write_file(os.path.join(phys_dir, "l" * 40 + ".txt"), b"l", mtime=mtime)
+    elif variant == "sub":
+        sub = os.path.join(phys_dir, "sub")
+        b.make_dir(sub, mtime=mtime)
+        b.write_file(os.path.join(sub, "f.txt"), b"sub", mtime=mtime)
+    else:
+        raise ValueError(variant)
+    if is_project:
+        b.write_file(os.path.join(phys_dir, "package.json"), b"{}", mtime=mtime)
+
+
+def _build_std_dir_borders(group: str) -> Callable[[Builder], dict]:
+    def build(b: Builder) -> dict:
+        old = b.age_old(7)
+        if group == "2":
+            parent = str(b.temp)
+        elif group == "3":
+            parent = str(b.user / ".claude" / "logs")
+            b.make_dir(parent, mtime=old)
+        elif group == "5":
+            parent = str(b.local / "npm-cache" / "_cacache")
+            b.make_dir(parent, mtime=old)
+        else:
+            raise ValueError(group)
+        for target in BORDER_DIR_LENS:
+            for tag, variant in (("s", "short"), ("l", "long"), ("u", "sub")):
+                name = _name_for_path_length(parent, target, f"b{target}{tag}_")
+                d = os.path.join(parent, name)
+                if len(d) != target:
+                    raise RuntimeError(f"bad border dir length {len(d)} != {target}")
+                _populate_nonempty_border_dir(b, d, variant, mtime=old)
+                b.add(d, "dir", group)
+        return {}
+
+    return build
+
+
+def _build_trash_dir_borders(group: str, lengths: tuple[int, ...]) -> Callable[[Builder], dict]:
+    def build(b: Builder) -> dict:
+        phys, raw = _trash_paths(b)
+        is_proj = group == "7"
+        for target in lengths:
+            for tag, variant in (("s", "short"), ("l", "long"), ("u", "sub")):
+                dname = _name_for_path_length(raw, target, f"$Rb{target}{tag}_")
+                iname = "$I" + dname[2:]
+                if len(f"{raw}\\{dname}") != target:
+                    raise RuntimeError(f"bad trash border dir length {len(raw) + 1 + len(dname)} != {target}")
+                dp = os.path.join(phys, dname)
+                _populate_nonempty_border_dir(b, dp, variant, is_project=is_proj)
+                b.add(dp, "dir", group, raw=f"{raw}\\{dname}")
+                _trash_add_companion(b, phys, iname, b"border meta")
+        return {}
+
+    return build
+
+
 CASES: list[CaseDef] = [
     CaseDef("g3_many_items", "3", "group_ai.bat", build_g3_many_items),
     CaseDef("g3_percent_caret", "3", "group_ai.bat", build_g3_percent_caret, explicit="percent_caret"),
@@ -1827,6 +1900,49 @@ CASES: list[CaseDef] = [
         subst_subdir="trash_drive",
         entry_point="projects_menu",
         stdin_data=b"\r\n",
+        is_trash=True,
+    ),
+    CaseDef("g2_dir_borders", "2", "group_system.bat", _build_std_dir_borders("2")),
+    CaseDef("g3_dir_borders", "3", "group_ai.bat", _build_std_dir_borders("3")),
+    CaseDef("g5_dir_borders", "5", "group_packages.bat", _build_std_dir_borders("5")),
+    CaseDef(
+        "g6_dir_borders_a",
+        "6",
+        "group_trash.bat",
+        _build_trash_dir_borders("6", BORDER_DIR_LENS_A),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g6_dir_borders_b",
+        "6",
+        "group_trash.bat",
+        _build_trash_dir_borders("6", BORDER_DIR_LENS_B),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g7_dir_borders_a",
+        "7",
+        "group_trash.bat",
+        _build_trash_dir_borders("7", BORDER_DIR_LENS_A),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        entry_point="projects_menu",
+        stdin_data=b"XOA\r\n",
+        is_trash=True,
+    ),
+    CaseDef(
+        "g7_dir_borders_b",
+        "7",
+        "group_trash.bat",
+        _build_trash_dir_borders("7", BORDER_DIR_LENS_B),
+        use_subst=True,
+        subst_subdir="trash_drive",
+        entry_point="projects_menu",
+        stdin_data=b"XOA\r\n",
         is_trash=True,
     ),
 ]
@@ -2958,12 +3074,105 @@ def _validate_explicit_control_char(
     return diffs
 
 
+def _validate_explicit_both_engine_percent_caret(
+    old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+) -> list[str]:
+    """Both sides have the group 3 engine: require exact equality and new behavior on both."""
+    diffs = list(compare_side_results(old, new))
+
+    def fail(msg: str) -> None:
+        diffs.append(f"explicit both-engine mismatch: {msg}")
+
+    entries = [e for e in b_new.entries if e.group == "3"]
+    if not entries:
+        fail("no group 3 entries in fixture")
+        return diffs
+    rels = [os.path.relpath(e.path, b_new.sb).replace("\\", "/") for e in entries]
+    exp_counts = {"DEL": str(len(rels)), "SKIP": "0", "ERR": "0"}
+    exp_freed = [str(e.size) for e in entries]
+    total_size = sum(e.size for e in entries)
+    exp_lines = ["  [ĐÃ XÓA] " + normalize_text(e.path, b_new.sb) for e in entries]
+    exp_footer = "Đã giải phóng: " + _format_bytes_expected(total_size)
+
+    for label, res in (("old", old), ("new", new)):
+        if res.returncode != 0:
+            fail(f"{label} return code {res.returncode}, expected 0")
+        for rel in rels:
+            if rel in res.tree:
+                fail(f"{label} did not delete {rel!r}")
+        if res.counts != exp_counts:
+            fail(f"{label} counts {res.counts}, expected {exp_counts}")
+        if res.freed_status != "file" or res.freed_lines != exp_freed:
+            fail(f"{label} freed file ({res.freed_status}, {res.freed_lines}), expected {exp_freed}")
+        if res.result_status != "file":
+            fail(f"{label} result status {res.result_status!r}, expected 'file'")
+            continue
+        lines = res.result_norm.split("\n")
+        item_lines = [ln for ln in lines if ln.startswith("  [")]
+        if item_lines != exp_lines:
+            fail(f"{label} result item lines {item_lines!r}, expected {exp_lines!r}")
+        footers = [ln for ln in lines if ln.startswith("Đã giải phóng:")]
+        if footers != [exp_footer]:
+            fail(f"{label} freed footer {footers!r}, expected {[exp_footer]!r}")
+    return diffs
+
+
+def _validate_explicit_both_engine_control_char(
+    old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+) -> list[str]:
+    """Both sides have the group 3 engine: require exact equality and '?' sanitization on both."""
+    diffs = list(compare_side_results(old, new))
+
+    def fail(msg: str) -> None:
+        diffs.append(f"explicit both-engine mismatch: {msg}")
+
+    entries = [e for e in b_new.entries if e.group == "3"]
+    if len(entries) != 1:
+        fail(f"expected exactly one manifest item, got {len(entries)}")
+        return diffs
+    entry = entries[0]
+    rel = os.path.relpath(entry.path, b_new.sb).replace("\\", "/")
+    exp_counts = {"DEL": "0", "SKIP": "1", "ERR": "0"}
+    norm_path = "<SANDBOX>\\" + os.path.relpath(entry.path, b_new.sb)
+    exp_line = "  [BỎ QUA] " + norm_path.replace(chr(0x7F), "?")
+
+    for label, res in (("old", old), ("new", new)):
+        if res.returncode != 0:
+            fail(f"{label} return code {res.returncode}, expected 0")
+        if rel not in res.tree:
+            fail(f"{label} did not keep {rel!r}")
+        if res.counts != exp_counts:
+            fail(f"{label} counts {res.counts}, expected {exp_counts}")
+        if res.freed_status != "file" or res.freed_lines != []:
+            fail(f"{label} freed file ({res.freed_status}, {res.freed_lines}), expected empty")
+        if res.result_status != "file":
+            fail(f"{label} result status {res.result_status!r}, expected 'file'")
+            continue
+        lines = res.result_norm.split("\n")
+        item_idx = [i for i, ln in enumerate(lines) if ln.startswith("  [")]
+        if item_idx != [3]:
+            fail(f"{label} result item line positions {item_idx}, expected [3]")
+        elif lines[3] != exp_line:
+            fail(f"{label} result line {lines[3]!r}, expected {exp_line!r}")
+    return diffs
+
+
 def validate_explicit(
-    kind: str, old: SideResult, new: SideResult, b_old: Builder, b_new: Builder
+    kind: str,
+    old: SideResult,
+    new: SideResult,
+    b_old: Builder,
+    b_new: Builder,
+    *,
+    both_engine: bool = False,
 ) -> list[str]:
     if kind == "percent_caret":
+        if both_engine:
+            return _validate_explicit_both_engine_percent_caret(old, new, b_old, b_new)
         return _validate_explicit_percent_caret(old, new, b_old, b_new)
     if kind == "control_char":
+        if both_engine:
+            return _validate_explicit_both_engine_control_char(old, new, b_old, b_new)
         return _validate_explicit_control_char(old, new, b_old, b_new)
     raise RuntimeError(f"unknown explicit expectation kind: {kind}")
 
@@ -3089,7 +3298,14 @@ def run_case(
         if explicit_mode == "same":
             diffs = compare_side_results(old_res, new_res)
             return CaseOutcome(case.name, diffs=diffs)
-        errs = validate_explicit(case.explicit, old_res, new_res, b_old, b_new)
+        errs = validate_explicit(
+            case.explicit,
+            old_res,
+            new_res,
+            b_old,
+            b_new,
+            both_engine=(explicit_mode == "both_engine"),
+        )
         return CaseOutcome(case.name, diffs=errs, explicit_checked=True)
     diffs = compare_side_results(old_res, new_res)
     return CaseOutcome(case.name, diffs=diffs)
@@ -3154,7 +3370,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--old", help="old windows/lib directory")
     parser.add_argument("--old-ref", help="git ref to extract instead of --old")
     parser.add_argument("--new", required=True, help="new windows/lib directory")
-    parser.add_argument("--case", help="run only this case")
+    parser.add_argument("--case", action="append", help="run only this case (repeatable)")
     parser.add_argument("--keep", action="store_true", help="keep temporary sandboxes")
     parser.add_argument(
         "--force-fallback",
@@ -3228,21 +3444,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Patched running-app controls: old({patches['old']}); new({patches['new']})", flush=True)
         if args.force_fallback:
             explicit_mode = "same"
-        elif lib_has_engine(libs["new"]):
-            explicit_mode = "expect_engine_diff"
         else:
-            explicit_mode = "not_applicable"
+            old_has_g3_engine = lib_supports_engine_for_group(libs["old"], "3")
+            new_has_g3_engine = lib_supports_engine_for_group(libs["new"], "3")
+            if old_has_g3_engine and new_has_g3_engine:
+                explicit_mode = "both_engine"
+            elif new_has_g3_engine:
+                explicit_mode = "expect_engine_diff"
+            else:
+                explicit_mode = "not_applicable"
         print(f"Explicit-difference mode: {explicit_mode}", flush=True)
 
         selected = CASES
         if args.case:
-            selected = [c for c in CASES if c.name == args.case]
-            if not selected:
+            want = set(args.case)
+            known = {c.name for c in CASES}
+            unknown = [n for n in args.case if n not in known]
+            if unknown:
                 names = ", ".join(c.name for c in CASES)
-                fatal_reason = f"unknown case {args.case!r}"
-                print(f"ERROR: unknown case {args.case!r}. Available: {names}", file=sys.stderr)
+                fatal_reason = f"unknown case {unknown!r}"
+                print(f"ERROR: unknown case {unknown!r}. Available: {names}", file=sys.stderr)
                 exit_code = 2
                 return 2
+            selected = [c for c in CASES if c.name in want]
         print(f"Running {len(selected)} case(s)...", flush=True)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
