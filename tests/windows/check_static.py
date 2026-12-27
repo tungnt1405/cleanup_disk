@@ -4,7 +4,7 @@
 Checks:
 - UTF-8 without BOM
 - CRLF line endings only (no bare LF or bare CR)
-- Physical line length <= 7800 characters
+- Physical line length <= 7800 characters and expanded PowerShell command length <= 8191
 - Every `goto` / `call :label` target exists in the same file
 - Every `call "...common.bat" :label` exists in common.bat's dispatch table
 - Inside each `powershell ... -Command "..."` body:
@@ -20,6 +20,7 @@ Checks:
 - No `if errorlevel` or `%errorlevel%` directly after `set /p`
 - No empty tab field emitted in `group_trash.bat` (for /f delimiter safety)
 - No Firefox cache path under APPDATA / `$R`
+- group_system.bat scan and allowlist stay aligned for recents, profile caches, WER, and elevated Prefetch
 - Every caller of `:is_busy` / `:is_running` checks exact `%errorlevel% == "10"`
 - No unpaired `%` on any non-comment line (after removing `%%`, argument refs, and `%VAR%` refs)
 - Built-in self-test verifying the checker fails on deliberately broken copies
@@ -35,6 +36,8 @@ import tempfile
 from pathlib import Path
 
 MAX_LINE_LEN = 7800
+MAX_EXPANDED_CMD_LEN = 8191
+MAX_EXPANDED_PATH_LEN = 260
 
 EXPECTED_MENU_LINES = [
     "echo   1. Xem trước dung lượng có thể dọn",
@@ -275,6 +278,18 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
         if not code:
             continue
 
+        if re.search(r"\bpowershell\b.*-Command\b", code, re.IGNORECASE):
+            expanded = re.sub(
+                r"%[A-Za-z_][A-Za-z0-9_.()-]*%",
+                "x" * MAX_EXPANDED_PATH_LEN,
+                code,
+            )
+            if len(expanded) > MAX_EXPANDED_CMD_LEN:
+                errors.append(
+                    f"line {lineno}: worst-case expanded command length {len(expanded)} "
+                    f"exceeds {MAX_EXPANDED_CMD_LEN}"
+                )
+
         # No browser paths allowed in group_system.bat or group_zero.bat
         if path.name.lower() in {"group_system.bat", "group_zero.bat"}:
             if BROWSER_PATH_RE.search(code):
@@ -345,6 +360,9 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
         errors.extend(_check_os_update_finally(text))
         if path.parent.name.lower() == "lib" and ":print_permission_help dọn" not in text:
             errors.append("group_os_update.bat must call ':print_permission_help dọn' when not elevated")
+
+    if path.name.lower() == "group_system.bat":
+        errors.extend(_check_group_system_contract(text))
 
     if path.name.lower() == "report.bat":
         for lineno, line in enumerate(lines, start=1):
@@ -549,6 +567,193 @@ def _check_os_update_finally(text: str) -> list[str]:
     return errs
 
 
+def _powershell_body_for_label(text: str, label: str) -> str:
+    block = _extract_label_block(text, label)
+    for line in block.splitlines():
+        if re.search(r"\bpowershell\b.*-Command\b", line, re.IGNORECASE):
+            bodies, _ = _find_ps_commands(line)
+            if bodies:
+                return bodies[0]
+    return ""
+
+
+def _ps_matching_brace(body: str, open_index: int) -> int | None:
+    depth = 0
+    in_single = False
+    i = open_index
+    while i < len(body):
+        ch = body[i]
+        if in_single:
+            if ch == "'":
+                if i + 1 < len(body) and body[i + 1] == "'":
+                    i += 2
+                    continue
+                in_single = False
+        elif ch == "'":
+            in_single = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _inside_elevated_block(body: str, required: str) -> bool:
+    elevated = re.compile(r"if\s*\(\s*\$env:CLEANUP_ELEVATED\s+-eq\s+'1'\s*\)\s*\{", re.IGNORECASE)
+    for match in elevated.finditer(body):
+        open_index = body.find("{", match.start(), match.end())
+        close_index = _ps_matching_brace(body, open_index)
+        if close_index is not None and re.search(required, body[open_index + 1 : close_index], re.IGNORECASE):
+            return True
+    return False
+
+
+def _check_group_system_contract(text: str) -> list[str]:
+    errs: list[str] = []
+    scan = _powershell_body_for_label(text, "scan")
+    allowed = _powershell_body_for_label(text, "is_allowed")
+    if not scan:
+        return ["group_system.bat :scan PowerShell command is missing"]
+    if not allowed:
+        return ["group_system.bat :is_allowed PowerShell command is missing"]
+
+    requirements = {
+        ":scan": (
+            (r"Pat\s+\$rec\s+0\s+'\*\.lnk'\s+\$true", "Recent .lnk entries"),
+            (
+                r"\$auto\s*=\s*Join-Path\s+\$rec\s+'AutomaticDestinations';\s*"
+                r"Pat\s+\$auto\s+0\s+'\*\.automaticDestinations-ms'\s+\$true\s+"
+                r"@\('f01b4d95cf55d32a\.automaticDestinations-ms','5f7b5f1e01b83767\.automaticDestinations-ms'\)",
+                "AutomaticDestinations with both Quick Access exclusions",
+            ),
+            (
+                r"\$office\s*=\s*Join-Path\s+\$R\s+'Microsoft\\Office\\Recent';\s*"
+                r"Pat\s+\$office\s+0\s+'\*\.lnk'\s+\$true;\s*"
+                r"Pat\s+\$office\s+0\s+'\*\.url'\s+\$true",
+                "Office Recent .lnk and .url files",
+            ),
+            (
+                r"Pat\s+\(Join-Path\s+\$L\s+'Microsoft\\Windows\\Explorer'\)\s+0\s+'iconcache_\*\.db'\s+\$true",
+                "iconcache_*.db files",
+            ),
+            (r"Kids\s+\(Join-Path\s+\$L\s+'Microsoft\\Windows\\WER\\ReportArchive'\)\s+7", "profile WER ReportArchive"),
+            (r"Kids\s+\(Join-Path\s+\$L\s+'Microsoft\\Windows\\WER\\ReportQueue'\)\s+7", "profile WER ReportQueue"),
+            (r"Kids\s+\(Join-Path\s+\$L\s+'D3DSCache'\)\s+7", "profile D3DSCache"),
+            (r"Pat\s+\(Join-Path\s+\$env:SystemRoot\s+'Prefetch'\)\s+7\s+'\*\.pf'\s+\$true", "Prefetch .pf files"),
+        ),
+        ":is_allowed": (
+            (
+                r"\$rec\s*=\s*Join-Path\s+\$R\s+'Microsoft\\Windows\\Recent';\s*"
+                r"if\(\$parent\s+-ieq\s+\$rec\)\{\s*if\(-not\s+\$isDir\s+-and\s+\$name\s+-like\s+'\*\.lnk'\)",
+                "Recent .lnk allowlist",
+            ),
+            (
+                r"\$auto\s*=\s*Join-Path\s+\$rec\s+'AutomaticDestinations';\s*"
+                r"if\(\$parent\s+-ieq\s+\$auto\)\{\s*if\(-not\s+\$isDir\s+-and\s+"
+                r"\$name\s+-like\s+'\*\.automaticDestinations-ms'\s+-and\s+"
+                r"-not\s+\(@\('f01b4d95cf55d32a\.automaticDestinations-ms','5f7b5f1e01b83767\.automaticDestinations-ms'\)\s+-contains\s+\$name\)\)",
+                "AutomaticDestinations allowlist with both Quick Access exclusions",
+            ),
+            (
+                r"\$office\s*=\s*Join-Path\s+\$R\s+'Microsoft\\Office\\Recent';\s*"
+                r"if\(\$parent\s+-ieq\s+\$office\)\{\s*if\(-not\s+\$isDir\s+-and\s+"
+                r"\(\$name\s+-like\s+'\*\.lnk'\s+-or\s+\$name\s+-like\s+'\*\.url'\)\)",
+                "Office Recent .lnk and .url allowlist",
+            ),
+            (r"\$name\s+-like\s+'iconcache_\*\.db'", "iconcache_*.db allowlist"),
+            (
+                r"CheckUnder\s+\(Join-Path\s+\$L\s+'Microsoft\\Windows\\WER\\ReportArchive'\)\s+7",
+                "profile WER ReportArchive allowlist",
+            ),
+            (
+                r"CheckUnder\s+\(Join-Path\s+\$L\s+'Microsoft\\Windows\\WER\\ReportQueue'\)\s+7",
+                "profile WER ReportQueue allowlist",
+            ),
+            (r"CheckUnder\s+\(Join-Path\s+\$L\s+'D3DSCache'\)\s+7", "profile D3DSCache allowlist"),
+            (
+                r"\$pf\s*=\s*Join-Path\s+\(\$env:SystemRoot\)\s+'Prefetch';\s*"
+                r"if\(\$parent\s+-ieq\s+\$pf\s+-and\s+-not\s+\$isDir\s+-and\s+\$name\s+-like\s+'\*\.pf'\)\s*"
+                r"\{\s*if\(AgeOk\s+7\)\{\s*Emit\s+\$pf\s*\}\s*\}",
+                "Prefetch .pf allowlist",
+            ),
+        ),
+    }
+    for section, body, checks in ((":scan", scan, requirements[":scan"]), (":is_allowed", allowed, requirements[":is_allowed"])):
+        for pattern, description in checks:
+            if not re.search(pattern, body, re.IGNORECASE):
+                errs.append(f"group_system.bat {section} missing {description}")
+        if re.search(r"CustomDestinations", body, re.IGNORECASE):
+            errs.append(f"group_system.bat {section} must not select CustomDestinations")
+
+    if not _inside_elevated_block(scan, r"Pat\s+\(Join-Path\s+\$env:SystemRoot\s+'Prefetch'\)"):
+        errs.append("group_system.bat :scan must scan Prefetch only inside CLEANUP_ELEVATED")
+    if not _inside_elevated_block(allowed, r"\$pf\s*=\s*Join-Path\s+\(\$env:SystemRoot\)\s+'Prefetch'"):
+        errs.append("group_system.bat :is_allowed must allow Prefetch only inside CLEANUP_ELEVATED")
+    return errs
+
+
+def _self_test_group_system_contract() -> list[str]:
+    source = Path(__file__).resolve().parents[2] / "windows" / "lib" / "group_system.bat"
+    if not source.is_file():
+        return ["self-test 'group_system_contract' could not read group_system.bat"]
+    original = source.read_text(encoding="utf-8")
+    exclusions = ("f01b4d95cf55d32a.automaticDestinations-ms", "5f7b5f1e01b83767.automaticDestinations-ms")
+    cases: list[tuple[str, str, str, str]] = [
+        ("scan AutomaticDestinations", "$auto=Join-Path $rec 'AutomaticDestinations'", "", "AutomaticDestinations"),
+        ("allow AutomaticDestinations", "$auto=Join-Path $rec 'AutomaticDestinations'", "", "AutomaticDestinations"),
+        ("scan excludes Quick Access file 1", exclusions[0], "", "Quick Access exclusions"),
+        ("scan excludes Quick Access file 2", exclusions[1], "", "Quick Access exclusions"),
+        ("allow excludes Quick Access file 1", exclusions[0], "", "Quick Access exclusions"),
+        ("allow excludes Quick Access file 2", exclusions[1], "", "Quick Access exclusions"),
+        ("scan Office Recent", "$office=Join-Path $R 'Microsoft\\Office\\Recent'", "", "Office Recent"),
+        ("allow Office Recent", "$office=Join-Path $R 'Microsoft\\Office\\Recent'", "", "Office Recent"),
+        ("scan Office .lnk", "Pat $office 0 '*.lnk' $true", "", "Office Recent"),
+        ("scan Office .url", "Pat $office 0 '*.url' $true", "", "Office Recent"),
+        ("allow Office extensions", "$name -like '*.lnk' -or $name -like '*.url'", "$name -like '*.lnk'", "Office Recent"),
+        ("scan iconcache", "iconcache_*.db", "", "iconcache_*.db"),
+        ("allow iconcache", "iconcache_*.db", "", "iconcache_*.db"),
+        ("scan profile WER ReportArchive", "Kids (Join-Path $L 'Microsoft\\Windows\\WER\\ReportArchive') 7", "", "profile WER ReportArchive"),
+        ("allow profile WER ReportArchive", "CheckUnder (Join-Path $L 'Microsoft\\Windows\\WER\\ReportArchive') 7", "", "profile WER ReportArchive"),
+        ("scan profile WER ReportQueue", "Kids (Join-Path $L 'Microsoft\\Windows\\WER\\ReportQueue') 7", "", "profile WER ReportQueue"),
+        ("allow profile WER ReportQueue", "CheckUnder (Join-Path $L 'Microsoft\\Windows\\WER\\ReportQueue') 7", "", "profile WER ReportQueue"),
+        ("scan D3DSCache", "Kids (Join-Path $L 'D3DSCache') 7", "", "profile D3DSCache"),
+        ("allow D3DSCache", "CheckUnder (Join-Path $L 'D3DSCache') 7", "", "profile D3DSCache"),
+        ("scan Prefetch pattern", "Pat (Join-Path $env:SystemRoot 'Prefetch') 7 '*.pf' $true", "", "Prefetch .pf files"),
+        ("allow Prefetch pattern", "$name -like '*.pf'", "", "Prefetch .pf allowlist"),
+        ("scan Prefetch elevation", "if($env:CLEANUP_ELEVATED -eq '1'){", "", "scan Prefetch only inside CLEANUP_ELEVATED"),
+        ("allow Prefetch elevation", "if($env:CLEANUP_ELEVATED -eq '1'){", "", "allow Prefetch only inside CLEANUP_ELEVATED"),
+        ("scan rejects CustomDestinations", "$auto=Join-Path $rec 'AutomaticDestinations'", "$auto=Join-Path $rec 'CustomDestinations'", "must not select CustomDestinations"),
+        ("allow rejects CustomDestinations", "$auto=Join-Path $rec 'AutomaticDestinations'", "$auto=Join-Path $rec 'CustomDestinations'", "must not select CustomDestinations"),
+    ]
+    failures: list[str] = []
+    for name, old, new, expected in cases:
+        section = "is_allowed" if name.startswith("allow") else "scan"
+        start_match = re.search(rf"(?im)^:{section}\s*$", original)
+        end_match = re.search(rf"(?im)^:{'allow_nops' if section == 'is_allowed' else 'scan_noinit'}\s*$", original)
+        if start_match is None or end_match is None:
+            failures.append(f"self-test '{name}' could not locate its section in group_system.bat")
+            continue
+        start = start_match.end()
+        end = end_match.start()
+        section_text = original[start:end]
+        if name.endswith("elevation") and section == "is_allowed":
+            index = section_text.rfind(old)
+            broken_section = section_text[:index] + new + section_text[index + len(old) :] if index >= 0 else section_text
+        else:
+            broken_section = section_text.replace(old, new, 1)
+        broken = original[:start] + broken_section + original[end:]
+        if broken == original:
+            failures.append(f"self-test '{name}' could not create its deliberately broken copy")
+            continue
+        errors = _check_group_system_contract(broken)
+        if not any(expected.lower() in error.lower() for error in errors):
+            failures.append(f"self-test '{name}' expected contract error containing {expected!r}, got {errors}")
+    return failures
+
+
 def run_self_test() -> list[str]:
     failures: list[str] = []
     common_dispatch = {"init"}
@@ -560,6 +765,11 @@ def run_self_test() -> list[str]:
             ("bom", b"\xef\xbb\xbf@echo off\r\n", "BOM"),
             ("lf_only", b"@echo off\necho hi\n", "LF"),
             ("long_line", ("@echo off\r\nrem " + "a" * (MAX_LINE_LEN + 10) + "\r\n").encode("utf-8"), "exceeds"),
+            (
+                "expanded_long_command",
+                ('@echo off\r\npowershell -NoProfile -Command "' + "%X%" * 32 + '"\r\n').encode("utf-8"),
+                "expanded command length",
+            ),
             ("bad_goto", b"@echo off\r\ngoto :missing_label\r\n", "goto target"),
             ("bad_common", b'@echo off\r\ncall "%LIB%\\common.bat" :no_such_fn\r\n', "common.bat dispatch"),
             (
@@ -765,6 +975,7 @@ def run_self_test() -> list[str]:
         if pos_errs:
             failures.append(f"positive self-test 'pos_echo_paren' unexpectedly failed: {pos_errs}")
 
+    failures.extend(_self_test_group_system_contract())
     return failures
 
 
@@ -803,7 +1014,7 @@ def main() -> int:
             print(f"FAIL: {msg}")
         all_errors.extend(st_failures)
     else:
-        print("PASS: self-tests (27/27 negative + 1 positive case caught)")
+        print("PASS: self-tests (negative cases rejected; positive case accepted)")
 
     print(f"Checking {len(targets)} batch file(s)...")
     for target in targets:
