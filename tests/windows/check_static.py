@@ -1535,6 +1535,16 @@ def run_self_test() -> list[str]:
         if not any("exit 4" in e for e in _check_clean_engine(f_no4)):
             failures.append("self-test 'engine_exit4' expected exit 4 error")
 
+        f_mix = et / "mixed_eol.ps1"
+        f_mix.write_bytes(b"# line1\r\n# line2\nexit 4\r\n")
+        if not any("mixed" in e.lower() for e in _check_clean_engine(f_mix)):
+            failures.append("self-test 'engine_mixed_eol' expected mixed line ending error")
+
+        f_lf = et / "lf_only.ps1"
+        f_lf.write_bytes(b"# line1\nexit 4\n")
+        if _check_clean_engine(f_lf):
+            failures.append(f"positive self-test 'engine_lf_only' unexpectedly failed: {_check_clean_engine(f_lf)}")
+
     bad_common = (
         'if /i "%_CL%"==":run_clean_engine"\r\n'
         ":run_clean_engine\r\nexit /b 0\r\n"
@@ -1571,9 +1581,12 @@ def _check_clean_engine(engine_path: Path) -> list[str]:
     except UnicodeDecodeError as exc:
         errs.append(f"{engine_path.name}: invalid UTF-8: {exc}")
         return errs
-    stripped_crlf = raw.replace(b"\r\n", b"")
-    if b"\n" in stripped_crlf or b"\r" in stripped_crlf:
-        errs.append(f"{engine_path.name}: must use CRLF line endings only")
+    crlf_count = raw.count(b"\r\n")
+    no_crlf = raw.replace(b"\r\n", b"")
+    lf_count = no_crlf.count(b"\n")
+    bare_cr = b"\r" in no_crlf
+    if bare_cr or (crlf_count > 0 and lf_count > 0):
+        errs.append(f"{engine_path.name}: must use consistent LF or CRLF line endings (not mixed)")
     if re.search(r"Remove-Item\b[^\r\n]*-Recurse\b", text, re.IGNORECASE):
         errs.append(f"{engine_path.name}: must never use Remove-Item -Recurse")
     no_comments = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
