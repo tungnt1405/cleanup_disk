@@ -11,6 +11,7 @@ Checks:
   - No unescaped inner double quote
   - Balanced single/double quotes and balanced braces/parentheses
     (ignoring braces/parentheses inside single-quoted strings)
+  - No inline `function NAME` shadowing a built-in Windows PowerShell 5.1 alias
 - No user-visible `nhóm <digit>` output/label
 - Menu lines and prompt in cleanup.bat match the 1-12 contract exactly
 - Each menu key 1-12 maps to the right goto target and keys 1/2 cannot delete
@@ -77,6 +78,26 @@ FORBIDDEN_GLOBAL_PATTERNS = [
     (re.compile(r"/ResetBase\b", re.IGNORECASE), "forbidden flag '/ResetBase'"),
     (re.compile(r"\btakeown\b", re.IGNORECASE), "forbidden command 'takeown'"),
 ]
+
+# Built-in Windows PowerShell 5.1 aliases (lowercase) from `Get-Alias` in a clean -NoProfile session.
+# PowerShell resolves aliases before functions, so `function NAME` matching any of these never runs.
+PS_BUILTIN_ALIASES = frozenset({
+    "%", "?", "ac", "asnp", "cat", "cd", "cfs", "chdir", "clc", "clear", "clhy",
+    "cli", "clp", "cls", "clv", "cnsn", "compare", "copy", "cp", "cpi", "cpp",
+    "curl", "cvpa", "dbp", "del", "diff", "dir", "dnsn", "ebp", "echo", "epal",
+    "epcsv", "epsn", "erase", "etsn", "exsn", "fc", "fhx", "fl", "foreach",
+    "ft", "fw", "gal", "gbp", "gc", "gci", "gcm", "gcs", "gdr", "ghy", "gi",
+    "gjb", "gl", "gm", "gmo", "gp", "gps", "gpv", "group", "gsn", "gsnp", "gsv",
+    "gu", "gv", "gwmi", "h", "history", "icm", "iex", "ihy", "ii", "ipal",
+    "ipcsv", "ipmo", "ipsn", "irm", "ise", "iwmi", "iwr", "kill", "lp", "ls",
+    "man", "md", "measure", "mi", "mount", "move", "mp", "mv", "nal", "ndr",
+    "ni", "nmo", "npssc", "nsn", "nv", "ogv", "oh", "popd", "ps", "pushd",
+    "pwd", "r", "rbp", "rcjb", "rcsn", "rd", "rdr", "ren", "ri", "rjb", "rm",
+    "rmdir", "rmo", "rni", "rnp", "rp", "rsn", "rsnp", "rujb", "rv", "rvpa",
+    "rwmi", "sajb", "sal", "saps", "sasv", "sbp", "sc", "select", "set", "shcm",
+    "si", "sl", "sleep", "sls", "sort", "sp", "spjb", "spps", "spsv", "start",
+    "sujb", "sv", "swmi", "tee", "trcm", "type", "wget", "where", "wjb", "write",
+})
 
 BROWSER_PATH_RE = re.compile(
     r"(chrome|chromium|brave-browser|\bbrave\b|microsoft\\edge|\bedge\b|firefox|cache2)",
@@ -170,6 +191,21 @@ def _check_ps_body(body: str) -> list[str]:
     if bracket != 0:
         errs.append(f"unbalanced brackets in PowerShell command (delta={bracket})")
     errs.extend(_check_ps_undefined_funcs(body))
+    errs.extend(_check_ps_alias_shadow(body))
+    return errs
+
+
+def _check_ps_alias_shadow(body: str) -> list[str]:
+    """Fail if an inline PowerShell function name matches a built-in PS 5.1 alias (case-insensitive)."""
+    no_str = re.sub(r"'(?:''|[^'])*'", "''", body)
+    errs: list[str] = []
+    seen: set[str] = set()
+    for m in re.finditer(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_-]*)\b", no_str, re.IGNORECASE):
+        name = m.group(1)
+        low = name.lower()
+        if low in PS_BUILTIN_ALIASES and low not in seen:
+            seen.add(low)
+            errs.append(f"PowerShell function '{name}' shadows built-in alias '{low}'")
     return errs
 
 
@@ -814,6 +850,16 @@ def run_self_test() -> list[str]:
                 "ps_undefined_helper",
                 b'@echo off\r\npowershell -NoProfile -Command "if($true){ ADO $f $cut }"\r\n',
                 "undefined PowerShell helper function 'ADO'",
+            ),
+            (
+                "ps_alias_shadow_sc",
+                b'@echo off\r\npowershell -NoProfile -Command "function SC($d){ $d }; SC $x"\r\n',
+                "shadows built-in alias 'sc'",
+            ),
+            (
+                "ps_alias_shadow_cls_ci",
+                b'@echo off\r\npowershell -NoProfile -Command "function cls($n){ $n }; cls $x"\r\n',
+                "shadows built-in alias 'cls'",
             ),
             (
                 "ps_inner_quote",
