@@ -392,6 +392,7 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
             if needle not in text:
                 errors.append(f"common.bat missing expected permission help text: {needle!r}")
         errors.extend(_check_common_long_path(text))
+        errors.extend(_check_fix_console_font(text))
 
     if path.name.lower() == "group_os_update.bat":
         errors.extend(_check_os_update_finally(text))
@@ -522,8 +523,60 @@ def _extract_label_block(text: str, label: str) -> str:
     return "\n".join(collected)
 
 
+def _check_fix_console_font(text: str) -> list[str]:
+    errs: list[str] = []
+    if not re.search(r'if\s+/i\s+"%_CL%"==":fix_console_font"', text, re.IGNORECASE):
+        errs.append("common.bat dispatch table missing ':fix_console_font'")
+    block = _extract_label_block(text, "fix_console_font")
+    if not block:
+        errs.append("common.bat missing required label ':fix_console_font'")
+        return errs
+    for pat, desc in (
+        (r"\bHKCU\b", "HKCU"),
+        (r"\breg\s+add\b", "reg add"),
+        (r"\bSet-ItemProperty\b", "Set-ItemProperty"),
+    ):
+        if re.search(pat, block, re.IGNORECASE):
+            errs.append(f"common.bat :fix_console_font must not touch the registry ({desc})")
+    if re.search(r"Lucida\s+Console", block, re.IGNORECASE):
+        errs.append("common.bat :fix_console_font must not set Lucida Console")
+    names_m = re.search(r"names\s*=\s*new\s+string\[\]\s*\{([^}]*)\}", block, re.IGNORECASE)
+    if names_m:
+        names_val = names_m.group(1)
+        if re.search(r"\bConsolas\b", names_val, re.IGNORECASE):
+            errs.append("common.bat :fix_console_font must not set Consolas")
+        if re.search(r"Lucida\s+Console", names_val, re.IGNORECASE):
+            errs.append("common.bat :fix_console_font must not set Lucida Console")
+    if re.search(r"FaceName\s*=\s*[~'\"]?\s*Consolas\b", block, re.IGNORECASE):
+        errs.append("common.bat :fix_console_font must not set Consolas")
+    for line in block.splitlines():
+        if re.match(r"^\s*if\b.*\becho\b", line, re.IGNORECASE) and re.search(r"\bConsolas\b", line, re.IGNORECASE):
+            errs.append("common.bat :fix_console_font fallback message must not recommend Consolas")
+    return errs
+
+
+def _check_cleanup_font_fix(text: str) -> list[str]:
+    errs: list[str] = []
+    call_idx: int | None = None
+    menu_idx: int | None = None
+    for idx, line in enumerate(text.splitlines()):
+        code = _strip_bat_comment(line).strip()
+        if not code:
+            continue
+        if call_idx is None and re.search(r'\bcall\s+"[^"]*common\.bat"\s+:fix_console_font\b|\bcall\s+"%CLEANUP_COMMON%"\s+:fix_console_font\b', code, re.IGNORECASE):
+            call_idx = idx
+        if menu_idx is None and (re.match(r"^:menu\s*$", code, re.IGNORECASE) or code == EXPECTED_MENU_LINES[0]):
+            menu_idx = idx
+    if call_idx is None:
+        errs.append("cleanup.bat must call ':fix_console_font'")
+    elif menu_idx is not None and call_idx >= menu_idx:
+        errs.append("cleanup.bat must call ':fix_console_font' before the first menu output")
+    return errs
+
+
 def _check_cleanup_menu(text: str) -> list[str]:
     errs: list[str] = []
+    errs.extend(_check_cleanup_font_fix(text))
     code_lines = [_strip_bat_comment(ln).strip() for ln in text.splitlines()]
 
     # Verify exact menu lines in exact order
@@ -1251,6 +1304,81 @@ def run_self_test() -> list[str]:
         errs_cmn = check_file(f_cmn, common_dispatch)
         if not any(":delete_record" in e and "\\\\?\\" in e for e in errs_cmn):
             failures.append(f"self-test 'common_delete_record_no_longpath' expected delete_record long-path error, got {errs_cmn}")
+
+        # Negative self-test: common.bat missing :fix_console_font or touching registry must fail
+        if not any(":fix_console_font" in e and "missing" in e for e in errs_cmn):
+            failures.append(f"self-test 'common_missing_fix_console_font' expected missing label error, got {errs_cmn}")
+        for st_name, bad_stmt, expected in (
+            ("fcf_hkcu", "echo HKCU\\Console", "HKCU"),
+            ("fcf_reg_add", "reg add HKLM\\Software\\Test", "reg add"),
+            ("fcf_set_itemprop", 'powershell -NoProfile -Command "Set-ItemProperty -Path x -Name y -Value 1"', "Set-ItemProperty"),
+        ):
+            sub_fcf = tmp_path / st_name / "lib"
+            sub_fcf.mkdir(parents=True)
+            f_fcf = sub_fcf / "common.bat"
+            f_fcf.write_bytes(
+                (
+                    "@echo off\r\n"
+                    'if /i "%_CL%"==":fix_console_font" (shift & goto :fix_console_font)\r\n'
+                    ":fix_console_font\r\n"
+                    f"{bad_stmt}\r\n"
+                    "exit /b 0\r\n"
+                ).encode("utf-8")
+            )
+            errs_fcf = check_file(f_fcf, {"fix_console_font"})
+            if not any(expected in e and "registry" in e for e in errs_fcf):
+                failures.append(f"self-test '{st_name}' expected registry error containing {expected!r}, got {errs_fcf}")
+
+        for st_name, bad_stmt, expected in (
+            ("fcf_set_consolas", 'string[] names=new string[]{~Consolas~,~Courier New~};', "must not set Consolas"),
+            ("fcf_set_lucida", 'string[] names=new string[]{~Cascadia Mono~,~Lucida Console~};', "must not set Lucida Console"),
+            ("fcf_echo_consolas", 'if "%errorlevel%"=="2" echo Use Consolas', "must not recommend Consolas"),
+        ):
+            sub_fcf = tmp_path / st_name / "lib"
+            sub_fcf.mkdir(parents=True)
+            f_fcf = sub_fcf / "common.bat"
+            f_fcf.write_bytes(
+                (
+                    "@echo off\r\n"
+                    'if /i "%_CL%"==":fix_console_font" (shift & goto :fix_console_font)\r\n'
+                    ":fix_console_font\r\n"
+                    f"{bad_stmt}\r\n"
+                    "exit /b 0\r\n"
+                ).encode("utf-8")
+            )
+            errs_fcf = check_file(f_fcf, {"fix_console_font"})
+            if not any(expected.lower() in e.lower() for e in errs_fcf):
+                failures.append(f"self-test '{st_name}' expected error containing {expected!r}, got {errs_fcf}")
+
+        # Negative self-test: cleanup.bat missing :fix_console_font call or calling after :menu must fail
+        sub_cf_miss = tmp_path / "sub_cf_miss"
+        sub_cf_miss.mkdir()
+        f_cf_miss = sub_cf_miss / "cleanup.bat"
+        f_cf_miss.write_bytes(
+            (
+                "@echo off\r\n:menu\r\n"
+                + "\r\n".join(EXPECTED_MENU_LINES)
+                + f'\r\nset /p "CLEANUP_CHOICE={EXPECTED_PROMPT_SUBSTR}"\r\n'
+            ).encode("utf-8")
+        )
+        errs_cf_miss = check_file(f_cf_miss, {"fix_console_font"})
+        if not any("must call ':fix_console_font'" in e for e in errs_cf_miss):
+            failures.append(f"self-test 'cleanup_missing_fix_console_font' expected missing call error, got {errs_cf_miss}")
+
+        sub_cf_late = tmp_path / "sub_cf_late"
+        sub_cf_late.mkdir()
+        f_cf_late = sub_cf_late / "cleanup.bat"
+        f_cf_late.write_bytes(
+            (
+                "@echo off\r\n:menu\r\n"
+                + "\r\n".join(EXPECTED_MENU_LINES)
+                + '\r\ncall "%CLEANUP_COMMON%" :fix_console_font\r\n'
+                + f'set /p "CLEANUP_CHOICE={EXPECTED_PROMPT_SUBSTR}"\r\n'
+            ).encode("utf-8")
+        )
+        errs_cf_late = check_file(f_cf_late, {"fix_console_font"})
+        if not any("before the first menu output" in e for e in errs_cf_late):
+            failures.append(f"self-test 'cleanup_late_fix_console_font' expected order error, got {errs_cf_late}")
 
         # Positive self-test: escaped ^) and quoted ")" inside a block must pass
         pos_paren = tmp_path / "pos_echo_paren.bat"

@@ -6,6 +6,7 @@ set "SCRIPT_DIR=%~dp0"
 set "CLEANUP_SCRIPT_PATH=%~f0"
 set "LIB=%SCRIPT_DIR%windows\lib"
 set "CLEANUP_COMMON=%LIB%\common.bat"
+call "%CLEANUP_COMMON%" :fix_console_font
 set "EXIT_CODE=0"
 set "CLEANUP_TRASH_UNREADABLE=0"
 set "CLEANUP_EMPTY_COUNT=0"

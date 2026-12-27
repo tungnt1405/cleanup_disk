@@ -4,6 +4,7 @@ rem Không thay đổi phạm vi biến vì các biến CLEANUP_* phải giữ n
 
 set "_CL=%~1"
 if /i "%_CL%"==":init" (shift & goto :init)
+if /i "%_CL%"==":fix_console_font" (shift & goto :fix_console_font)
 if /i "%_CL%"==":detect_elevated" (shift & goto :detect_elevated)
 if /i "%_CL%"==":cleanup_session" (shift & goto :cleanup_session)
 if /i "%_CL%"==":format_bytes" (shift & goto :format_bytes)
@@ -33,6 +34,13 @@ if /i "%_CL%"==":delete_record" (shift & goto :delete_record)
 if /i "%_CL%"==":sum_freed" (shift & goto :sum_freed)
 echo Cách dùng: call "%~f0" :label [args]
 exit /b 2
+
+:fix_console_font
+where powershell >nul 2>nul
+if errorlevel 1 exit /b 0
+powershell -NoProfile -NonInteractive -Command "$rc=0; try { $cs='using System;using System.Runtime.InteropServices;public static class Cff{[StructLayout(LayoutKind.Sequential)]public struct COORD{public short X;public short Y;}[StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]public struct CFIEX{public uint cbSize;public uint nFont;public COORD dwFontSize;public int FontFamily;public int FontWeight;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)]public string FaceName;}[DllImport(~kernel32.dll~,CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr CreateFileW(string n,uint a,uint s,IntPtr sec,uint d,uint f,IntPtr t);[DllImport(~kernel32.dll~)]static extern bool CloseHandle(IntPtr h);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool GetCurrentConsoleFontEx(IntPtr h,bool max,ref CFIEX info);[DllImport(~kernel32.dll~,SetLastError=true)]static extern bool SetCurrentConsoleFontEx(IntPtr h,bool max,ref CFIEX info);static readonly IntPtr INV=new IntPtr(-1);public static int Fix(){IntPtr h=CreateFileW(~CONOUT$~,0xC0000000u,3u,IntPtr.Zero,3u,0u,IntPtr.Zero);if(h==INV||h==IntPtr.Zero)return 0;try{CFIEX cur=new CFIEX();cur.cbSize=(uint)Marshal.SizeOf(cur);if(!GetCurrentConsoleFontEx(h,false,ref cur))return 0;bool wasTT=(cur.FontFamily&4)!=0;if(wasTT&&!string.Equals(cur.FaceName,~Consolas~,StringComparison.OrdinalIgnoreCase))return 0;short hy=cur.dwFontSize.Y>16?cur.dwFontSize.Y:(short)16;string[] names=new string[]{~Cascadia Mono~,~Courier New~};for(int i=0;i<names.Length;i++){CFIEX nf=new CFIEX();nf.cbSize=(uint)Marshal.SizeOf(nf);nf.nFont=0;nf.dwFontSize.X=0;nf.dwFontSize.Y=hy;nf.FontFamily=54;nf.FontWeight=400;nf.FaceName=names[i];SetCurrentConsoleFontEx(h,false,ref nf);CFIEX chk=new CFIEX();chk.cbSize=(uint)Marshal.SizeOf(chk);if(GetCurrentConsoleFontEx(h,false,ref chk)&&(chk.FontFamily&4)!=0&&string.Equals(chk.FaceName,names[i],StringComparison.OrdinalIgnoreCase))return 0;}return wasTT?0:2;}finally{CloseHandle(h);}}}'.Replace('~',[string][char]34); Add-Type -TypeDefinition $cs -ErrorAction Stop; $rc=[Cff]::Fix() } catch { $rc=0 }; exit $rc" >nul 2>nul
+if "%errorlevel%"=="2" echo [!] Console font cannot display Vietnamese. Use Windows Terminal or Properties ^> Font ^> Cascadia Mono or Courier New.
+exit /b 0
 
 :init
 set "CLEANUP_ELEVATED=0"
