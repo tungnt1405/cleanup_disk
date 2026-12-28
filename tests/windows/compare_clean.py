@@ -111,7 +111,7 @@ class NotCovered(Exception):
 
 
 _RESERVED_NAME_RE = re.compile(
-    r"(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$"
+    r"(?i)^(con|prn|aux|nul|(com|lpt)[1-9¹²³])(\.[^.]*)?$"
 )
 
 
@@ -1982,6 +1982,55 @@ def build_g3_reserved_names(b: Builder) -> dict:
         os.utime(ep, (old, old))
         b.make_dir(d, mtime=old)
         b.add(d, "dir", g)
+
+    claude_root = b.user / ".claude"
+    proj_root = claude_root / "projects"
+    b.make_dir(claude_root)
+    b.make_dir(proj_root)
+    # Chat files inside project folders named con / aux.d were skipped by the old engine.
+    for folder in ("con", "aux.d"):
+        pd = proj_root / folder
+        b.make_dir(pd)
+        chat = pd / "chat.jsonl"
+        ep = win_ext(str(chat))
+        if not ep.startswith(EXT):
+            raise RuntimeError(f"reserved project path did not use \\\\?\\ prefix: {ep}")
+        with open(ep, "wb") as f:
+            f.write(b"chat")
+        os.utime(ep, (old, old))
+        b.make_dir(pd, mtime=old)
+        b.add(chat, "file", g)
+    # Cache folder containing a reserved-name file was deleted by the old engine.
+    cache = claude_root / "cache"
+    b.make_dir(cache)
+    deep = cache / "deep1"
+    b.make_dir(deep)
+    reserved = deep / "CON"
+    ep = win_ext(str(reserved))
+    if not ep.startswith(EXT):
+        raise RuntimeError(f"reserved cache path did not use \\\\?\\ prefix: {ep}")
+    with open(ep, "wb") as f:
+        f.write(b"cache-reserved")
+    os.utime(ep, (old, old))
+    b.make_dir(deep, mtime=old)
+    b.make_dir(cache, mtime=old)
+    b.add(cache, "dir", g)
+    # Allowed look-alikes nested in a session folder were still deleted by the old engine.
+    d = _g3_uuid_dir(b, "88888888-8888-4888-8888-888888888888")
+    deep = d / "deep1"
+    b.make_dir(deep, mtime=old)
+    for name in ("com0", "com10", "con.a.b", "x.con"):
+        b.write_file(deep / name, name.encode(), mtime=old)
+    b.make_dir(d, mtime=old)
+    b.add(d, "dir", g)
+    # Allowed look-alike project folders/chat files were still deleted by the old engine.
+    for idx, folder in enumerate(("com0", "com10", "con.a.b", "x.con")):
+        pd = proj_root / folder
+        b.make_dir(pd)
+        chat = pd / f"chat_{idx}.jsonl"
+        b.write_file(chat, b"chat", mtime=old)
+        b.make_dir(pd, mtime=old)
+        b.add(chat, "file", g)
     return {}
 
 

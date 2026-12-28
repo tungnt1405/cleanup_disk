@@ -570,7 +570,7 @@ def build_trailing_names(b: cc.Builder) -> dict:
 
 
 def build_reserved_names(b: cc.Builder) -> dict:
-    """Reserved-name nested files; the session folders must be kept (not listed)."""
+    """Reserved names keep folders/files unlisted; look-alikes stay selectable."""
     names = ("CON", "AUX", "PRN", "COM1", "LPT1", "CON.txt")
     for idx, name in enumerate(names):
         uuid = f"1{idx}000000-1000-4000-8000-100000000000"
@@ -579,6 +579,33 @@ def build_reserved_names(b: cc.Builder) -> dict:
         deep = d / "deep1"
         mkd(b, deep)
         reserved_file(b, deep / name, b"reserved")
+    proj_root = b.user / ".claude" / "projects"
+    mkd(b, b.user / ".claude")
+    mkd(b, proj_root)
+    # Chat files inside project folders named con / aux.d must be kept (not listed).
+    for folder in ("con", "aux.d"):
+        pd = proj_root / folder
+        mkd(b, pd)
+        plain_file(b, pd / "chat.jsonl", b"chat")
+    # Cache folder containing a reserved-name file is still selectable.
+    cache = b.user / ".claude" / "cache"
+    mkd(b, cache)
+    deep = cache / "deep"
+    mkd(b, deep)
+    reserved_file(b, deep / "CON", b"cache-reserved")
+    expect_dir(b, cache)
+    # Allowed look-alikes nested in a session folder stay selectable.
+    d = _claude_project_dir(b, "20000000-2000-4000-8000-200000000000")
+    deep = d / "deep1"
+    mkd(b, deep)
+    for name in ("com0", "com10", "con.a.b", "x.con"):
+        plain_file(b, deep / name, name.encode())
+    expect_dir(b, d)
+    # Allowed look-alike project folder names and their chat files stay selectable.
+    for idx, folder in enumerate(("com0", "com10", "con.a.b", "x.con")):
+        pd = proj_root / folder
+        mkd(b, pd)
+        xfile(b, pd / f"chat_{idx}.jsonl", b"chat", expect=True)
     return {}
 
 
@@ -790,7 +817,8 @@ CASES: list[ScanCase] = [
     ScanCase(
         "reserved_names",
         build_reserved_names,
-        description="nested reserved-name files keep session folders unlisted",
+        expect_flag=True,
+        description="reserved names keep items unlisted; look-alikes still selected",
     ),
     ScanCase(
         "ro_hidden",
