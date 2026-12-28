@@ -569,6 +569,37 @@ def build_trailing_names(b: cc.Builder) -> dict:
     return {}
 
 
+def build_trailing_junction_names(b: cc.Builder) -> dict:
+    """Trailing dot/space junctions next to normal siblings keep session folders unlisted."""
+    for agent_idx, make in enumerate((_claude_project_dir, _copilot_session_dir)):
+        for idx, name in enumerate(("item.", "item ")):
+            uuid = f"7{agent_idx}{idx}55555-5555-4555-8555-555555555555"
+            d = make(b, uuid)
+            deep = d / "deep1"
+            mkd(b, deep)
+            plain_file(b, deep / "item", b"normal")
+            target = b.user / f"jtarget_trail_{agent_idx}_{idx}"
+            mkd(b, target)
+            plain_file(b, target / "keep.txt", b"keep")
+            link = deep / name
+            _trailing_junction(link, target)
+            cc.set_link_mtime(link, _old(b))
+    return {}
+
+
+def _trailing_junction(link: Path, target: Path) -> None:
+    link_s = os.fspath(link)
+    parent = os.path.dirname(link_s)
+    if parent:
+        os.makedirs(cc.win_ext(parent), exist_ok=True)
+    import _winapi
+
+    _winapi.CreateJunction(os.fspath(target), cc.win_ext(link_s))
+    st = os.lstat(cc.win_ext(link_s))
+    if not (st.st_file_attributes & cc.FILE_ATTR_REPARSE):
+        raise OSError(f"junction is not a reparse point: {link_s}")
+
+
 def build_reserved_names(b: cc.Builder) -> dict:
     """Reserved names keep folders/files unlisted; look-alikes stay selectable."""
     names = ("CON", "AUX", "PRN", "COM1", "LPT1", "CON.txt")
@@ -813,6 +844,11 @@ CASES: list[ScanCase] = [
         "trailing_names",
         build_trailing_names,
         description="nested trailing dot/space files and folders with/without sibling",
+    ),
+    ScanCase(
+        "trailing_junction_names",
+        build_trailing_junction_names,
+        description="trailing dot/space junctions next to normal siblings keep folders unlisted",
     ),
     ScanCase(
         "reserved_names",
