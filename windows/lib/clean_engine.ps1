@@ -30,6 +30,8 @@ $script:ProjectMarkers = @(
     '.git', '.svn', '.hg', 'package.json', 'pyproject.toml', 'Cargo.toml',
     'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'composer.json'
 )
+$script:ProjectMarkerSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($marker in $script:ProjectMarkers) { [void]$script:ProjectMarkerSet.Add($marker) }
 $script:UuidRe = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 $script:SidecarRe = '^(logs_\d+\.sqlite|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.db)-(wal|shm)$'
 $script:AiCacheDirs = @('cache', 'caches', 'tmp', 'temp', 'code cache', 'gpucache', 'cacheddata', 'cachedextensionvsixs', 'dawnwebgpucache', 'dawngraphitecache')
@@ -65,6 +67,9 @@ $script:AiDeletedMains = New-Object 'System.Collections.Generic.HashSet[string]'
 $script:ProcSnapshot = $null
 $script:ProcStopwatch = $null
 $script:RunningCache = @{}
+$script:ProcMatchCache = @{}
+# Per-item memo for Test-NoReparseChain; cleared when Test-Group3Allowed exits.
+$script:ChainCache = $null
 $script:LastProgressLen = 0
 $script:PackageRoots = $null
 $script:TrashSids = $null
@@ -184,13 +189,31 @@ function Test-NoReparseChain {
         if ($root -ieq $full) { return $true }
         $rel = $full.Substring($root.Length).TrimStart([char]92)
         $cur = $root
-        foreach ($seg in ($rel -split '\\')) {
-            if ([string]::IsNullOrEmpty($seg)) { continue }
-            $cur = Join-Path $cur $seg
-            $it = Get-ItemSafe $cur
-            if ($null -eq $it) { return $false }
-            if (([int]$it.Attributes -band $script:ReparseFlag) -ne 0) { return $false }
+        $cache = $script:ChainCache
+        if ($null -ne $cache -and $cache.ContainsKey($full)) { return $cache[$full] }
+        foreach ($seg in $rel.Split([char]92)) {
+            if ($seg.Length -eq 0) { continue }
+            if ($cur.EndsWith([char]92)) { $cur = $cur + $seg } else { $cur = $cur + [char]92 + $seg }
+            if ($null -ne $cache -and $cache.ContainsKey($cur)) {
+                if (-not $cache[$cur]) {
+                    $cache[$full] = $false
+                    return $false
+                }
+                continue
+            }
+            try {
+                $attr = [IO.File]::GetAttributes((ConvertTo-LongPath $cur))
+            } catch {
+                if ($null -ne $cache) { $cache[$cur] = $false; $cache[$full] = $false }
+                return $false
+            }
+            if (([int]$attr -band $script:ReparseFlag) -ne 0) {
+                if ($null -ne $cache) { $cache[$cur] = $false; $cache[$full] = $false }
+                return $false
+            }
+            if ($null -ne $cache) { $cache[$cur] = $true }
         }
+        if ($null -ne $cache) { $cache[$full] = $true }
         return $true
     } catch {
         return $false
@@ -290,13 +313,16 @@ function Test-DirAllOld {
         $q.Enqueue((ConvertTo-LongPath $rootClean))
         while ($q.Count -gt 0) {
             $cur = $q.Dequeue()
-            foreach ($child in (Get-ChildItem -Force -LiteralPath $cur -ErrorAction Stop)) {
+            foreach ($child in (New-Object IO.DirectoryInfo $cur).GetFileSystemInfos()) {
+                if ($script:ProjectMarkerSet.Contains($child.Name)) { return $false }
+                $attr = [int]$child.Attributes
+                if (($attr -band $script:ReparseFlag) -ne 0) { return $false }
                 $childClean = (Remove-LongPrefix $child.FullName) -replace '\\+$', ''
+                if ([string]::IsNullOrEmpty($childClean)) { return $false }
+                if (Test-HasControlChar $childClean) { return $false }
                 if ($childClean.Length -gt $script:ClassicGetItemMaxLen) { return $false }
-                if (-not (Test-GoodItem $child) -or -not (Test-ItemOlderThan $child $Cutoff)) {
-                    return $false
-                }
-                if ($child.PSIsContainer) {
+                if (-not ($child.LastWriteTime -lt $Cutoff)) { return $false }
+                if (($attr -band [int][IO.FileAttributes]::Directory) -ne 0) {
                     if ($childClean.Length -gt $script:ClassicGetChildItemMaxLen) { return $false }
                     $q.Enqueue((ConvertTo-LongPath $childClean))
                 }
@@ -406,7 +432,7 @@ function Update-ProcessSnapshot {
     if (-not $needRefresh) { return }
     $script:RunningCache = @{}
     try {
-        $script:ProcSnapshot = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID })
+        $script:ProcSnapshot = @(Get-CimInstance -Query "SELECT ProcessId, Name, CommandLine FROM Win32_Process" -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID })
     } catch {
         $script:ProcSnapshot = $null
     }
@@ -444,39 +470,34 @@ function Test-AiAgentRunning {
     foreach ($p in $script:ProcSnapshot) {
         $n = [string]$p.Name
         $l = [string]$p.CommandLine
+        $key = $Agent + [char]0 + $n + [char]0 + $l
+        if ($script:ProcMatchCache.ContainsKey($key)) {
+            if ($script:ProcMatchCache[$key]) { $running = $true; break }
+            continue
+        }
+        $hit = $false
         switch ($Agent) {
             'claude' {
-                if ($n -imatch '^claude(-code)?(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?claude(-code)?(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(@anthropic-ai[\/]claude-code[\/][^\s]*|claude(\.(c|m)?js|\.exe)??(\s|$))|Claude\.app/Contents/MacOS/Claude') {
-                    $running = $true; break
-                }
+                $hit = ($n -imatch '^claude(-code)?(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?claude(-code)?(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(@anthropic-ai[\/]claude-code[\/][^\s]*|claude(\.(c|m)?js|\.exe)??(\s|$))|Claude\.app/Contents/MacOS/Claude')
             }
             'codex' {
-                if ($n -imatch '^codex(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?codex(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(@openai[\/]codex[\/][^\s]*|codex(\.(c|m)?js|\.exe)??(\s|$))|Codex\.app/Contents/MacOS/Codex') {
-                    $running = $true; break
-                }
+                $hit = ($n -imatch '^codex(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?codex(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(@openai[\/]codex[\/][^\s]*|codex(\.(c|m)?js|\.exe)??(\s|$))|Codex\.app/Contents/MacOS/Codex')
             }
             'copilot' {
-                if ($n -imatch '^(copilot|github-copilot)(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?(copilot|github-copilot)(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(@github[\/]copilot[\/][^\s]*|copilot(\.(c|m)?js|\.exe)??(\s|$))') {
-                    $running = $true; break
-                }
+                $hit = ($n -imatch '^(copilot|github-copilot)(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?(copilot|github-copilot)(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(@github[\/]copilot[\/][^\s]*|copilot(\.(c|m)?js|\.exe)??(\s|$))')
             }
             'opencode' {
-                if ($n -imatch '^\.?opencode(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?opencode(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(opencode-ai[\/][^\s]*|\.?opencode(\.(c|m)?js|\.exe)??(\s|$))|OpenCode\.app/Contents/MacOS/OpenCode') {
-                    $running = $true; break
-                }
+                $hit = ($n -imatch '^\.?opencode(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?opencode(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?(opencode-ai[\/][^\s]*|\.?opencode(\.(c|m)?js|\.exe)??(\s|$))|OpenCode\.app/Contents/MacOS/OpenCode')
             }
             'hermes' {
-                if ($n -imatch '^(hermes|hermes-agent)(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?(hermes|hermes-agent)(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno|python[0-9.]*)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?hermes(-agent)?(\.(c|m)?js|\.py|\.exe)??(\s|$)') {
-                    $running = $true; break
-                }
+                $hit = ($n -imatch '^(hermes|hermes-agent)(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?(hermes|hermes-agent)(\.exe)??(\s|$)|^?([^\s]*[\/])?(node|bun|deno|python[0-9.]*)(\.exe)??\s+(-[^\s]+\s+)*?([^\s]*[\/])?hermes(-agent)?(\.(c|m)?js|\.py|\.exe)??(\s|$)')
             }
             'antigravity' {
-                if ($n -imatch '^(antigravity|antigravity-ide|antigravity-cli|agy)(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?(antigravity|antigravity-ide|antigravity-cli|agy)(\.exe)??(\s|$)|Antigravity( IDE)?(\.exe|\.app/Contents/MacOS/)') {
-                    $running = $true; break
-                }
+                $hit = ($n -imatch '^(antigravity|antigravity-ide|antigravity-cli|agy)(\.exe)?$' -or $l -imatch '^?([^\s]*[\/])?\.?(antigravity|antigravity-ide|antigravity-cli|agy)(\.exe)??(\s|$)|Antigravity( IDE)?(\.exe|\.app/Contents/MacOS/)')
             }
         }
-        if ($running) { break }
+        $script:ProcMatchCache[$key] = $hit
+        if ($hit) { $running = $true; break }
     }
     $script:RunningCache[$Agent] = $running
     return $running
@@ -662,6 +683,7 @@ function Test-Group3Sidecar {
 function Test-Group3Allowed {
     param([string]$Candidate)
     try {
+        $script:ChainCache = @{}
         if ([string]::IsNullOrEmpty($Candidate) -or (Test-HasControlChar $Candidate) -or (Test-HasParentRef $Candidate)) {
             return $false
         }
@@ -686,6 +708,8 @@ function Test-Group3Allowed {
             foreach ($a in @('claude', 'antigravity', 'antigravity-ide', 'antigravity ide', 'copilot', 'opencode', 'hermes', 'codex')) {
                 if ($matchedRoot) { break }
                 foreach ($rt in @((Join-Path $h ('.' + $a)), (Join-Path $L $a), (Join-Path $R $a))) {
+                    $rtNorm = [IO.Path]::GetFullPath($rt).TrimEnd([char]92)
+                    if (-not $p.StartsWith($rtNorm + [char]92, [StringComparison]::OrdinalIgnoreCase)) { continue }
                     $ri = Get-ItemSafe $rt
                     if (-not (Test-GoodItem $ri) -or -not $ri.PSIsContainer) { continue }
                     $c = (Remove-LongPrefix $ri.FullName).TrimEnd([char]92)
@@ -775,6 +799,8 @@ function Test-Group3Allowed {
                 if ($matchedRoot) { break }
                 foreach ($g in @('antigravity', 'antigravity-cli', 'antigravity-ide')) {
                     $rt = Join-Path $h ('.gemini\' + $g)
+                    $rtNorm = [IO.Path]::GetFullPath($rt).TrimEnd([char]92)
+                    if (-not $p.StartsWith($rtNorm + [char]92, [StringComparison]::OrdinalIgnoreCase)) { continue }
                     $ri = Get-ItemSafe $rt
                     if (-not (Test-GoodItem $ri) -or -not $ri.PSIsContainer) { continue }
                     $rf = Remove-LongPrefix $ri.FullName
@@ -805,6 +831,8 @@ function Test-Group3Allowed {
         return (Test-PathSafe $matchedRoot $Candidate)
     } catch {
         return $false
+    } finally {
+        $script:ChainCache = $null
     }
 }
 
@@ -1098,18 +1126,28 @@ function Remove-DirRecursiveSafe {
         }
         $dirs.Add($d)
         try {
-            $entries = [IO.Directory]::GetFileSystemEntries($d)
+            $entries = (New-Object IO.DirectoryInfo $d).GetFileSystemInfos()
         } catch {
             continue
         }
         foreach ($entry in $entries) {
             try {
-                $ea = [IO.File]::GetAttributes($entry)
-                if (([int]$ea -band $script:ReparseFlag) -ne 0) { return $false }
-                if (([int]$ea -band [int][IO.FileAttributes]::Directory) -ne 0) {
-                    $stack.Push($entry)
+                $ea = [int]$entry.Attributes
+                if (($ea -band $script:ReparseFlag) -ne 0) { return $false }
+                if (($ea -band [int][IO.FileAttributes]::Directory) -ne 0) {
+                    $stack.Push($entry.FullName)
                 } else {
-                    [void](Remove-FileNoReadOnly $entry -AllowHidden)
+                    $fp = $entry.FullName
+                    try {
+                        if (($ea -band [int][IO.FileAttributes]::ReadOnly) -ne 0) {
+                            [IO.File]::SetAttributes($fp, [IO.FileAttributes]($ea -band (-bnot [int][IO.FileAttributes]::ReadOnly)))
+                        }
+                        [IO.File]::Delete($fp)
+                    } catch {
+                        if ([IO.File]::Exists($fp)) {
+                            try { [IO.File]::SetAttributes($fp, [IO.FileAttributes]$ea) } catch { }
+                        }
+                    }
                 }
             } catch {
                 # Continue attempting siblings like rd /s /q; final existence check reports [LỖI]
@@ -1182,9 +1220,12 @@ function Remove-SafeItem {
         # Verify every ancestor directory exists and is not a reparse point
         $cur = [IO.Path]::GetDirectoryName($Candidate)
         while (-not [string]::IsNullOrEmpty($cur)) {
-            $ci = Get-ItemSafe $cur
-            if ($null -eq $ci) { return $false }
-            if (([int]$ci.Attributes -band $script:ReparseFlag) -ne 0) { return $false }
+            try {
+                $ca = [IO.File]::GetAttributes((ConvertTo-LongPath $cur))
+            } catch {
+                return $false
+            }
+            if (([int]$ca -band $script:ReparseFlag) -ne 0) { return $false }
             $next = [IO.Path]::GetDirectoryName($cur)
             if ($next -eq $cur) { break }
             $cur = $next
@@ -1199,9 +1240,10 @@ function Remove-SafeItem {
                 $q.Enqueue($lp)
                 while ($q.Count -gt 0) {
                     $d = $q.Dequeue()
-                    foreach ($ch in (Get-ChildItem -Force -LiteralPath $d -ErrorAction Stop)) {
-                        if (([int]$ch.Attributes -band $script:ReparseFlag) -ne 0) { return $false }
-                        if ($ch.PSIsContainer) {
+                    foreach ($ch in (New-Object IO.DirectoryInfo $d).GetFileSystemInfos()) {
+                        $ca = [int]$ch.Attributes
+                        if (($ca -band $script:ReparseFlag) -ne 0) { return $false }
+                        if (($ca -band [int][IO.FileAttributes]::Directory) -ne 0) {
                             $q.Enqueue((ConvertTo-LongPath (Remove-LongPrefix $ch.FullName)))
                         }
                     }
