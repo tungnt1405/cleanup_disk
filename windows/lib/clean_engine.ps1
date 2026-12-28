@@ -245,7 +245,11 @@ function Test-GoodItem {
         if (-not (Test-NoReparseChain $full)) { return $false }
         if (([int]$Item.Attributes -band $script:ReparseFlag) -ne 0) { return $false }
         if (Test-HasControlChar $full) { return $false }
-        if ($Item.PSIsContainer -and (Test-ProjectDir $full)) { return $false }
+        $isDir = $Item.PSIsContainer
+        if ($null -eq $isDir) {
+            $isDir = (([int]$Item.Attributes -band [int][IO.FileAttributes]::Directory) -ne 0)
+        }
+        if ($isDir -and (Test-ProjectDir $full)) { return $false }
         return $true
     } catch {
         return $false
@@ -319,6 +323,9 @@ function Test-DirAllOld {
                 if (($attr -band $script:ReparseFlag) -ne 0) { return $false }
                 $childClean = (Remove-LongPrefix $child.FullName) -replace '\\+$', ''
                 if ([string]::IsNullOrEmpty($childClean)) { return $false }
+                if ([IO.Path]::GetFullPath($childClean) -cne $childClean) {
+                    if (-not (Test-GoodItem $child)) { return $false }
+                }
                 if (Test-HasControlChar $childClean) { return $false }
                 if ($childClean.Length -gt $script:ClassicGetItemMaxLen) { return $false }
                 if (-not ($child.LastWriteTime -lt $Cutoff)) { return $false }
@@ -1138,14 +1145,13 @@ function Remove-DirRecursiveSafe {
                     $stack.Push($entry.FullName)
                 } else {
                     $fp = $entry.FullName
-                    try {
-                        if (($ea -band [int][IO.FileAttributes]::ReadOnly) -ne 0) {
-                            [IO.File]::SetAttributes($fp, [IO.FileAttributes]($ea -band (-bnot [int][IO.FileAttributes]::ReadOnly)))
-                        }
-                        [IO.File]::Delete($fp)
-                    } catch {
-                        if ([IO.File]::Exists($fp)) {
-                            try { [IO.File]::SetAttributes($fp, [IO.FileAttributes]$ea) } catch { }
+                    if (($ea -band [int][IO.FileAttributes]::ReadOnly) -ne 0) {
+                        [void](Remove-FileNoReadOnly $fp -AllowHidden)
+                    } else {
+                        try {
+                            [IO.File]::Delete($fp)
+                        } catch {
+                            [void](Remove-FileNoReadOnly $fp -AllowHidden)
                         }
                     }
                 }

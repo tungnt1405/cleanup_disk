@@ -1874,6 +1874,40 @@ def build_g3_cache_many_files(b: Builder) -> dict:
     return {}
 
 
+def build_g3_nested_trailing_names(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    for uuid, name in (
+        ("66666666-6666-4666-8666-666666666666", "old_file."),
+        ("77777777-7777-4777-8777-777777777777", "old_file "),
+    ):
+        d = _g3_uuid_dir(b, uuid)
+        cur = d
+        for seg in ("deep1", "deep2", "deep3"):
+            cur = cur / seg
+            b.make_dir(cur, mtime=old)
+        b.write_file(cur / name, b"old", mtime=old)
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+    return {}
+
+
+def build_g3_hardlink_readonly(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    cache = root / "cache"
+    b.make_dir(cache)
+    inside = cache / "hardlink.bin"
+    b.write_file(inside, b"hard", mtime=old)
+    outside = b.user / "hardlink_outside.bin"
+    os.link(win_ext(inside), win_ext(outside))
+    b.set_attrs(outside, readonly=True)
+    b.add(cache, "dir", g)
+    return {}
+
+
 BORDER_DIR_LENS = (240, 244, 245, 246, 247, 248, 249, 250, 254, 255, 256, 257, 258, 259)
 BORDER_DIR_LENS_A = (240, 244, 245, 246, 247, 248, 249, 250)
 BORDER_DIR_LENS_B = (254, 255, 256, 257, 258, 259)
@@ -1962,6 +1996,8 @@ CASES: list[CaseDef] = [
     CaseDef("g3_nested_junction", "3", "group_ai.bat", build_g3_nested_junction),
     CaseDef("g3_nested_all_old_attributes", "3", "group_ai.bat", build_g3_nested_all_old_attributes),
     CaseDef("g3_cache_many_files", "3", "group_ai.bat", build_g3_cache_many_files),
+    CaseDef("g3_nested_trailing_names", "3", "group_ai.bat", build_g3_nested_trailing_names),
+    CaseDef("g3_hardlink_readonly", "3", "group_ai.bat", build_g3_hardlink_readonly),
     CaseDef("g2_attributes", "2", "group_system.bat", build_g2_attributes),
     CaseDef("g2_trailing_names", "2", "group_system.bat", build_g2_trailing_names),
     CaseDef("g3_allowed_home", "3", "group_ai.bat", _build_g3_allowed_location("home")),
