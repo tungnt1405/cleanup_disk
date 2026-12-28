@@ -68,8 +68,6 @@ $script:ProcSnapshot = $null
 $script:ProcStopwatch = $null
 $script:RunningCache = @{}
 $script:ProcMatchCache = @{}
-# Per-item memo for Test-NoReparseChain; cleared when Test-Group3Allowed exits.
-$script:ChainCache = $null
 $script:LastProgressLen = 0
 $script:PackageRoots = $null
 $script:TrashSids = $null
@@ -189,31 +187,12 @@ function Test-NoReparseChain {
         if ($root -ieq $full) { return $true }
         $rel = $full.Substring($root.Length).TrimStart([char]92)
         $cur = $root
-        $cache = $script:ChainCache
-        if ($null -ne $cache -and $cache.ContainsKey($full)) { return $cache[$full] }
         foreach ($seg in $rel.Split([char]92)) {
             if ($seg.Length -eq 0) { continue }
             if ($cur.EndsWith([char]92)) { $cur = $cur + $seg } else { $cur = $cur + [char]92 + $seg }
-            if ($null -ne $cache -and $cache.ContainsKey($cur)) {
-                if (-not $cache[$cur]) {
-                    $cache[$full] = $false
-                    return $false
-                }
-                continue
-            }
-            try {
-                $attr = [IO.File]::GetAttributes((ConvertTo-LongPath $cur))
-            } catch {
-                if ($null -ne $cache) { $cache[$cur] = $false; $cache[$full] = $false }
-                return $false
-            }
-            if (([int]$attr -band $script:ReparseFlag) -ne 0) {
-                if ($null -ne $cache) { $cache[$cur] = $false; $cache[$full] = $false }
-                return $false
-            }
-            if ($null -ne $cache) { $cache[$cur] = $true }
+            $attr = [IO.File]::GetAttributes((ConvertTo-LongPath $cur))
+            if (([int]$attr -band $script:ReparseFlag) -ne 0) { return $false }
         }
-        if ($null -ne $cache) { $cache[$full] = $true }
         return $true
     } catch {
         return $false
@@ -690,7 +669,6 @@ function Test-Group3Sidecar {
 function Test-Group3Allowed {
     param([string]$Candidate)
     try {
-        $script:ChainCache = @{}
         if ([string]::IsNullOrEmpty($Candidate) -or (Test-HasControlChar $Candidate) -or (Test-HasParentRef $Candidate)) {
             return $false
         }
@@ -838,8 +816,6 @@ function Test-Group3Allowed {
         return (Test-PathSafe $matchedRoot $Candidate)
     } catch {
         return $false
-    } finally {
-        $script:ChainCache = $null
     }
 }
 
