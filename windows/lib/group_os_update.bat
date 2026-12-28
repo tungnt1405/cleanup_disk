@@ -79,7 +79,13 @@ exit /b 0
 :menu
 call "%~dp0report.bat" :reset
 echo [1/1] Bản cập nhật hệ điều hành
+set "CLEANUP_SPIN_LABEL=Đang tìm 1/1: Bản cập nhật hệ điều hành"
+set "CLEANUP_SPIN_DONE_LABEL=Đã tìm xong 1/1: Bản cập nhật hệ điều hành"
+call "%~dp0common.bat" :spin_start
 call :scan
+set "_om_scan_rc=%errorlevel%"
+call "%~dp0common.bat" :spin_stop
+if not "%_om_scan_rc%"=="0" exit /b %_om_scan_rc%
 if not defined CLEANUP_OSU_LIST exit /b 0
 call :build_report 1
 set "_om_cnt=%CLEANUP_OSU_COUNT%"

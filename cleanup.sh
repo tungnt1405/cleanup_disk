@@ -32,14 +32,6 @@ umask 077
 
 _SPIN_PID=""
 
-_spin_stop() {
-  if [ -n "${_SPIN_PID:-}" ]; then
-    kill "$_SPIN_PID" 2>/dev/null || true
-    wait "$_SPIN_PID" 2>/dev/null || true
-    _SPIN_PID=""
-  fi
-}
-
 trap '_spin_stop; common_cleanup' EXIT
 trap '_spin_stop; exit 130' INT
 trap '_spin_stop; exit 143' TERM
@@ -209,35 +201,12 @@ _scan_group_ui() {
   local g="$1"
   local position="${2:-1}"
   local total="${3:-1}"
-  local label="$position/$total: $(_group_name "$g")"
-  local ell='...'
-  case "$label" in *...) ell='' ;; esac
-  local i ch
-  if [ -t 1 ]; then
-    printf '\r\033[K\033[?7l  [|] Đang tìm %s%s\033[?7h' "$label" "$ell"
-    (
-      i=0
-      while :; do
-        case $((i % 4)) in
-          0) ch='|' ;;
-          1) ch='/' ;;
-          2) ch='-' ;;
-          3) ch='\' ;;
-        esac
-        printf '\r  [%s' "$ch"
-        i=$((i + 1))
-        sleep 0.15 2>/dev/null || sleep 1
-      done
-    ) &
-    _SPIN_PID=$!
-    _scan_group "$g"
-    _spin_stop
-    printf '\r  [✓] Đã tìm xong %s: %s\033[K\n' "$position/$total" "$(_group_name "$g")"
-  else
-    printf '  [...] Đang tìm %s%s\n' "$label" "$ell"
-    _scan_group "$g"
-    printf '  [✓] Đã tìm xong %s: %s\n' "$position/$total" "$(_group_name "$g")"
-  fi
+  local name label
+  name=$(_group_name "$g")
+  label="$position/$total: $name"
+  _spin_start "Đang tìm $label"
+  _scan_group "$g"
+  _spin_stop "Đã tìm xong $label"
 }
 
 _scan_groups_ui() {
@@ -601,7 +570,6 @@ while :; do
       ;;
     2)
       report_reset
-      printf 'Đang phân tích dung lượng, có thể mất vài phút...\n'
       disk_usage_report
       wait_enter
       ;;

@@ -43,6 +43,51 @@ common_cleanup() {
   return 0
 }
 
+_spin_start() {
+  local label="${1:-}"
+  local ell='...'
+  case "$label" in
+    *...) ell='' ;;
+  esac
+  if [ -t 1 ]; then
+    printf '\r\033[K\033[?7l  [|] %s%s\033[?7h' "$label" "$ell"
+    (
+      i=0
+      while :; do
+        case $((i % 4)) in
+          0) ch='|' ;;
+          1) ch='/' ;;
+          2) ch='-' ;;
+          3) ch='\' ;;
+        esac
+        printf '\r  [%s' "$ch"
+        i=$((i + 1))
+        sleep 0.15 2>/dev/null || sleep 1
+      done
+    ) &
+    _SPIN_PID=$!
+  else
+    printf '  [...] %s%s\n' "$label" "$ell"
+  fi
+  return 0
+}
+
+_spin_stop() {
+  if [ -n "${_SPIN_PID:-}" ]; then
+    kill "$_SPIN_PID" 2>/dev/null || true
+    wait "$_SPIN_PID" 2>/dev/null || true
+    _SPIN_PID=""
+  fi
+  if [ "$#" -gt 0 ] && [ -n "${1:-}" ]; then
+    if [ -t 1 ]; then
+      printf '\r  [✓] %s\033[K\n' "$1"
+    else
+      printf '  [✓] %s\n' "$1"
+    fi
+  fi
+  return 0
+}
+
 format_bytes() {
   local bytes="${1:-0}"
   case "$bytes" in

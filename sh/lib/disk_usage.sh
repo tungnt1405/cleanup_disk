@@ -39,6 +39,8 @@ disk_usage_report() {
   local root candidate canonical details size display du_status unreadable=0 limit=0
   local total_count=0 total_bytes=0 wrote_report=0 root_hdr
   local tmp body_file screen_top3 screen_top10 tab
+  local spin_label='Đang phân tích dung lượng thư mục'
+  local spin_done='Đã phân tích xong dung lượng thư mục'
   [ -n "${CLEANUP_DIR:-}" ] && [ -d "$CLEANUP_DIR" ] || {
     printf 'Lỗi: chưa tạo được thư mục làm việc tạm.\n' >&2
     return 1
@@ -51,14 +53,15 @@ disk_usage_report() {
   : > "$body_file" || return 1
   : > "$screen_top3" || return 1
   : > "$screen_top10" || return 1
+  _spin_start "$spin_label"
   while IFS= read -r -d '' root; do
     [ -n "$root" ] || continue
     [ -d "$root" ] || continue
     [ -L "$root" ] && continue
     root_hdr="[$(sanitize_display "$root")]"
-    printf '%s\n' "$root_hdr" >> "$body_file" || return 1
-    printf '%s\n' "$root_hdr" >> "$screen_top3" || return 1
-    printf '%s\n' "$root_hdr" >> "$screen_top10" || return 1
+    printf '%s\n' "$root_hdr" >> "$body_file" || { _spin_stop "$spin_done"; return 1; }
+    printf '%s\n' "$root_hdr" >> "$screen_top3" || { _spin_stop "$spin_done"; return 1; }
+    printf '%s\n' "$root_hdr" >> "$screen_top10" || { _spin_stop "$spin_done"; return 1; }
     canonical=$(safe_root_dir "$root") || {
       unreadable=1
       continue
@@ -68,6 +71,7 @@ disk_usage_report() {
       continue
     fi
     : > "$tmp" || {
+      _spin_stop "$spin_done"
       printf 'Lỗi: không tạo được dữ liệu phân tích dung lượng.\n' >&2
       rm -f -- "$body_file" "$screen_top3" "$screen_top10"
       return 1
@@ -88,6 +92,7 @@ disk_usage_report() {
       esac
       display=$(sanitize_display "$candidate")
       printf '%s\t%s\n' "$size" "$display" >> "$tmp" || {
+        _spin_stop "$spin_done"
         printf 'Lỗi: không ghi được dữ liệu phân tích dung lượng.\n' >&2
         rm -f -- "$tmp" "$body_file" "$screen_top3" "$screen_top10"
         return 1
@@ -98,17 +103,18 @@ disk_usage_report() {
     limit=0
     while IFS="$tab" read -r size display; do
       local line="  $(format_bytes "$size")  $display"
-      printf '%s\n' "$line" >> "$body_file" || return 1
+      printf '%s\n' "$line" >> "$body_file" || { _spin_stop "$spin_done"; return 1; }
       if [ "$limit" -lt 3 ]; then
-        printf '%s\n' "$line" >> "$screen_top3" || return 1
+        printf '%s\n' "$line" >> "$screen_top3" || { _spin_stop "$spin_done"; return 1; }
       fi
       if [ "$limit" -lt 10 ]; then
-        printf '%s\n' "$line" >> "$screen_top10" || return 1
+        printf '%s\n' "$line" >> "$screen_top10" || { _spin_stop "$spin_done"; return 1; }
       fi
       limit=$((limit + 1))
     done < <(LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 "$tmp")
     limit=0
   done < <(_disk_usage_roots)
+  _spin_stop "$spin_done"
   rm -f -- "$tmp"
   if [ "$unreadable" -eq 1 ]; then
     printf '%s\n' 'Một số thư mục không đọc được vì chưa đủ quyền, nên dung lượng có thể thấp hơn thực tế.' >> "$body_file"

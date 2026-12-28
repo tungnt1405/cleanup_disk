@@ -352,7 +352,9 @@ group_browser_menu() {
   CLEAN_FREED=0
   report_reset
   printf '[1/1] Cache trình duyệt\n'
+  _spin_start 'Đang tìm 1/1: Cache trình duyệt'
   group_browser_scan
+  _spin_stop 'Đã tìm xong 1/1: Cache trình duyệt'
   count=$(manifest_count)
   if [ "$count" -eq 0 ]; then
     printf 'Không tìm thấy cache trình duyệt nào.\n'

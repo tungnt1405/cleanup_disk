@@ -37,6 +37,8 @@ if /i "%_CL%"==":run_clean_engine" (shift & goto :run_clean_engine)
 if /i "%_CL%"==":progress_init" (shift & goto :progress_init)
 if /i "%_CL%"==":progress_tick" (shift & goto :progress_tick)
 if /i "%_CL%"==":progress_clear" (shift & goto :progress_clear)
+if /i "%_CL%"==":spin_start" (shift & goto :spin_start)
+if /i "%_CL%"==":spin_stop" (shift & goto :spin_stop)
 if /i "%_CL%"==":delete_record" (shift & goto :delete_record)
 if /i "%_CL%"==":sum_freed" (shift & goto :sum_freed)
 echo Cách dùng: call "%~f0" :label [args]
@@ -620,6 +622,36 @@ if "%CLEANUP_RESULT_ACTIVE%"=="1" if defined CLEANUP_RESULT_FILE (
   )
 )
 powershell -NoProfile -NonInteractive -Command "Write-Output ($env:CLEANUP_PS_PREFIX + ($env:CLEANUP_PS_PATH -replace '[\x00-\x1F\x7F]','?'))" 2>nul
+exit /b 0
+
+:spin_start
+set "_sp_ell=..."
+if "%CLEANUP_SPIN_LABEL:~-3%"=="..." set "_sp_ell="
+set "CLEANUP_SPIN_ELL=%_sp_ell%"
+set "CLEANUP_SPIN_ACTIVE=0"
+if not defined CLEANUP_DIR goto :spin_start_plain
+where powershell >nul 2>nul
+if errorlevel 1 goto :spin_start_plain
+set "CLEANUP_SPIN_DONE_FILE=%CLEANUP_DIR%\spin.done"
+set "CLEANUP_SPIN_PID_FILE=%CLEANUP_DIR%\spin.pid"
+if exist "%CLEANUP_SPIN_DONE_FILE%" del /f /q "%CLEANUP_SPIN_DONE_FILE%" >nul 2>nul
+if exist "%CLEANUP_SPIN_PID_FILE%" del /f /q "%CLEANUP_SPIN_PID_FILE%" >nul 2>nul
+set "CLEANUP_SPIN_ACTIVE=1"
+start "" /b powershell -NoProfile -NonInteractive -Command "$f=$env:CLEANUP_SPIN_DONE_FILE; $pf=$env:CLEANUP_SPIN_PID_FILE; $lbl=$env:CLEANUP_SPIN_LABEL; $ell=$env:CLEANUP_SPIN_ELL; $sp=@('|','/','-','\'); $i=0; Set-Content -LiteralPath $pf -Value $PID; $ppid=0; $parent=$null; $chkP=$false; try{ $ppid=[int](Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -ErrorAction Stop).ParentProcessId }catch{}; if($ppid -gt 0){ $chkP=$true; try{ $parent=[Diagnostics.Process]::GetProcessById($ppid) }catch{ $parent=$null } }; $sw=[Diagnostics.Stopwatch]::StartNew(); $lastSec=-1; if(-not [Console]::IsOutputRedirected){ $w=0; try{ $w=[Console]::WindowWidth - 1 }catch{}; $line='  [|] ' + $lbl + $ell; if($w -gt 0 -and $line.Length -gt $w){ $line=$line.Substring(0, $w) }; [Console]::Write([string][char]13 + $line) }; while(-not (Test-Path -LiteralPath $f)){ if($chkP -and ($null -eq $parent -or $parent.HasExited)){ break }; if(-not [Console]::IsOutputRedirected){ $el=[int][Math]::Floor($sw.Elapsed.TotalSeconds); if($el -ge 10 -and $el -ne $lastSec){ $lastSec=$el; if($el -ge 60){ $et=[string][int][Math]::Floor($el/60)+':'+($el %% 60).ToString('00') } else { $et=$el.ToString()+'s' }; $w=0; try{ $w=[Console]::WindowWidth - 1 }catch{}; $line='  [' + $sp[$i %% 4] + '] ' + $lbl + $ell + ' (' + $et + ')'; if($w -gt 0 -and $line.Length -gt $w){ $line=$line.Substring(0, $w) }; [Console]::Write([string][char]13 + $line) } else { [Console]::Write([string][char]13 + '  [' + $sp[$i %% 4]) } }; Start-Sleep -Milliseconds 150; $i++ }; Remove-Item -LiteralPath $pf -ErrorAction SilentlyContinue"
+exit /b 0
+:spin_start_plain
+echo   [...] %CLEANUP_SPIN_LABEL%%CLEANUP_SPIN_ELL%
+exit /b 0
+
+:spin_stop
+if not "%CLEANUP_SPIN_ACTIVE%"=="1" goto :spin_stop_plain
+type nul > "%CLEANUP_SPIN_DONE_FILE%" 2>nul
+powershell -NoProfile -NonInteractive -Command "$pf=$env:CLEANUP_SPIN_PID_FILE; $n=0; while(-not (Test-Path -LiteralPath $pf) -and $n -lt 20){ Start-Sleep -Milliseconds 100; $n++ }; if(Test-Path -LiteralPath $pf){ $spid=[int](Get-Content -LiteralPath $pf | Select-Object -First 1); try{ Wait-Process -Id $spid -Timeout 3 -ErrorAction Stop }catch{}; if(Get-Process -Id $spid -ErrorAction SilentlyContinue){ try{ Stop-Process -Id $spid -Force -ErrorAction Stop }catch{} } }; $done='  [✓] ' + $env:CLEANUP_SPIN_DONE_LABEL; $pad=[Math]::Max(0, $env:CLEANUP_SPIN_LABEL.Length + 24 - $done.Length); if(-not [Console]::IsOutputRedirected){ try{ $w=[Console]::WindowWidth - 1; if($w -gt 0){ $pad=[Math]::Min($pad, [Math]::Max(0, $w - $done.Length)) } }catch{} }; [Console]::Write([string][char]13 + $done + (' ' * $pad) + [Environment]::NewLine)" 2>nul
+set "CLEANUP_SPIN_ACTIVE=0"
+exit /b 0
+:spin_stop_plain
+echo   [✓] %CLEANUP_SPIN_DONE_LABEL%
+set "CLEANUP_SPIN_ACTIVE=0"
 exit /b 0
 
 :_no_ps

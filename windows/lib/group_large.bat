@@ -170,7 +170,13 @@ exit /b 0
 :menu
 call "%~dp0report.bat" :reset
 echo [1/1] Dữ liệu lớn
+set "CLEANUP_SPIN_LABEL=Đang tìm 1/1: Dữ liệu lớn"
+set "CLEANUP_SPIN_DONE_LABEL=Đã tìm xong 1/1: Dữ liệu lớn"
+call "%~dp0common.bat" :spin_start
 call :scan
+set "_lm_scan_rc=%errorlevel%"
+call "%~dp0common.bat" :spin_stop
+if not "%_lm_scan_rc%"=="0" exit /b %_lm_scan_rc%
 if not defined CLEANUP_LARGE_LIST exit /b 0
 if not exist "%CLEANUP_LARGE_LIST%" goto :lm_empty
 call :build_report 1

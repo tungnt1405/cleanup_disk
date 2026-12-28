@@ -950,11 +950,13 @@ group_large_menu() {
   CLEAN_FREED=0
   group_large_unreadable_reset
   report_reset
-  printf 'Đang tìm dữ liệu lớn...\n'
+  _spin_start 'Đang tìm 1/1: Dữ liệu lớn'
   if ! group_large_scan; then
+    _spin_stop 'Đã tìm xong 1/1: Dữ liệu lớn'
     printf 'Lỗi: không tìm được danh sách dữ liệu lớn.\n' >&2
     return 1
   fi
+  _spin_stop 'Đã tìm xong 1/1: Dữ liệu lớn'
   printf '[1/1] Dữ liệu lớn\n'
   count=$(manifest_count)
   if group_large_unreadable; then
