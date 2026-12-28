@@ -532,7 +532,7 @@ test_menu_two_spinner_stops_before_results() {
   } > "$script" || return 1
   chmod +x "$script"
 
-  python3 - "$script" <<'PY'
+  python3 - "$script" "[$HOME]" <<'PY'
 import errno
 import fcntl
 import os
@@ -543,6 +543,7 @@ import sys
 import termios
 
 script = sys.argv[1]
+result_marker = sys.argv[2]
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 
@@ -581,7 +582,6 @@ if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
 
 output = b"".join(chunks).decode("utf-8", errors="replace")
 done_marker = "[✓] Đã phân tích xong dung lượng thư mục"
-result_marker = "[" + os.environ["HOME"] + "]"
 done_idx = output.find(done_marker)
 result_idx = output.find(result_marker)
 if done_idx < 0:
