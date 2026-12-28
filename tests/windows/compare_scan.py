@@ -206,6 +206,20 @@ def plain_file(b: cc.Builder, path: str | Path, data: bytes = b"data", *, old: b
     return xfile(b, path, data, old=old, expect=False)
 
 
+def reserved_file(b: cc.Builder, path: str | Path, data: bytes = b"reserved") -> str:
+    """Create a reserved device-name file explicitly through the \\\\?\\ prefix."""
+    p = os.fspath(path)
+    ep = cc.win_ext(p)
+    if not ep.startswith("\\\\?\\"):
+        raise RuntimeError(f"reserved-name path did not use \\\\?\\ prefix: {ep}")
+    with open(ep, "wb") as f:
+        f.write(data)
+    t = _old(b)
+    os.utime(ep, (t, t))
+    os.lstat(ep)
+    return p
+
+
 def expect_dir(b: cc.Builder, path: str | Path) -> str:
     p = os.fspath(path)
     b.add(p, "dir", "3")
@@ -450,6 +464,43 @@ def build_session_markers(b: cc.Builder) -> dict:
     mkd(b, svn)
     plain_file(b, svn / "entries", b"svn")
     plain_file(b, deep / "note.txt", b"old")
+    # Project marker that is itself a junction, in a Claude session folder.
+    for idx, (make, uuid, marker_name) in enumerate(
+        (
+            (_claude_project_dir, "55555551-5555-4555-8555-555555555555", ".git"),
+            (_copilot_session_dir, "55555552-5555-4555-8555-555555555555", ".svn"),
+        )
+    ):
+        dm = make(b, uuid)
+        deep = dm
+        for seg in ("deep1", "deep2"):
+            deep = deep / seg
+            mkd(b, deep)
+        target = b.user / f"jtarget_marker_{idx}"
+        mkd(b, target)
+        plain_file(b, target / "HEAD", b"ref: refs/heads/main")
+        link = deep / marker_name
+        b.junction(link, target)
+        cc.set_link_mtime(link, _old(b))
+        plain_file(b, deep / "note.txt", b"old")
+    # Hidden+System project marker file in Claude and Copilot session folders.
+    for uuid, make in (
+        ("66666661-6666-4666-8666-666666666666", _claude_project_dir),
+        ("66666662-6666-4666-8666-666666666666", _copilot_session_dir),
+    ):
+        dm = make(b, uuid)
+        deep = dm
+        for seg in ("deep1", "deep2"):
+            deep = deep / seg
+            mkd(b, deep)
+        b.write_file(
+            deep / "package.json",
+            b"{}",
+            mtime=_old(b),
+            hidden=True,
+            system=True,
+        )
+        plain_file(b, deep / "note.txt", b"old")
     return {}
 
 
@@ -488,14 +539,46 @@ def build_nested_junction(b: cc.Builder) -> dict:
 
 
 def build_trailing_names(b: cc.Builder) -> dict:
-    for d in (
-        _claude_project_dir(b, "55555555-5555-4555-8555-555555555555"),
-        _copilot_session_dir(b, "55555556-5555-4555-8555-555555555555"),
-    ):
+    # Trailing dot/space files with and without an old normal sibling, plus
+    # trailing dot/space folders (with old contents), in Claude and Copilot
+    # session folders.
+    specs = [
+        ("old_file.", False),
+        ("old_file ", False),
+        ("old_file.", True),
+        ("old_file ", True),
+        ("old_dir.", False),
+        ("old_dir ", False),
+        ("old_dir.", True),
+        ("old_dir ", True),
+    ]
+    for agent_idx, make in enumerate((_claude_project_dir, _copilot_session_dir)):
+        for idx, (name, with_sibling) in enumerate(specs):
+            uuid = f"5{agent_idx}{idx}55555-5555-4555-8555-555555555555"
+            d = make(b, uuid)
+            deep = d / "deep1"
+            mkd(b, deep)
+            target = deep / name
+            if name.startswith("old_dir"):
+                mkd(b, target)
+                plain_file(b, target / "inside.txt", b"inside")
+            else:
+                plain_file(b, target, b"trail")
+            if with_sibling:
+                plain_file(b, deep / "normal.txt", b"normal")
+    return {}
+
+
+def build_reserved_names(b: cc.Builder) -> dict:
+    """Reserved-name nested files; the session folders must be kept (not listed)."""
+    names = ("CON", "AUX", "PRN", "COM1", "LPT1", "CON.txt")
+    for idx, name in enumerate(names):
+        uuid = f"1{idx}000000-1000-4000-8000-100000000000"
+        make = _claude_project_dir if idx % 2 == 0 else _copilot_session_dir
+        d = make(b, uuid)
         deep = d / "deep1"
         mkd(b, deep)
-        plain_file(b, deep / "old_file.")
-        plain_file(b, deep / "old_file ")
+        reserved_file(b, deep / name, b"reserved")
     return {}
 
 
@@ -634,6 +717,46 @@ def build_failed_query(b: cc.Builder) -> dict:
     return {}
 
 
+def build_running_antigravity_multi(b: cc.Builder) -> dict:
+    # One running agent (antigravity) with data under several folder names;
+    # every other agent is not running and its old logs must be emitted.
+    for root in (
+        b.user / ".antigravity",
+        b.user / ".antigravity-ide",
+        b.user / ".antigravity ide",
+        b.local / "antigravity",
+        b.local / "antigravity-ide",
+        b.roaming / "antigravity",
+        b.roaming / "antigravity ide",
+    ):
+        mkd(b, root)
+        plain_file(b, root / "old.log", b"antigravity old log")
+        cache = root / "cache"
+        mkd(b, cache)
+        plain_file(b, cache / "blob.bin", b"antigravity cache")
+        logs = root / "logs"
+        mkd(b, logs)
+        old_run = logs / "old_run"
+        mkd(b, old_run)
+        plain_file(b, old_run / "inside.txt", b"antigravity log")
+    for gi, gname in enumerate(("antigravity", "antigravity-cli", "antigravity-ide")):
+        gem = b.user / ".gemini"
+        mkd(b, gem)
+        mkd(b, gem / gname)
+        conv = gem / gname / "conversations"
+        mkd(b, conv)
+        plain_file(b, conv / "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pb", b"proto")
+        if gi == 0:
+            u = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+            plain_file(b, conv / (u + ".db"), b"ag-db")
+            plain_file(b, conv / (u + ".db-wal"), b"ag-wal")
+    for agent in ("claude", "codex", "copilot", "opencode", "hermes"):
+        root = b.user / ("." + agent)
+        mkd(b, root)
+        xfile(b, root / "old.log", (agent + " old").encode(), expect=True)
+    return {}
+
+
 @dataclass
 class ScanCase:
     name: str
@@ -652,10 +775,23 @@ CASES: list[ScanCase] = [
         expect_flag=True,
         description="all emitted group 3 item kinds across all agents/locations",
     ),
-    ScanCase("session_markers", build_session_markers, description="deep mixed-case project markers"),
+    ScanCase(
+        "session_markers",
+        build_session_markers,
+        description="mixed-case, junction and Hidden+System project markers",
+    ),
     ScanCase("nested_new_file", build_nested_new_file, description="nested new file blocks session folder"),
     ScanCase("nested_junction", build_nested_junction, description="nested junction with old own time"),
-    ScanCase("trailing_names", build_trailing_names, description="nested names ending dot/space"),
+    ScanCase(
+        "trailing_names",
+        build_trailing_names,
+        description="nested trailing dot/space files and folders with/without sibling",
+    ),
+    ScanCase(
+        "reserved_names",
+        build_reserved_names,
+        description="nested reserved-name files keep session folders unlisted",
+    ),
     ScanCase(
         "ro_hidden",
         build_ro_hidden,
@@ -694,6 +830,13 @@ CASES: list[ScanCase] = [
         fail_query=True,
         expect_skipped=frozenset(CANONICAL_AGENTS),
         description="failed process query treats all agents as running",
+    ),
+    ScanCase(
+        "running_antigravity_multi",
+        build_running_antigravity_multi,
+        procs=("antigravity",),
+        expect_skipped=frozenset({"antigravity"}),
+        description="running antigravity across several folder names; other agents not running",
     ),
 ]
 

@@ -110,6 +110,11 @@ class NotCovered(Exception):
 # Low-level Windows helpers
 
 
+_RESERVED_NAME_RE = re.compile(
+    r"(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$"
+)
+
+
 def _needs_ext_path(p: str) -> bool:
     if len(p) >= 240 or any(ord(c) < 32 or ord(c) == 127 for c in p):
         return True
@@ -118,6 +123,8 @@ def _needs_ext_path(p: str) -> bool:
         core = core[2:]
     for seg in core.replace("/", "\\").split("\\"):
         if seg and (seg.endswith(".") or seg.endswith(" ")):
+            return True
+        if seg and _RESERVED_NAME_RE.match(seg):
             return True
     return False
 
@@ -1950,6 +1957,34 @@ def build_g3_nested_trailing_names(b: Builder) -> dict:
     return {}
 
 
+def build_g3_reserved_names(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    names = ("CON", "AUX", "PRN", "COM1", "LPT1", "CON.txt")
+    for idx, name in enumerate(names):
+        uuid = f"7777777{idx}-7777-4777-8777-777777777777"
+        if idx % 2 == 0:
+            d = _g3_uuid_dir(b, uuid)
+        else:
+            root = b.user / ".copilot" / "session-state"
+            b.make_dir(b.user / ".copilot")
+            b.make_dir(root)
+            d = root / uuid
+            b.make_dir(d)
+        deep = d / "deep1"
+        b.make_dir(deep, mtime=old)
+        reserved = deep / name
+        ep = win_ext(str(reserved))
+        if not ep.startswith(EXT):
+            raise RuntimeError(f"reserved-name path did not use \\\\?\\ prefix: {ep}")
+        with open(ep, "wb") as f:
+            f.write(b"reserved")
+        os.utime(ep, (old, old))
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+    return {}
+
+
 def build_g3_hardlink_readonly(b: Builder) -> dict:
     g = "3"
     old = b.age_old(7)
@@ -2075,6 +2110,7 @@ CASES: list[CaseDef] = [
     CaseDef("g3_nested_all_old_attributes", "3", "group_ai.bat", build_g3_nested_all_old_attributes),
     CaseDef("g3_cache_many_files", "3", "group_ai.bat", build_g3_cache_many_files),
     CaseDef("g3_nested_trailing_names", "3", "group_ai.bat", build_g3_nested_trailing_names),
+    CaseDef("g3_reserved_names", "3", "group_ai.bat", build_g3_reserved_names),
     CaseDef("g3_hardlink_readonly", "3", "group_ai.bat", build_g3_hardlink_readonly),
     CaseDef("g3_path_spellings", "3", "group_ai.bat", build_g3_path_spellings),
     CaseDef("g2_attributes", "2", "group_system.bat", build_g2_attributes),
