@@ -279,9 +279,8 @@ if "%_sg%"=="6" call "%LIB%\group_trash.bat" scan
 if "%_sg%"=="8" call "%LIB%\group_large.bat" scan
 if "%_sg%"=="9" call "%LIB%\group_browser.bat" scan
 if "%_sg%"=="10" call "%LIB%\group_os_update.bat" scan
-set "_sg_rc=%errorlevel%"
 call "%LIB%\common.bat" :spin_stop
-exit /b %_sg_rc%
+exit /b 0
 
 :_scan_all
 call :_scan_group_ui 2 1 5

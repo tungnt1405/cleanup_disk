@@ -520,6 +520,93 @@ if done_count != 1:
 PY
 }
 
+test_menu_two_spinner_stops_before_results() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf 'SKIP: python3 not available for menu 2 pty spinner test\n'
+    return 0
+  fi
+  local script="$SANDBOX/menu-two-pty-test.sh"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'printf "2\\n\\n12\\n" | bash "%s"\n' "$APP_COPY/cleanup.sh"
+  } > "$script" || return 1
+  chmod +x "$script"
+
+  python3 - "$script" <<'PY'
+import errno
+import fcntl
+import os
+import pty
+import select
+import struct
+import sys
+import termios
+
+script = sys.argv[1]
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    os.dup2(slave, 0)
+    os.dup2(slave, 1)
+    os.dup2(slave, 2)
+    os.close(master)
+    os.close(slave)
+    os.execvp("bash", ["bash", script])
+
+os.close(slave)
+chunks = []
+while True:
+    r, _, _ = select.select([master], [], [], 10.0)
+    if not r:
+        break
+    try:
+        data = os.read(master, 4096)
+    except OSError as exc:
+        if exc.errno == errno.EIO:
+            break
+        raise
+    if not data:
+        break
+    chunks.append(data)
+
+os.close(master)
+_, status = os.waitpid(pid, 0)
+if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+    sys.stderr.write(f"menu 2 child exited with status {status}\n")
+    sys.exit(1)
+
+output = b"".join(chunks).decode("utf-8", errors="replace")
+done_marker = "[✓] Đã phân tích xong dung lượng thư mục"
+result_marker = "[" + os.environ["HOME"] + "]"
+done_idx = output.find(done_marker)
+result_idx = output.find(result_marker)
+if done_idx < 0:
+    sys.stderr.write("missing done line for menu 2 spinner\n")
+    sys.exit(1)
+if result_idx < 0:
+    sys.stderr.write("missing disk usage result header\n")
+    sys.exit(1)
+if done_idx > result_idx:
+    sys.stderr.write("done line must appear before the first result line\n")
+    sys.exit(1)
+for raw_line in output.split("\n"):
+    line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+    logical = line.split("\r")[-1]
+    if result_marker in logical:
+        if not logical.startswith(result_marker):
+            sys.stderr.write(f"result text shares the spinner line: {logical!r}\n")
+            sys.exit(1)
+        break
+else:
+    sys.stderr.write("missing logical result line\n")
+    sys.exit(1)
+PY
+}
+
 common_init || exit 1
 
 sparse="$SANDBOX/sparse-file"
@@ -537,6 +624,7 @@ run_case 'menu 0 and 5 headings use positional numbering' test_group_headings_nu
 run_case 'menu 9 reports usage without deleting data' test_analysis_does_not_delete
 run_case 'menu 3 sandbox deletes only safe temp and excludes special paths' test_menu_three_sandbox_excludes_special_paths
 run_case 'spinner prints label once on a 60-column tty' test_spinner_does_not_repeat_label_on_narrow_tty
+run_case 'menu 2 spinner stops before results on a tty' test_menu_two_spinner_stops_before_results
 
 if [ "$FAILURES" -ne 0 ]; then
   printf 'FAIL: %s test case(s)\n' "$FAILURES"

@@ -570,9 +570,7 @@ while :; do
       ;;
     2)
       report_reset
-      _spin_start 'Đang phân tích dung lượng thư mục'
       disk_usage_report
-      _spin_stop 'Đã phân tích xong dung lượng thư mục'
       wait_enter
       ;;
     3)
