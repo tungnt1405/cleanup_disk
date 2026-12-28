@@ -44,6 +44,10 @@ BS = "\\"
 EXT = "\\\\?\\"
 FILE_ATTR_REPARSE = 0x400
 
+class FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _k32.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
 _k32.GetFileAttributesW.restype = wintypes.DWORD
@@ -67,6 +71,13 @@ _k32.GetLogicalDrives.argtypes = []
 _k32.GetLogicalDrives.restype = wintypes.DWORD
 _k32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 _k32.GetDriveTypeW.restype = wintypes.DWORD
+_k32.SetFileTime.argtypes = [
+    wintypes.HANDLE,
+    ctypes.POINTER(FILETIME),
+    ctypes.POINTER(FILETIME),
+    ctypes.POINTER(FILETIME),
+]
+_k32.SetFileTime.restype = wintypes.BOOL
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 DRIVE_REMOVABLE = 2
 DRIVE_FIXED = 3
@@ -225,6 +236,30 @@ def lock_file(path: str) -> int:
         err = ctypes.get_last_error()
         raise OSError(f"cannot lock {path!r} (winerror {err})")
     return int(h)
+
+
+def set_link_mtime(path: str | Path, mtime: float) -> None:
+    """Set a reparse point's own last-write time without following the link."""
+    h = _k32.CreateFileW(
+        win_ext(path),
+        0x0100,  # FILE_WRITE_ATTRIBUTES
+        0x7,  # FILE_SHARE_READ | WRITE | DELETE
+        None,
+        3,  # OPEN_EXISTING
+        0x02200000,  # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+        None,
+    )
+    if h == INVALID_HANDLE or h in (0, None):
+        err = ctypes.get_last_error()
+        raise OSError(f"cannot open link {path!r} (winerror {err})")
+    try:
+        ticks = int(round((mtime + 11644473600) * 10000000))
+        ft = FILETIME(ticks & 0xFFFFFFFF, (ticks >> 32) & 0xFFFFFFFF)
+        if not _k32.SetFileTime(h, None, None, ctypes.byref(ft)):
+            err = ctypes.get_last_error()
+            raise OSError(f"cannot set link mtime {path!r} (winerror {err})")
+    finally:
+        _k32.CloseHandle(h)
 
 
 def close_handle(h: int) -> None:
@@ -1752,6 +1787,205 @@ def build_g3_path_limits(b: Builder) -> dict:
     return {}
 
 
+def _g3_uuid_dir(b: Builder, name: str) -> Path:
+    root = b.user / ".claude" / "projects" / "p"
+    b.make_dir(root)
+    d = root / name
+    b.make_dir(d)
+    return d
+
+
+def build_g3_nested_project_markers(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    # project marker as a file in a deep descendant folder
+    d_file = _g3_uuid_dir(b, "11111111-1111-4111-8111-111111111111")
+    cur = d_file
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    b.write_file(cur / "package.json", b"{}", mtime=old)
+    b.write_file(cur / "note.txt", b"old", mtime=old)
+    b.make_dir(d_file, mtime=old)
+    b.add(d_file, "dir", g)
+    # project marker as a folder in a deep descendant folder
+    d_dir = _g3_uuid_dir(b, "22222222-2222-4222-8222-222222222222")
+    cur = d_dir
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    git = cur / ".git"
+    b.make_dir(git, mtime=old)
+    b.write_file(git / "HEAD", b"ref: refs/heads/main", mtime=old)
+    b.write_file(cur / "note.txt", b"old", mtime=old)
+    b.make_dir(d_dir, mtime=old)
+    b.add(d_dir, "dir", g)
+    # mixed-case project markers in deep descendant folders
+    d_upper_file = _g3_uuid_dir(b, "88888888-8888-4888-8888-888888888888")
+    cur = d_upper_file
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    b.write_file(cur / "PACKAGE.JSON", b"{}", mtime=old)
+    b.write_file(cur / "note.txt", b"old", mtime=old)
+    b.make_dir(d_upper_file, mtime=old)
+    b.add(d_upper_file, "dir", g)
+    d_upper_dir = _g3_uuid_dir(b, "99999999-9999-4999-8999-999999999999")
+    cur = d_upper_dir
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    upper_git = cur / ".GIT"
+    b.make_dir(upper_git, mtime=old)
+    b.write_file(upper_git / "HEAD", b"ref: refs/heads/main", mtime=old)
+    b.write_file(cur / "note.txt", b"old", mtime=old)
+    b.make_dir(d_upper_dir, mtime=old)
+    b.add(d_upper_dir, "dir", g)
+    return {}
+
+
+def build_g3_nested_new_file(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    new = b.age_new(7)
+    d = _g3_uuid_dir(b, "33333333-3333-4333-8333-333333333333")
+    cur = d
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    b.write_file(cur / "old.jsonl", b"old", mtime=old)
+    b.write_file(cur / "new.jsonl", b"new", mtime=new)
+    b.make_dir(d, mtime=old)
+    b.add(d, "dir", g)
+    return {}
+
+
+def build_g3_nested_junction(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    # nested junction inside a Claude session folder: allow check must refuse the item
+    d = _g3_uuid_dir(b, "44444444-4444-4444-8444-444444444444")
+    cur = d
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    b.write_file(d / "old.jsonl", b"old", mtime=old)
+    target = b.user / "jtarget_g3_session"
+    b.make_dir(target)
+    b.write_file(target / "keep.txt", b"keep", mtime=old)
+    b.junction(cur / "link", target)
+    set_link_mtime(cur / "link", old)
+    b.make_dir(d, mtime=old)
+    b.add(d, "dir", g)
+    # nested junction inside an allowed cache folder: pre-walk must abort before deleting siblings
+    cache = b.user / ".claude" / "gpucache"
+    b.make_dir(cache, mtime=old)
+    b.write_file(cache / "sibling.txt", b"keep sibling", mtime=old)
+    sub = cache / "deep1" / "deep2"
+    b.make_dir(sub, mtime=old)
+    b.make_dir(cache / "deep1", mtime=old)
+    target2 = b.user / "jtarget_g3_cache"
+    b.make_dir(target2)
+    b.write_file(target2 / "keep.txt", b"keep", mtime=old)
+    b.junction(sub / "link", target2)
+    set_link_mtime(sub / "link", old)
+    b.add(cache, "dir", g)
+    return {}
+
+
+def build_g3_nested_all_old_attributes(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    d = _g3_uuid_dir(b, "55555555-5555-4555-8555-555555555555")
+    cur = d
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    b.write_file(cur / "normal.txt", b"normal", mtime=old)
+    b.write_file(cur / "readonly.txt", b"readonly", mtime=old, readonly=True)
+    b.write_file(cur / "hidden.txt", b"hidden", mtime=old, hidden=True)
+    b.write_file(cur / "ro_hidden.txt", b"ro hidden", mtime=old, readonly=True, hidden=True)
+    hidden_dir = cur / "hidden_dir"
+    b.make_dir(hidden_dir, mtime=old)
+    b.set_attrs(hidden_dir, hidden=True)
+    b.write_file(hidden_dir / "inside.txt", b"inside", mtime=old)
+    ro_dir = cur / "ro_dir"
+    b.make_dir(ro_dir, mtime=old)
+    b.set_attrs(ro_dir, readonly=True)
+    b.write_file(ro_dir / "inside.txt", b"inside", mtime=old)
+    b.make_dir(d, mtime=old)
+    b.add(d, "dir", g)
+    return {}
+
+
+def build_g3_cache_many_files(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    cache = root / "cache"
+    b.make_dir(cache)
+    for i in range(300):
+        sub = cache / f"d{i % 12}"
+        b.write_file(sub / f"f{i:03}.bin", b"cache", mtime=old)
+    b.add(cache, "dir", g)
+    return {}
+
+
+def build_g3_nested_trailing_names(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    for uuid, name in (
+        ("66666666-6666-4666-8666-666666666666", "old_file."),
+        ("77777777-7777-4777-8777-777777777777", "old_file "),
+    ):
+        d = _g3_uuid_dir(b, uuid)
+        cur = d
+        for seg in ("deep1", "deep2", "deep3"):
+            cur = cur / seg
+            b.make_dir(cur, mtime=old)
+        b.write_file(cur / name, b"old", mtime=old)
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+    return {}
+
+
+def build_g3_hardlink_readonly(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    cache = root / "cache"
+    b.make_dir(cache)
+    inside = cache / "hardlink.bin"
+    b.write_file(inside, b"hard", mtime=old)
+    outside = b.user / "hardlink_outside.bin"
+    os.link(win_ext(inside), win_ext(outside))
+    b.set_attrs(outside, readonly=True)
+    b.add(cache, "dir", g)
+    return {}
+
+
+def build_g3_path_spellings(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    cache = root / "cache"
+    b.make_dir(cache)
+    b.write_file(cache / "c.txt", b"cache", mtime=old)
+    sb = str(b.sb)
+    cache_raw = sb.replace("\\", "/") + str(cache)[len(sb) :]
+    b.add(cache, "dir", g, raw=cache_raw)
+    conv = b.user / ".gemini" / "antigravity" / "conversations"
+    b.make_dir(conv)
+    pb = conv / "cccccccc-cccc-4ccc-8ccc-cccccccccccc.pb"
+    b.write_file(pb, b"proto", mtime=old)
+    pb_raw = sb + "\\\\" + str(pb)[len(sb) + 1 :]
+    b.add(pb, "file", g, raw=pb_raw)
+    return {}
+
+
 BORDER_DIR_LENS = (240, 244, 245, 246, 247, 248, 249, 250, 254, 255, 256, 257, 258, 259)
 BORDER_DIR_LENS_A = (240, 244, 245, 246, 247, 248, 249, 250)
 BORDER_DIR_LENS_B = (254, 255, 256, 257, 258, 259)
@@ -1835,6 +2069,14 @@ CASES: list[CaseDef] = [
     CaseDef("g2_long_paths", "2", "group_system.bat", build_g2_long_paths),
     CaseDef("g2_path_limits", "2", "group_system.bat", build_g2_path_limits),
     CaseDef("g3_path_limits", "3", "group_ai.bat", build_g3_path_limits),
+    CaseDef("g3_nested_project_markers", "3", "group_ai.bat", build_g3_nested_project_markers),
+    CaseDef("g3_nested_new_file", "3", "group_ai.bat", build_g3_nested_new_file),
+    CaseDef("g3_nested_junction", "3", "group_ai.bat", build_g3_nested_junction),
+    CaseDef("g3_nested_all_old_attributes", "3", "group_ai.bat", build_g3_nested_all_old_attributes),
+    CaseDef("g3_cache_many_files", "3", "group_ai.bat", build_g3_cache_many_files),
+    CaseDef("g3_nested_trailing_names", "3", "group_ai.bat", build_g3_nested_trailing_names),
+    CaseDef("g3_hardlink_readonly", "3", "group_ai.bat", build_g3_hardlink_readonly),
+    CaseDef("g3_path_spellings", "3", "group_ai.bat", build_g3_path_spellings),
     CaseDef("g2_attributes", "2", "group_system.bat", build_g2_attributes),
     CaseDef("g2_trailing_names", "2", "group_system.bat", build_g2_trailing_names),
     CaseDef("g3_allowed_home", "3", "group_ai.bat", _build_g3_allowed_location("home")),
