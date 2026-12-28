@@ -82,7 +82,13 @@ exit /b 0
 :menu
 call "%~dp0report.bat" :reset
 echo [1/1] Cache trình duyệt
+set "CLEANUP_SPIN_LABEL=Đang tìm 1/1: Cache trình duyệt"
+set "CLEANUP_SPIN_DONE_LABEL=Đã tìm xong 1/1: Cache trình duyệt"
+call "%~dp0common.bat" :spin_start
 call :scan
+set "_bm_scan_rc=%errorlevel%"
+call "%~dp0common.bat" :spin_stop
+if not "%_bm_scan_rc%"=="0" exit /b %_bm_scan_rc%
 if not defined CLEANUP_BROWSER_LIST exit /b 0
 if not exist "%CLEANUP_BROWSER_LIST%" goto :bm_empty
 call :build_report 1

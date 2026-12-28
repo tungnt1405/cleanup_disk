@@ -397,6 +397,13 @@ def check_file(path: Path, common_dispatch: set[str]) -> list[str]:
         errors.extend(_check_common_long_path(text))
         errors.extend(_check_fix_console_font(text))
         errors.extend(_check_common_progress_and_batch_manifest(text))
+        errors.extend(_check_common_spinner(text))
+
+    if path.name.lower() == "disk_usage.bat" and path.parent.name.lower() == "lib":
+        errors.extend(_check_menu_spinner(text, "report", "disk_usage.bat"))
+
+    if path.name.lower() in {"group_browser.bat", "group_large.bat", "group_os_update.bat"} and path.parent.name.lower() == "lib":
+        errors.extend(_check_menu_spinner(text, "menu", path.name))
 
     if path.name.lower() == "group_os_update.bat":
         errors.extend(_check_os_update_finally(text))
@@ -573,12 +580,51 @@ def _check_cleanup_spinner(text: str) -> list[str]:
     block = _extract_label_block(text, "_scan_group_ui")
     if not block:
         return ["cleanup.bat missing required label ':_scan_group_ui'"]
-    if re.search(r"TotalSeconds\s*-lt\s*\d+", block, re.IGNORECASE):
-        errs.append("cleanup.bat :_scan_group_ui spinner must not have a fixed time limit")
-    if "HasExited" not in block:
-        errs.append("cleanup.bat :_scan_group_ui spinner must exit when parent process exits (HasExited)")
-    if "Elapsed.TotalSeconds" not in block:
-        errs.append("cleanup.bat :_scan_group_ui spinner must display elapsed time")
+    if re.search(r"\bpowershell\b.*-Command\b", block, re.IGNORECASE):
+        errs.append("cleanup.bat :_scan_group_ui must use common.bat spinner labels, not inline PowerShell")
+    for needle in (":spin_start", ":spin_stop"):
+        if needle not in block:
+            errs.append(f"cleanup.bat :_scan_group_ui must call '{needle}'")
+    return errs
+
+
+def _check_common_spinner(text: str) -> list[str]:
+    errs: list[str] = []
+    for lbl in ("spin_start", "spin_stop"):
+        if not re.search(rf'if\s+/i\s+"%_CL%"==":{lbl}"', text, re.IGNORECASE):
+            errs.append(f"common.bat dispatch table missing ':{lbl}'")
+        if not _extract_label_block(text, lbl):
+            errs.append(f"common.bat missing required label ':{lbl}'")
+    block = _extract_label_block(text, "spin_start")
+    if block:
+        if re.search(r"TotalSeconds\s*-lt\s*\d+", block, re.IGNORECASE):
+            errs.append("common.bat :spin_start spinner must not have a fixed time limit")
+        if "HasExited" not in block:
+            errs.append("common.bat :spin_start spinner must exit when parent process exits (HasExited)")
+        if "Elapsed.TotalSeconds" not in block:
+            errs.append("common.bat :spin_start spinner must display elapsed time")
+        if "CLEANUP_SPIN_LABEL" not in block:
+            errs.append("common.bat :spin_start must read running label from CLEANUP_SPIN_LABEL")
+    stop = _extract_label_block(text, "spin_stop")
+    if stop and "CLEANUP_SPIN_DONE_LABEL" not in stop:
+        errs.append("common.bat :spin_stop must read done label from CLEANUP_SPIN_DONE_LABEL")
+    return errs
+
+
+def _check_menu_spinner(text: str, label: str, fname: str) -> list[str]:
+    errs: list[str] = []
+    block = _extract_label_block(text, label)
+    if not block:
+        return [f"{fname} missing label ':{label}'"]
+    positions: dict[str, int] = {}
+    for needle in (":spin_start", ":spin_stop"):
+        m = re.search(rf'\bcall\s+"[^"]*"\s+{re.escape(needle)}\b', block, re.IGNORECASE)
+        if not m:
+            errs.append(f"{fname} :{label} must call '{needle}'")
+        else:
+            positions[needle] = m.start()
+    if ":spin_start" in positions and ":spin_stop" in positions and positions[":spin_start"] > positions[":spin_stop"]:
+        errs.append(f"{fname} :{label} must call ':spin_start' before ':spin_stop'")
     return errs
 
 
@@ -1482,10 +1528,50 @@ def run_self_test() -> list[str]:
     failures.extend(_self_test_group_system_contract())
 
     # Negative self-tests for progress, spinner, batch manifest, and QuickEdit restore
-    if not any("fixed time limit" in e for e in _check_cleanup_spinner(":_scan_group_ui\nwhile($true -and ((Get-Date)-$t0).TotalSeconds -lt 600){ $parent.HasExited; $sw.Elapsed.TotalSeconds }\n:other\n")):
+    common_spinner_base = (
+        'if /i "%_CL%"==":spin_start" (shift & goto :spin_start)\r\n'
+        'if /i "%_CL%"==":spin_stop" (shift & goto :spin_stop)\r\n'
+        ':spin_start\r\n'
+        'echo CLEANUP_SPIN_LABEL\r\n'
+        ':spin_stop\r\n'
+        'echo CLEANUP_SPIN_DONE_LABEL\r\n'
+    )
+    if not any("fixed time limit" in e for e in _check_common_spinner(
+        common_spinner_base.replace(
+            ':spin_start\r\n',
+            ':spin_start\r\nwhile($true -and ((Get-Date)-$t0).TotalSeconds -lt 600){ $parent.HasExited; $sw.Elapsed.TotalSeconds }\r\n',
+        )
+    )):
         failures.append("self-test 'spinner_limit' expected fixed time limit error")
-    if not any("HasExited" in e for e in _check_cleanup_spinner(":_scan_group_ui\n$sw.Elapsed.TotalSeconds\n:other\n")):
+    if not any("HasExited" in e for e in _check_common_spinner(
+        common_spinner_base.replace(':spin_start\r\n', ':spin_start\r\n$sw.Elapsed.TotalSeconds\r\n')
+    )):
         failures.append("self-test 'spinner_parent' expected HasExited error")
+    if not any("display elapsed time" in e for e in _check_common_spinner(
+        common_spinner_base.replace(':spin_start\r\n', ':spin_start\r\nwhile($true){ $parent.HasExited }\r\n')
+    )):
+        failures.append("self-test 'spinner_elapsed' expected elapsed time error")
+    for fname, label in (
+        ("disk_usage.bat", "report"),
+        ("group_browser.bat", "menu"),
+        ("group_large.bat", "menu"),
+        ("group_os_update.bat", "menu"),
+    ):
+        good_block = (
+            f':{label}\r\n'
+            'call "%~dp0common.bat" :spin_start\r\n'
+            'call :scan\r\n'
+            'call "%~dp0common.bat" :spin_stop\r\n'
+        )
+        if _check_menu_spinner(good_block, label, fname):
+            failures.append(f"self-test 'menu_spinner_{fname}' positive case unexpectedly failed: {_check_menu_spinner(good_block, label, fname)}")
+        for missing in (":spin_start", ":spin_stop"):
+            bad_block = good_block.replace(f'call "%~dp0common.bat" {missing}', "rem removed")
+            errs = _check_menu_spinner(bad_block, label, fname)
+            if not any(missing in e for e in errs):
+                failures.append(f"self-test 'menu_spinner_{fname}_{missing}' expected missing {missing} error, got {errs}")
+    if not any(":spin_start" in e for e in _check_cleanup_spinner(":_scan_group_ui\ncall :_helper\n:other\n")):
+        failures.append("self-test 'scan_group_spinner' expected missing :spin_start error")
     if not any(":restore_console_mode" in e for e in _check_cleanup_restore_mode(":finish\nexit /b 0\n:_arg_aidays_usage\nexit /b 2\n")):
         failures.append("self-test 'restore_console_mode' expected restore error")
     if not any("must use ':manifest_add_list'" in e for e in _check_group_scan_uses_batch_manifest(":scan\ncall x :manifest_add_env\n:other\n", "group_x.bat")):

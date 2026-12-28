@@ -377,8 +377,18 @@ group_os_update_menu() {
   printf '[1/1] Bản cập nhật hệ điều hành\n'
   local actions="$CLEANUP_DIR/group_os_update.actions"
   body_file="$CLEANUP_DIR/group_os_update.report"
+  if command -v _spin_start >/dev/null 2>&1; then
+    _spin_start 'Đang tìm 1/1: Bản cập nhật hệ điều hành'
+  else
+    printf '  [...] Đang tìm 1/1: Bản cập nhật hệ điều hành...\n'
+  fi
   _gou_scan_actions "$actions"
   _gou_build_report "$actions" "$body_file"
+  if command -v _spin_stop >/dev/null 2>&1; then
+    _spin_stop 'Đã tìm xong 1/1: Bản cập nhật hệ điều hành'
+  else
+    printf '  [✓] Đã tìm xong 1/1: Bản cập nhật hệ điều hành\n'
+  fi
   count=$_GOU_COUNT
   report_count=$_GOU_REPORT_COUNT
   if [ "$count" -eq 0 ] && [ "$report_count" -eq 0 ]; then

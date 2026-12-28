@@ -191,7 +191,8 @@ EOF
 ) || return 1
     contains "$output" 'Lựa chọn không hợp lệ.' || return 1
     if [ "$bad" = '1 abc' ]; then
-      contains "$output" 'Đang tìm dữ liệu lớn...' || return 1
+      contains "$output" 'Đang tìm 1/1: Dữ liệu lớn' || return 1
+      contains "$output" 'Đã tìm xong 1/1: Dữ liệu lớn' || return 1
       contains "$output" '[1/1] Dữ liệu lớn' || return 1
     fi
   done
@@ -381,7 +382,8 @@ test_analysis_does_not_delete() {
   grep -Fq 'Một số thư mục không đọc được vì chưa đủ quyền, nên dung lượng có thể thấp hơn thực tế.' "$SANDBOX/disk-usage.out" || return 1
   [ -f "$marker" ] || return 1
   printf '2\n\n12\n' | "$APP_COPY/cleanup.sh" > "$SANDBOX/menu-nine.out" 2>&1 || return 1
-  grep -Fq 'Đang phân tích dung lượng, có thể mất vài phút...' "$SANDBOX/menu-nine.out" || return 1
+  grep -Fq 'Đang phân tích dung lượng thư mục' "$SANDBOX/menu-nine.out" || return 1
+  grep -Fq 'Đã phân tích xong dung lượng thư mục' "$SANDBOX/menu-nine.out" || return 1
   grep -Fq "$HOME/.cache" "$SANDBOX/menu-nine.out" || return 1
   [ -f "$marker" ]
 }
@@ -438,7 +440,12 @@ test_spinner_does_not_repeat_label_on_narrow_tty() {
   {
     printf '_SPIN_PID=""\n'
     awk '
-      /^_spin_stop\(\) \{/ || /^_group_name\(\) \{/ || /^_scan_group_ui\(\) \{/ { in_fn=1 }
+      /^_spin_start\(\) \{/ || /^_spin_stop\(\) \{/ { in_fn=1 }
+      in_fn { print }
+      in_fn && /^\}$/ { in_fn=0; print "" }
+    ' "$ROOT/sh/lib/common.sh"
+    awk '
+      /^_group_name\(\) \{/ || /^_scan_group_ui\(\) \{/ { in_fn=1 }
       in_fn { print }
       in_fn && /^\}$/ { in_fn=0; print "" }
     ' "$ROOT/cleanup.sh"
