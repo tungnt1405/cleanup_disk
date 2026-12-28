@@ -110,6 +110,11 @@ class NotCovered(Exception):
 # Low-level Windows helpers
 
 
+_RESERVED_NAME_RE = re.compile(
+    r"(?i)^(con|prn|aux|nul|(com|lpt)[1-9¹²³])(\.[^.]*)?$"
+)
+
+
 def _needs_ext_path(p: str) -> bool:
     if len(p) >= 240 or any(ord(c) < 32 or ord(c) == 127 for c in p):
         return True
@@ -118,6 +123,8 @@ def _needs_ext_path(p: str) -> bool:
         core = core[2:]
     for seg in core.replace("/", "\\").split("\\"):
         if seg and (seg.endswith(".") or seg.endswith(" ")):
+            return True
+        if seg and _RESERVED_NAME_RE.match(seg):
             return True
     return False
 
@@ -1950,6 +1957,83 @@ def build_g3_nested_trailing_names(b: Builder) -> dict:
     return {}
 
 
+def build_g3_reserved_names(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    names = ("CON", "AUX", "PRN", "COM1", "LPT1", "CON.txt")
+    for idx, name in enumerate(names):
+        uuid = f"7777777{idx}-7777-4777-8777-777777777777"
+        if idx % 2 == 0:
+            d = _g3_uuid_dir(b, uuid)
+        else:
+            root = b.user / ".copilot" / "session-state"
+            b.make_dir(b.user / ".copilot")
+            b.make_dir(root)
+            d = root / uuid
+            b.make_dir(d)
+        deep = d / "deep1"
+        b.make_dir(deep, mtime=old)
+        reserved = deep / name
+        ep = win_ext(str(reserved))
+        if not ep.startswith(EXT):
+            raise RuntimeError(f"reserved-name path did not use \\\\?\\ prefix: {ep}")
+        with open(ep, "wb") as f:
+            f.write(b"reserved")
+        os.utime(ep, (old, old))
+        b.make_dir(d, mtime=old)
+        b.add(d, "dir", g)
+
+    claude_root = b.user / ".claude"
+    proj_root = claude_root / "projects"
+    b.make_dir(claude_root)
+    b.make_dir(proj_root)
+    # Chat files inside project folders named con / aux.d were skipped by the old engine.
+    for folder in ("con", "aux.d"):
+        pd = proj_root / folder
+        b.make_dir(pd)
+        chat = pd / "chat.jsonl"
+        ep = win_ext(str(chat))
+        if not ep.startswith(EXT):
+            raise RuntimeError(f"reserved project path did not use \\\\?\\ prefix: {ep}")
+        with open(ep, "wb") as f:
+            f.write(b"chat")
+        os.utime(ep, (old, old))
+        b.make_dir(pd, mtime=old)
+        b.add(chat, "file", g)
+    # Cache folder containing a reserved-name file was deleted by the old engine.
+    cache = claude_root / "cache"
+    b.make_dir(cache)
+    deep = cache / "deep1"
+    b.make_dir(deep)
+    reserved = deep / "CON"
+    ep = win_ext(str(reserved))
+    if not ep.startswith(EXT):
+        raise RuntimeError(f"reserved cache path did not use \\\\?\\ prefix: {ep}")
+    with open(ep, "wb") as f:
+        f.write(b"cache-reserved")
+    os.utime(ep, (old, old))
+    b.make_dir(deep, mtime=old)
+    b.make_dir(cache, mtime=old)
+    b.add(cache, "dir", g)
+    # Allowed look-alikes nested in a session folder were still deleted by the old engine.
+    d = _g3_uuid_dir(b, "88888888-8888-4888-8888-888888888888")
+    deep = d / "deep1"
+    b.make_dir(deep, mtime=old)
+    for name in ("com0", "com10", "con.a.b", "x.con"):
+        b.write_file(deep / name, name.encode(), mtime=old)
+    b.make_dir(d, mtime=old)
+    b.add(d, "dir", g)
+    # Allowed look-alike project folders/chat files were still deleted by the old engine.
+    for idx, folder in enumerate(("com0", "com10", "con.a.b", "x.con")):
+        pd = proj_root / folder
+        b.make_dir(pd)
+        chat = pd / f"chat_{idx}.jsonl"
+        b.write_file(chat, b"chat", mtime=old)
+        b.make_dir(pd, mtime=old)
+        b.add(chat, "file", g)
+    return {}
+
+
 def build_g3_hardlink_readonly(b: Builder) -> dict:
     g = "3"
     old = b.age_old(7)
@@ -2075,6 +2159,7 @@ CASES: list[CaseDef] = [
     CaseDef("g3_nested_all_old_attributes", "3", "group_ai.bat", build_g3_nested_all_old_attributes),
     CaseDef("g3_cache_many_files", "3", "group_ai.bat", build_g3_cache_many_files),
     CaseDef("g3_nested_trailing_names", "3", "group_ai.bat", build_g3_nested_trailing_names),
+    CaseDef("g3_reserved_names", "3", "group_ai.bat", build_g3_reserved_names),
     CaseDef("g3_hardlink_readonly", "3", "group_ai.bat", build_g3_hardlink_readonly),
     CaseDef("g3_path_spellings", "3", "group_ai.bat", build_g3_path_spellings),
     CaseDef("g2_attributes", "2", "group_system.bat", build_g2_attributes),

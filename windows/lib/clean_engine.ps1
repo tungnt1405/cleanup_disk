@@ -104,6 +104,12 @@ function Test-HasParentRef {
     return ($Path -match '(^|[\\/])\.\.([\\/]|$)')
 }
 
+function Test-ReservedDosName {
+    param([string]$Name)
+    if ([string]::IsNullOrEmpty($Name)) { return $false }
+    return ($Name -imatch '^(con|prn|aux|nul|(com|lpt)[1-9\u00b9\u00b2\u00b3])(\.[^.]*)?$')
+}
+
 function Test-ClassicOwnPathTooLong {
     param([string]$Path, [switch]$IsDirForChildList)
     if ([string]::IsNullOrEmpty($Path)) { return $true }
@@ -189,6 +195,7 @@ function Test-NoReparseChain {
         $cur = $root
         foreach ($seg in $rel.Split([char]92)) {
             if ($seg.Length -eq 0) { continue }
+            if (Test-ReservedDosName $seg) { return $false }
             if ($cur.EndsWith([char]92)) { $cur = $cur + $seg } else { $cur = $cur + [char]92 + $seg }
             $attr = [IO.File]::GetAttributes((ConvertTo-LongPath $cur))
             if (([int]$attr -band $script:ReparseFlag) -ne 0) { return $false }
@@ -297,6 +304,7 @@ function Test-DirAllOld {
         while ($q.Count -gt 0) {
             $cur = $q.Dequeue()
             foreach ($child in (New-Object IO.DirectoryInfo $cur).GetFileSystemInfos()) {
+                if (Test-ReservedDosName $child.Name) { return $false }
                 if ($script:ProjectMarkerSet.Contains($child.Name)) { return $false }
                 $attr = [int]$child.Attributes
                 if (($attr -band $script:ReparseFlag) -ne 0) { return $false }
@@ -1203,6 +1211,7 @@ function Remove-SafeItem {
         # Verify every ancestor directory exists and is not a reparse point
         $cur = [IO.Path]::GetDirectoryName($Candidate)
         while (-not [string]::IsNullOrEmpty($cur)) {
+            if (Test-ReservedDosName ([IO.Path]::GetFileName($cur))) { return $false }
             try {
                 $ca = [IO.File]::GetAttributes((ConvertTo-LongPath $cur))
             } catch {
