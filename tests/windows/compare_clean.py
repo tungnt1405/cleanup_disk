@@ -44,6 +44,10 @@ BS = "\\"
 EXT = "\\\\?\\"
 FILE_ATTR_REPARSE = 0x400
 
+class FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _k32.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
 _k32.GetFileAttributesW.restype = wintypes.DWORD
@@ -67,6 +71,13 @@ _k32.GetLogicalDrives.argtypes = []
 _k32.GetLogicalDrives.restype = wintypes.DWORD
 _k32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
 _k32.GetDriveTypeW.restype = wintypes.DWORD
+_k32.SetFileTime.argtypes = [
+    wintypes.HANDLE,
+    ctypes.POINTER(FILETIME),
+    ctypes.POINTER(FILETIME),
+    ctypes.POINTER(FILETIME),
+]
+_k32.SetFileTime.restype = wintypes.BOOL
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 DRIVE_REMOVABLE = 2
 DRIVE_FIXED = 3
@@ -225,6 +236,30 @@ def lock_file(path: str) -> int:
         err = ctypes.get_last_error()
         raise OSError(f"cannot lock {path!r} (winerror {err})")
     return int(h)
+
+
+def set_link_mtime(path: str | Path, mtime: float) -> None:
+    """Set a reparse point's own last-write time without following the link."""
+    h = _k32.CreateFileW(
+        win_ext(path),
+        0x0100,  # FILE_WRITE_ATTRIBUTES
+        0x7,  # FILE_SHARE_READ | WRITE | DELETE
+        None,
+        3,  # OPEN_EXISTING
+        0x02200000,  # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+        None,
+    )
+    if h == INVALID_HANDLE or h in (0, None):
+        err = ctypes.get_last_error()
+        raise OSError(f"cannot open link {path!r} (winerror {err})")
+    try:
+        ticks = int(round((mtime + 11644473600) * 10000000))
+        ft = FILETIME(ticks & 0xFFFFFFFF, (ticks >> 32) & 0xFFFFFFFF)
+        if not _k32.SetFileTime(h, None, None, ctypes.byref(ft)):
+            err = ctypes.get_last_error()
+            raise OSError(f"cannot set link mtime {path!r} (winerror {err})")
+    finally:
+        _k32.CloseHandle(h)
 
 
 def close_handle(h: int) -> None:
@@ -1785,6 +1820,27 @@ def build_g3_nested_project_markers(b: Builder) -> dict:
     b.write_file(cur / "note.txt", b"old", mtime=old)
     b.make_dir(d_dir, mtime=old)
     b.add(d_dir, "dir", g)
+    # mixed-case project markers in deep descendant folders
+    d_upper_file = _g3_uuid_dir(b, "88888888-8888-4888-8888-888888888888")
+    cur = d_upper_file
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    b.write_file(cur / "PACKAGE.JSON", b"{}", mtime=old)
+    b.write_file(cur / "note.txt", b"old", mtime=old)
+    b.make_dir(d_upper_file, mtime=old)
+    b.add(d_upper_file, "dir", g)
+    d_upper_dir = _g3_uuid_dir(b, "99999999-9999-4999-8999-999999999999")
+    cur = d_upper_dir
+    for seg in ("deep1", "deep2", "deep3"):
+        cur = cur / seg
+        b.make_dir(cur, mtime=old)
+    upper_git = cur / ".GIT"
+    b.make_dir(upper_git, mtime=old)
+    b.write_file(upper_git / "HEAD", b"ref: refs/heads/main", mtime=old)
+    b.write_file(cur / "note.txt", b"old", mtime=old)
+    b.make_dir(d_upper_dir, mtime=old)
+    b.add(d_upper_dir, "dir", g)
     return {}
 
 
@@ -1818,6 +1874,7 @@ def build_g3_nested_junction(b: Builder) -> dict:
     b.make_dir(target)
     b.write_file(target / "keep.txt", b"keep", mtime=old)
     b.junction(cur / "link", target)
+    set_link_mtime(cur / "link", old)
     b.make_dir(d, mtime=old)
     b.add(d, "dir", g)
     # nested junction inside an allowed cache folder: pre-walk must abort before deleting siblings
@@ -1831,6 +1888,7 @@ def build_g3_nested_junction(b: Builder) -> dict:
     b.make_dir(target2)
     b.write_file(target2 / "keep.txt", b"keep", mtime=old)
     b.junction(sub / "link", target2)
+    set_link_mtime(sub / "link", old)
     b.add(cache, "dir", g)
     return {}
 
@@ -1905,6 +1963,26 @@ def build_g3_hardlink_readonly(b: Builder) -> dict:
     os.link(win_ext(inside), win_ext(outside))
     b.set_attrs(outside, readonly=True)
     b.add(cache, "dir", g)
+    return {}
+
+
+def build_g3_path_spellings(b: Builder) -> dict:
+    g = "3"
+    old = b.age_old(7)
+    root = b.user / ".claude"
+    b.make_dir(root)
+    cache = root / "cache"
+    b.make_dir(cache)
+    b.write_file(cache / "c.txt", b"cache", mtime=old)
+    sb = str(b.sb)
+    cache_raw = sb.replace("\\", "/") + str(cache)[len(sb) :]
+    b.add(cache, "dir", g, raw=cache_raw)
+    conv = b.user / ".gemini" / "antigravity" / "conversations"
+    b.make_dir(conv)
+    pb = conv / "cccccccc-cccc-4ccc-8ccc-cccccccccccc.pb"
+    b.write_file(pb, b"proto", mtime=old)
+    pb_raw = sb + "\\\\" + str(pb)[len(sb) + 1 :]
+    b.add(pb, "file", g, raw=pb_raw)
     return {}
 
 
@@ -1998,6 +2076,7 @@ CASES: list[CaseDef] = [
     CaseDef("g3_cache_many_files", "3", "group_ai.bat", build_g3_cache_many_files),
     CaseDef("g3_nested_trailing_names", "3", "group_ai.bat", build_g3_nested_trailing_names),
     CaseDef("g3_hardlink_readonly", "3", "group_ai.bat", build_g3_hardlink_readonly),
+    CaseDef("g3_path_spellings", "3", "group_ai.bat", build_g3_path_spellings),
     CaseDef("g2_attributes", "2", "group_system.bat", build_g2_attributes),
     CaseDef("g2_trailing_names", "2", "group_system.bat", build_g2_trailing_names),
     CaseDef("g3_allowed_home", "3", "group_ai.bat", _build_g3_allowed_location("home")),

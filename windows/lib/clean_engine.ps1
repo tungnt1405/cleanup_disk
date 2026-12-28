@@ -67,7 +67,7 @@ $script:AiDeletedMains = New-Object 'System.Collections.Generic.HashSet[string]'
 $script:ProcSnapshot = $null
 $script:ProcStopwatch = $null
 $script:RunningCache = @{}
-$script:ProcMatchCache = @{}
+$script:ProcMatchCache = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::Ordinal)
 $script:LastProgressLen = 0
 $script:PackageRoots = $null
 $script:TrashSids = $null
@@ -674,6 +674,7 @@ function Test-Group3Allowed {
         }
         $p = $Candidate -replace '\\+$', ''
         if (-not [IO.Path]::IsPathRooted($p)) { return $false }
+        $pNorm = [IO.Path]::GetFullPath($p).TrimEnd([char]92)
         $it = Get-ItemSafe $p
         if ($null -eq $it -or (([int]$it.Attributes -band $script:ReparseFlag) -ne 0)) { return $false }
         $isDir = $it.PSIsContainer
@@ -694,7 +695,7 @@ function Test-Group3Allowed {
                 if ($matchedRoot) { break }
                 foreach ($rt in @((Join-Path $h ('.' + $a)), (Join-Path $L $a), (Join-Path $R $a))) {
                     $rtNorm = [IO.Path]::GetFullPath($rt).TrimEnd([char]92)
-                    if (-not $p.StartsWith($rtNorm + [char]92, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                    if (-not $pNorm.StartsWith($rtNorm + [char]92, [StringComparison]::OrdinalIgnoreCase)) { continue }
                     $ri = Get-ItemSafe $rt
                     if (-not (Test-GoodItem $ri) -or -not $ri.PSIsContainer) { continue }
                     $c = (Remove-LongPrefix $ri.FullName).TrimEnd([char]92)
@@ -785,7 +786,7 @@ function Test-Group3Allowed {
                 foreach ($g in @('antigravity', 'antigravity-cli', 'antigravity-ide')) {
                     $rt = Join-Path $h ('.gemini\' + $g)
                     $rtNorm = [IO.Path]::GetFullPath($rt).TrimEnd([char]92)
-                    if (-not $p.StartsWith($rtNorm + [char]92, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                    if (-not $pNorm.StartsWith($rtNorm + [char]92, [StringComparison]::OrdinalIgnoreCase)) { continue }
                     $ri = Get-ItemSafe $rt
                     if (-not (Test-GoodItem $ri) -or -not $ri.PSIsContainer) { continue }
                     $rf = Remove-LongPrefix $ri.FullName
